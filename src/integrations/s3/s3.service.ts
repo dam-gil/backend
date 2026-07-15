@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 /**
@@ -47,5 +53,29 @@ export class S3Service {
 
   publicUrl(key: string): string {
     return `${this.publicBase}/${key}`;
+  }
+
+  /**
+   * prefix 아래 모든 객체 삭제 (계정 삭제 시 사용자 미디어 하드삭제).
+   * ListObjectsV2 로 1000개씩 페이지네이션 → DeleteObjects 로 일괄 삭제.
+   * 삭제된 객체 수를 반환.
+   */
+  async deletePrefix(prefix: string): Promise<number> {
+    let deleted = 0;
+    let token: string | undefined;
+    do {
+      const list = await this.client.send(
+        new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefix, ContinuationToken: token }),
+      );
+      const objects = (list.Contents ?? []).map((o) => ({ Key: o.Key! }));
+      if (objects.length) {
+        await this.client.send(
+          new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: objects, Quiet: true } }),
+        );
+        deleted += objects.length;
+      }
+      token = list.IsTruncated ? list.NextContinuationToken : undefined;
+    } while (token);
+    return deleted;
   }
 }

@@ -1,10 +1,14 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AccountService } from '../moderation/account.service';
 import { UpdateProfileDto } from './dto/profile.dto';
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly account: AccountService,
+  ) {}
 
   /** 내 정보 + 취향 프로필 (비밀번호 해시는 절대 노출 금지) */
   async me(userId: bigint) {
@@ -27,14 +31,10 @@ export class UsersService {
   }
 
   /**
-   * 계정 삭제 — 즉시 soft delete(deletedAt 마킹).
-   * 실제 개인정보·S3 미디어 하드삭제 배치는 B7 에서 (03_PRIVACY_SECURITY §7).
+   * 계정 + 데이터 삭제 — B7 AccountService 로 위임(개인정보 비식별 + 콘텐츠·미디어 하드삭제,
+   * 신고 기록 분리보관). DELETE /account 와 동일 동작 (03_PRIVACY_SECURITY §7).
    */
-  async deleteAccount(userId: bigint) {
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { deletedAt: new Date(), status: 'deleted' },
-    });
-    return { deleted: true };
+  deleteAccount(userId: bigint) {
+    return this.account.deleteAccount(userId);
   }
 }

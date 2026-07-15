@@ -1,0 +1,102 @@
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { S3Service } from '../../integrations/s3/s3.service';
+
+/**
+ * 계정 + 데이터 삭제 (앱스토어 게이트 · 03_PRIVACY_SECURITY §7).
+ * 삭제: 회원정보(비식별)·취향·위치기록·여행기록·공개콘텐츠·댓글/좋아요·찜·차단·미디어(S3).
+ * 분리보관: 신고 기록(reporterId 유지 — 부정이용 방지/법령).
+ * 문의: userId 만 de-link(지원 이력 유지).
+ */
+@Injectable()
+export class AccountService {
+  private readonly logger = new Logger(AccountService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly s3: S3Service,
+  ) {}
+
+  async deleteAccount(userId: bigint) {
+    const user = await this.prisma.user.findFirst({ where: { id: userId, deletedAt: null } });
+    if (!user) throw new NotFoundException({ code: 'NOT_FOUND', message: '사용자를 찾을 수 없음' });
+
+    // 내 여행 id (여행에 달린 남의 좋아요/댓글도 함께 정리해야 함)
+    const ownTrips = await this.prisma.trip.findMany({ where: { userId }, select: { id: true } });
+    const ownTripIds = ownTrips.map((t) => t.id);
+
+    // 내가 "남의 여행"에 남긴 좋아요/댓글 → 해당 여행 카운트 보정 필요(내 여행은 통째로 삭제되므로 제외)
+    const [likeGroups, commentGroups] = await Promise.all([
+      this.prisma.like.groupBy({
+        by: ['tripId'],
+        where: { userId, tripId: { notIn: ownTripIds } },
+        _count: { _all: true },
+      }),
+      this.prisma.comment.groupBy({
+        by: ['tripId'],
+        where: { userId, deletedAt: null, tripId: { notIn: ownTripIds } },
+        _count: { _all: true },
+      }),
+    ]);
+
+    // S3 미디어 하드삭제 (트랜잭션 밖 — 외부 I/O). 실패해도 DB purge 는 진행.
+    let s3Deleted = 0;
+    try {
+      s3Deleted = await this.s3.deletePrefix(`media/${userId}/`);
+    } catch (e) {
+      this.logger.error(`S3 미디어 삭제 실패(계속 진행): ${(e as Error).message}`);
+    }
+
+    const ops: any[] = [];
+    // 1) 남의 여행 카운트 보정
+    for (const g of likeGroups) {
+      ops.push(this.prisma.trip.update({ where: { id: g.tripId }, data: { likeCount: { decrement: g._count._all } } }));
+    }
+    for (const g of commentGroups) {
+      ops.push(this.prisma.trip.update({ where: { id: g.tripId }, data: { commentCount: { decrement: g._count._all } } }));
+    }
+    // 2) 내 여행에 달린 모든 좋아요/댓글/아이템 삭제 (작성자 무관)
+    if (ownTripIds.length) {
+      ops.push(this.prisma.like.deleteMany({ where: { tripId: { in: ownTripIds } } }));
+      ops.push(this.prisma.comment.deleteMany({ where: { tripId: { in: ownTripIds } } }));
+      ops.push(this.prisma.tripItem.deleteMany({ where: { tripId: { in: ownTripIds } } }));
+    }
+    // 3) 내 활동/데이터 삭제
+    ops.push(this.prisma.like.deleteMany({ where: { userId } }));
+    ops.push(this.prisma.comment.deleteMany({ where: { userId } }));
+    ops.push(this.prisma.savedPlace.deleteMany({ where: { userId } }));
+    ops.push(this.prisma.trip.deleteMany({ where: { userId } }));
+    ops.push(this.prisma.media.deleteMany({ where: { ownerId: userId } }));
+    ops.push(this.prisma.userProfile.deleteMany({ where: { userId } }));
+    ops.push(this.prisma.userAgreement.deleteMany({ where: { userId } }));
+    ops.push(this.prisma.block.deleteMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } }));
+    // 4) 문의는 지원 이력 유지 위해 de-link, 신고는 분리보관(그대로)
+    ops.push(this.prisma.inquiry.updateMany({ where: { userId }, data: { userId: null } }));
+    // 5) 회원정보 비식별화(tombstone) — 재로그인 차단 + 이메일 재사용 가능
+    ops.push(
+      this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          email: `deleted+${userId}@deleted.local`,
+          nickname: '(탈퇴한 사용자)',
+          passwordHash: null,
+          status: 'deleted',
+          deletedAt: new Date(),
+        },
+      }),
+    );
+
+    await this.prisma.$transaction(ops);
+
+    return {
+      deleted: true,
+      purged: {
+        trips: ownTripIds.length,
+        s3Objects: s3Deleted,
+        othersTripsLikeAdjusted: likeGroups.length,
+        othersTripsCommentAdjusted: commentGroups.length,
+      },
+      retained: { reports: 'reporterId 분리보관' },
+    };
+  }
+}
