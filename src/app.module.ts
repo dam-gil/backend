@@ -1,0 +1,35 @@
+import { Module } from '@nestjs/common';
+import { APP_FILTER } from '@nestjs/core';
+import { ConfigModule } from '@nestjs/config';
+import { PrismaModule } from './prisma/prisma.module';
+import { RedisModule } from './redis/redis.module';
+import { CacheModule } from './common/cache/cache.module';
+import { S3Module } from './integrations/s3/s3.module';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { HealthModule } from './health/health.module';
+import { PlacesModule } from './modules/places/places.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { UsersModule } from './modules/users/users.module';
+import { TripsModule } from './modules/trips/trips.module';
+import { MediaModule } from './modules/media/media.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }), // .env 전역 로드
+    PrismaModule,
+    RedisModule,
+    CacheModule,
+    S3Module,
+    HealthModule,
+    PlacesModule, // B2 — TourAPI 프록시(/places, /festivals, /courses, /meta)
+    AuthModule, // B3 — 회원가입/로그인/JWT/약관동의
+    UsersModule, // B3 — 내 정보/프로필/계정삭제
+    TripsModule, // B4 — 여행 세션·기록 + 위치 자동 장소매칭
+    MediaModule, // B5 — 미디어 presigned 업로드 + 인코딩/썸네일
+    // 이후: FeedModule ...
+  ],
+  providers: [
+    { provide: APP_FILTER, useClass: AllExceptionsFilter }, // 표준 에러 응답
+  ],
+})
+export class AppModule {}

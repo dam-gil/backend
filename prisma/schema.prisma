@@ -1,0 +1,226 @@
+// Triplog — Prisma 스키마
+// 근거: docs/04_BACKEND_DESIGN §3 (NestJS 확정본) · 결정 로그 docs/planning/00_OVERVIEW §8
+// 주의: 위치는 우선 Float lat/lng. PostGIS geography 전환은 후속(raw 마이그레이션).
+// FK는 B1에선 스칼라 필드로 유지(유효). @relation 은 각 모듈 구현 시 점진 추가.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── enums ──────────────────────────────────────────────
+enum Visibility {
+  private // 기본값 (결정 D — MVP 2단계)
+  public
+  // friends  ← 후순위 확장 시 값만 추가
+}
+
+enum MediaKind {
+  photo
+  video
+}
+
+enum MediaStatus {
+  pending
+  encoding
+  ready
+  failed
+}
+
+enum PlaceSource {
+  tour // 한국관광공사
+  kakao // Kakao Local (결정 B, 후속)
+}
+
+// ── 사용자 / 컴플라이언스 ───────────────────────────────
+model User {
+  id           BigInt    @id @default(autoincrement())
+  email        String    @unique
+  nickname     String
+  passwordHash String?
+  provider     String    @default("local") // local/kakao/apple
+  status       String    @default("active")
+  createdAt    DateTime  @default(now())
+  deletedAt    DateTime?
+
+  @@map("users")
+}
+
+model UserAgreement {
+  id      BigInt   @id @default(autoincrement())
+  userId  BigInt
+  docType String // terms/privacy/age14/location/marketing/push/taste
+  version String
+  agreed  Boolean
+  agreedAt DateTime @default(now())
+
+  @@index([userId, docType])
+  @@map("user_agreements")
+}
+
+model UserProfile {
+  userId       BigInt   @id
+  travelStyles String[] @default([])
+  wishAreas    Int[]    @default([])
+  companion    String?
+  transport    String?
+  budget       String?
+  interests    String[] @default([])
+  updatedAt    DateTime @updatedAt
+
+  @@map("user_profiles")
+}
+
+// ── 여행 세션 / 기록 ────────────────────────────────────
+model Trip {
+  id           BigInt     @id @default(autoincrement())
+  userId       BigInt
+  title        String?
+  startedAt    DateTime   @default(now())
+  endedAt      DateTime?
+  visibility   Visibility @default(private) // 결정 D
+  areaCode     Int?
+  coverMediaId BigInt?
+  publishedAt  DateTime?
+  likeCount    Int        @default(0)
+  commentCount Int        @default(0)
+  createdAt    DateTime   @default(now())
+
+  @@index([userId, startedAt])
+  @@index([visibility, publishedAt])
+  @@map("trips")
+}
+
+model TripItem {
+  id             BigInt    @id @default(autoincrement())
+  tripId         BigInt
+  kind           MediaKind
+  capturedAt     DateTime
+  lat            Float?
+  lng            Float?
+  note           String?
+  placeContentId String?
+  createdAt      DateTime  @default(now())
+
+  @@index([tripId, capturedAt])
+  @@map("trip_items")
+}
+
+model Media {
+  id          BigInt      @id @default(autoincrement())
+  tripItemId  BigInt?
+  ownerId     BigInt
+  storageKey  String
+  mime        String?
+  thumbKey    String?
+  durationSec Int?
+  bytes       BigInt?
+  status      MediaStatus @default(pending)
+  createdAt   DateTime    @default(now())
+
+  @@map("media")
+}
+
+// ── 장소 캐시 (TourAPI/Kakao 부분 미러) ─────────────────
+model PlaceCache {
+  contentId     String      @id
+  source        PlaceSource @default(tour) // 결정 B
+  contentTypeId String?
+  title         String?
+  addr1         String?
+  lat           Float?
+  lng           Float?
+  cat1          String?
+  cat2          String?
+  cat3          String?
+  firstImage    String?
+  overview      String?
+  intro         Json?
+  images        Json?
+  fetchedAt     DateTime    @default(now())
+
+  @@index([contentTypeId, cat2])
+  @@map("place_cache")
+}
+
+// ── 소셜 ────────────────────────────────────────────────
+model Like {
+  userId    BigInt
+  tripId    BigInt
+  createdAt DateTime @default(now())
+
+  @@id([userId, tripId])
+  @@map("likes")
+}
+
+model Comment {
+  id        BigInt    @id @default(autoincrement())
+  tripId    BigInt
+  userId    BigInt?
+  body      String
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+
+  @@index([tripId, createdAt])
+  @@map("comments")
+}
+
+model SavedPlace {
+  userId    BigInt
+  contentId String
+  createdAt DateTime @default(now())
+
+  @@id([userId, contentId])
+  @@map("saved_places")
+}
+
+// ── 모더레이션 (앱스토어 게이트) ────────────────────────
+model Block {
+  blockerId BigInt
+  blockedId BigInt
+  createdAt DateTime @default(now())
+
+  @@id([blockerId, blockedId])
+  @@map("blocks")
+}
+
+model Report {
+  id         BigInt   @id @default(autoincrement())
+  reporterId BigInt?
+  targetType String
+  targetId   BigInt
+  reason     String
+  detail     String?
+  status     String   @default("open")
+  createdAt  DateTime @default(now())
+
+  @@map("reports")
+}
+
+model Inquiry {
+  id        BigInt   @id @default(autoincrement())
+  userId    BigInt?
+  kind      String
+  body      String
+  status    String   @default("open")
+  createdAt DateTime @default(now())
+
+  @@map("inquiries")
+}
+
+// ── 행동 로그 (추천 2단계 — 지금은 수집만) ──────────────
+model BehaviorLog {
+  id        BigInt   @id @default(autoincrement())
+  userId    BigInt?
+  action    String // view/save/like/watch/visit
+  contentId String?
+  weight    Float    @default(1.0)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("behavior_logs")
+}

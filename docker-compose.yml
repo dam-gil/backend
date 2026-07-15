@@ -1,0 +1,44 @@
+# 로컬 개발 인프라 (운영 동형). `docker compose up -d` 로 기동.
+# docker 미설치 시: postgres/redis/minio 를 개별 설치해도 됨(.env 접속정보만 맞추면 동일).
+services:
+  postgres:
+    image: postgis/postgis:16-3.4      # PostGIS 포함 (좌표 반경 검색 대비)
+    environment:
+      POSTGRES_USER: triplog
+      POSTGRES_PASSWORD: triplog
+      POSTGRES_DB: triplog
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U triplog"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:                                # 로컬 S3 대체 (B5 미디어)
+    image: minio/minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"                     # S3 API
+      - "9001:9001"                     # 콘솔
+    volumes:
+      - miniodata:/data
+
+volumes:
+  pgdata:
+  miniodata:

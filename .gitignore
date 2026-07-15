@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.env
+*.log
+.DS_Store
+
+# Prisma
+prisma/*.db
+
+# 로컬 임베디드 DB (PGlite dev-db) 데이터
+.pglite/
+# 로컬 S3 목(s3rver) 데이터
+.s3/
+
+# IDE
+.idea/
+.vscode/
