@@ -144,6 +144,17 @@ export class PlacesService {
     });
   }
 
+  /** 상세 intro 단건 (추천 Group B 보정용 — detail 전체보다 가벼움, 1콜) */
+  async intro(contentId: string, contentTypeId = '12'): Promise<Record<string, any> | null> {
+    const key = `tour:intro:${contentId}:${contentTypeId}`;
+    const res = await this.cache.wrap(key, TTL.detail, () =>
+      this.callGuarded('detailIntro2', { contentId, contentTypeId }).catch(
+        () => ({ totalCount: 0, items: [] }) as TourApiResult,
+      ),
+    );
+    return res.items[0] ?? null;
+  }
+
   /** 축제 (기간 겹침) */
   async festivals(date?: string, areaCode?: string, rows = '12'): Promise<TourApiResult> {
     const start = date || new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -155,6 +166,23 @@ export class PlacesService {
         arrange: 'A',
         eventStartDate: start,
         areaCode,
+      }),
+    );
+  }
+
+  /** 지역기반 후보 수집 (추천용 — areaBasedList2). 유형별로 캐시. */
+  async areaBased(areaCode: string, contentTypeId?: string, rows = '20'): Promise<TourApiResult> {
+    if (!areaCode) {
+      throw new HttpException({ code: 'VALIDATION', message: 'areaCode 는 필수' }, HttpStatus.BAD_REQUEST);
+    }
+    const key = `tour:area:${areaCode}:${contentTypeId ?? 'all'}:${rows}`;
+    return this.cache.wrap(key, TTL.list, () =>
+      this.callGuarded('areaBasedList2', {
+        numOfRows: rows,
+        pageNo: '1',
+        arrange: 'P', // 인기(대표이미지 우선) 정렬
+        areaCode,
+        contentTypeId,
       }),
     );
   }

@@ -1,0 +1,326 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../../prisma/prisma.service';
+import { PlacesService } from '../places/places.service';
+import {
+  Axes,
+  Season,
+  TimeOfDay,
+  WEIGHTS,
+  accessMatch,
+  budgetMatch,
+  companionMatch,
+  deriveAxesFromCategory,
+  deriveAxesFromIntro,
+  expandStyles,
+  seasonMatch,
+  seasonOf,
+  themeMatch,
+  timeMatch,
+  timeOfDayOf,
+} from './tag-rules';
+
+const DEFAULT_AREA = '35'; // 경상북도(경주 포함) — 선호지역·찜 없을 때 폴백
+const GROUP_B_TOPN = 5; // 상위 N 만 detailIntro 로 시간/비용/접근 보정(쿼터 절약)
+
+interface Profile {
+  travelStyles: string[];
+  wishAreas: number[];
+  companion?: string | null;
+  transport?: string | null;
+  budget?: string | null;
+}
+
+interface Scored {
+  item: Record<string, any>;
+  axes: Axes;
+  score: number;
+  parts: Record<string, number>;
+  lane: string;
+}
+
+@Injectable()
+export class RecommendService {
+  private readonly logger = new Logger(RecommendService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly places: PlacesService,
+  ) {}
+
+  private async loadProfile(userId: bigint): Promise<Profile> {
+    const p = await this.prisma.userProfile.findUnique({ where: { userId } });
+    return {
+      travelStyles: p?.travelStyles ?? [],
+      wishAreas: p?.wishAreas ?? [],
+      companion: p?.companion,
+      transport: p?.transport,
+      budget: p?.budget,
+    };
+  }
+
+  private lane(axes: Axes): string {
+    if (axes.theme.includes('감성카페')) return 'cafe';
+    if (axes.type === '39') return 'food';
+    if (axes.type === '15') return 'festival';
+    if (axes.type === '14') return 'culture';
+    return 'sight';
+  }
+
+  /** 후보들에 대한 커뮤니티 찜 수(인기) 조회 → contentId별 count */
+  private async popularity(contentIds: string[]): Promise<Map<string, number>> {
+    if (!contentIds.length) return new Map();
+    const rows = await this.prisma.savedPlace.groupBy({
+      by: ['contentId'],
+      where: { contentId: { in: contentIds } },
+      _count: { _all: true },
+    });
+    return new Map(rows.map((r) => [r.contentId, r._count._all]));
+  }
+
+  /** Group A 점수(축 매칭). time/access/budget 은 중립(0.5) 자리값 → Group B 에서 보정. */
+  private scoreGroupA(
+    item: Record<string, any>,
+    axes: Axes,
+    profile: Profile,
+    userThemes: Set<string>,
+    season: Season,
+    popCount: number,
+    maxPop: number,
+  ): Scored {
+    const inWish = profile.wishAreas.includes(Number(item.areacode));
+    const parts = {
+      theme: themeMatch(userThemes, axes.theme),
+      region: inWish ? 1 : 0.5,
+      companion: companionMatch(profile.companion, axes.companion),
+      season: seasonMatch(season, axes.season),
+      time: 0.5,
+      access: 0.5,
+      budget: 0.5,
+      pop: maxPop > 0 ? popCount / maxPop : 0,
+    };
+    return { item, axes, parts, score: this.weighted(parts), lane: this.lane(axes) };
+  }
+
+  private weighted(p: Record<string, number>): number {
+    return (
+      WEIGHTS.theme * p.theme +
+      WEIGHTS.region * p.region +
+      WEIGHTS.companion * p.companion +
+      WEIGHTS.season * p.season +
+      WEIGHTS.time * p.time +
+      WEIGHTS.access * p.access +
+      WEIGHTS.budget * p.budget +
+      WEIGHTS.pop * p.pop
+    );
+  }
+
+  /** 추천 이유 문구 — 매칭된 축에서 조립 */
+  private buildReason(s: Scored, profile: Profile, season: Season, ctxTime?: TimeOfDay): string {
+    const clauses: string[] = [];
+    if (s.parts.theme >= 0.5 && s.axes.theme.length) {
+      clauses.push(`취향(${s.axes.theme.slice(0, 2).join('·')})과 잘 맞아요`);
+    }
+    if (s.parts.region >= 1) clauses.push('선호 지역에 있어요');
+    if (s.parts.season >= 1) clauses.push(`${season}에 가기 좋아요`);
+    if (ctxTime === '야간' && s.axes.timeOfDay === '야간') clauses.push('지금 시간대(야간)에 좋아요');
+    if (s.parts.companion >= 1 && profile.companion) {
+      const label = { solo: '혼자', friend: '친구', couple: '연인', family: '가족' }[profile.companion] ?? '';
+      if (label) clauses.push(`${label} 여행에 어울려요`);
+    }
+    if (!clauses.length) clauses.push('이 지역 인기 장소예요');
+    return clauses.slice(0, 3).join(', ');
+  }
+
+  /** 후보를 레인별로 라운드로빈 인터리브 → 관광지·카페·맛집·문화 균형 코스 */
+  private interleave(scored: Scored[], limit: number): Scored[] {
+    const lanes: Record<string, Scored[]> = {};
+    for (const s of scored) (lanes[s.lane] ??= []).push(s);
+    for (const k of Object.keys(lanes)) lanes[k].sort((a, b) => b.score - a.score);
+
+    const order = ['sight', 'cafe', 'food', 'culture', 'festival'];
+    const out: Scored[] = [];
+    let lastCat2 = '';
+    let progressed = true;
+    while (out.length < limit && progressed) {
+      progressed = false;
+      for (const lane of order) {
+        const bucket = lanes[lane];
+        if (!bucket?.length) continue;
+        // 같은 cat2 연속 회피(가능하면 다음 것)
+        let idx = bucket.findIndex((s) => String(s.item.cat2 ?? '') !== lastCat2);
+        if (idx < 0) idx = 0;
+        const pick = bucket.splice(idx, 1)[0];
+        out.push(pick);
+        lastCat2 = String(pick.item.cat2 ?? '');
+        progressed = true;
+        if (out.length >= limit) break;
+      }
+    }
+    return out;
+  }
+
+  private toCard(s: Scored, reason: string) {
+    const it = s.item;
+    return {
+      contentId: it.contentid,
+      contentTypeId: it.contenttypeid,
+      title: it.title,
+      addr1: it.addr1 ?? '',
+      areaCode: it.areacode ? Number(it.areacode) : null,
+      mapx: it.mapx ? Number(it.mapx) : null,
+      mapy: it.mapy ? Number(it.mapy) : null,
+      image: it.firstimage || it.firstimage2 || '',
+      dist: it.dist ? Number(it.dist) : undefined,
+      theme: s.axes.theme,
+      lane: s.lane,
+      score: Math.round(s.score * 1000) / 1000,
+      reason,
+    };
+  }
+
+  /** 후보 수집 → Group A 점수 → 상위 N Group B 보정 → 다양성 인터리브 → 이유 */
+  async recommend(userId: bigint, opts: { limit?: number; area?: number }) {
+    const limit = opts.limit ?? 8;
+    const profile = await this.loadProfile(userId);
+    const now = new Date();
+    const season = seasonOf(now.getMonth() + 1);
+    const userThemes = expandStyles(profile.travelStyles);
+
+    // 대상 지역: 쿼리 area > 선호지역 > 기본
+    const targetAreas = opts.area != null ? [String(opts.area)] : profile.wishAreas.length ? profile.wishAreas.map(String) : [DEFAULT_AREA];
+    const areasToUse = targetAreas.slice(0, 2); // 쿼터 방어
+
+    // 후보 수집 (유형 혼합)
+    const collected: Record<string, any>[] = [];
+    for (const area of areasToUse) {
+      const [spots, food, culture] = await Promise.all([
+        this.places.areaBased(area, '12', '20').catch(() => ({ totalCount: 0, items: [] })),
+        this.places.areaBased(area, '39', '12').catch(() => ({ totalCount: 0, items: [] })),
+        this.places.areaBased(area, '14', '8').catch(() => ({ totalCount: 0, items: [] })),
+      ]);
+      collected.push(...spots.items, ...food.items, ...culture.items);
+    }
+
+    // dedup
+    const byId = new Map<string, Record<string, any>>();
+    for (const it of collected) if (it.contentid && !byId.has(it.contentid)) byId.set(it.contentid, it);
+    const items = [...byId.values()];
+    if (!items.length) {
+      return { context: { season, targetAreas: areasToUse.map(Number) }, count: 0, items: [], note: '후보를 찾지 못했습니다' };
+    }
+
+    // 인기(찜)
+    const pop = await this.popularity([...byId.keys()]);
+    const maxPop = Math.max(0, ...pop.values());
+
+    // Group A 점수
+    let scored = items.map((it) => {
+      const axes = deriveAxesFromCategory(it);
+      return this.scoreGroupA(it, axes, profile, userThemes, season, pop.get(it.contentid) ?? 0, maxPop);
+    });
+    scored.sort((a, b) => b.score - a.score);
+
+    // Group B 보정: 상위 N 만 intro 조회
+    const top = scored.slice(0, GROUP_B_TOPN);
+    await Promise.all(
+      top.map(async (s) => {
+        try {
+          const intro = await this.places.intro(s.item.contentid, s.item.contenttypeid);
+          s.axes = deriveAxesFromIntro(s.axes, intro);
+          s.parts.time = timeMatch(timeOfDayOf(now.getHours()), s.axes.timeOfDay);
+          s.parts.access = accessMatch(profile.transport, s.axes.access);
+          s.parts.budget = budgetMatch(profile.budget, s.axes.cost);
+          s.score = this.weighted(s.parts);
+        } catch (e) {
+          this.logger.debug(`Group B 보정 실패(무시): ${(e as Error).message}`);
+        }
+      }),
+    );
+    scored.sort((a, b) => b.score - a.score);
+
+    // 다양성 인터리브 + 이유
+    const picked = this.interleave(scored, limit);
+    const cards = picked.map((s) => this.toCard(s, this.buildReason(s, profile, season, timeOfDayOf(now.getHours()))));
+
+    return {
+      context: { season, targetAreas: areasToUse.map(Number), profileUsed: profile.travelStyles.length > 0 },
+      count: cards.length,
+      items: cards,
+    };
+  }
+
+  /** "지금 갈 만한 곳" — 현재 위치 주변 + 계절·시간 강조 + 근처 축제. */
+  async recommendNow(userId: bigint, lat: number, lng: number, opts: { radius?: number; limit?: number }) {
+    const radius = opts.radius ?? 10000;
+    const limit = opts.limit ?? 6;
+    const profile = await this.loadProfile(userId);
+    const now = new Date();
+    const season = seasonOf(now.getMonth() + 1);
+    const ctxTime = timeOfDayOf(now.getHours());
+    const userThemes = expandStyles(profile.travelStyles);
+
+    const near = await this.places
+      .nearby(String(lat), String(lng), String(radius), undefined, '25')
+      .catch(() => ({ totalCount: 0, items: [] }));
+    const items = near.items.filter((it) => it.contentid);
+    if (!items.length) {
+      return { context: { season, timeOfDay: ctxTime }, count: 0, items: [], note: '주변에서 후보를 찾지 못했습니다' };
+    }
+
+    const pop = await this.popularity(items.map((i) => i.contentid));
+    const maxPop = Math.max(0, ...pop.values());
+
+    // 근접도 + Group A + 시간 강조
+    let scored = items.map((it) => {
+      const axes = deriveAxesFromCategory(it);
+      const s = this.scoreGroupA(it, axes, profile, userThemes, season, pop.get(it.contentid) ?? 0, maxPop);
+      const dist = Number(it.dist ?? radius);
+      const proximity = Math.max(0, 1 - dist / radius);
+      s.parts.pop = Math.max(s.parts.pop, proximity); // 근접도를 인기 자리에 반영
+      s.score = this.weighted(s.parts);
+      return s;
+    });
+    scored.sort((a, b) => b.score - a.score);
+
+    // 상위 N intro 보정(현재 시간대 매칭 강조)
+    const top = scored.slice(0, GROUP_B_TOPN);
+    await Promise.all(
+      top.map(async (s) => {
+        try {
+          const intro = await this.places.intro(s.item.contentid, s.item.contenttypeid);
+          s.axes = deriveAxesFromIntro(s.axes, intro);
+          s.parts.time = timeMatch(ctxTime, s.axes.timeOfDay);
+          s.parts.access = accessMatch(profile.transport, s.axes.access);
+          s.parts.budget = budgetMatch(profile.budget, s.axes.cost);
+          s.score = this.weighted(s.parts);
+        } catch {
+          /* 무시 */
+        }
+      }),
+    );
+    scored.sort((a, b) => b.score - a.score);
+
+    const picked = this.interleave(scored, limit);
+    const cards = picked.map((s) => this.toCard(s, this.buildReason(s, profile, season, ctxTime)));
+
+    // 근처 축제 (오늘 기준)
+    const areaCode = items[0]?.areacode ? String(items[0].areacode) : undefined;
+    const fest = await this.places.festivals(undefined, areaCode, '5').catch(() => ({ totalCount: 0, items: [] }));
+    const festivals = fest.items.slice(0, 3).map((f) => ({
+      contentId: f.contentid,
+      title: f.title,
+      addr1: f.addr1 ?? '',
+      image: f.firstimage || f.firstimage2 || '',
+      eventStartDate: f.eventstartdate,
+      eventEndDate: f.eventenddate,
+    }));
+
+    return { context: { season, timeOfDay: ctxTime, radius }, count: cards.length, items: cards, festivals };
+  }
+
+  /** 행동 로그 적재 (추천 2단계용 — 지금은 수집만) */
+  async logBehavior(userId: bigint, action: string, contentId?: string, weight = 1.0) {
+    await this.prisma.behaviorLog.create({ data: { userId, action, contentId, weight } });
+    return { logged: true };
+  }
+}

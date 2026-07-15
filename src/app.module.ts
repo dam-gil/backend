@@ -15,6 +15,7 @@ import { MediaModule } from './modules/media/media.module';
 import { FeedModule } from './modules/feed/feed.module';
 import { SocialModule } from './modules/social/social.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
+import { RecommendModule } from './modules/recommend/recommend.module';
 import { BlockFilterModule } from './common/moderation/block-filter.module';
 
 @Module({
@@ -34,6 +35,7 @@ import { BlockFilterModule } from './common/moderation/block-filter.module';
     SocialModule, // B6 — 좋아요/댓글/장소 찜
     FeedModule, // B6 — 개인/공개 피드
     ModerationModule, // B7 — 신고/차단/문의 + 계정·데이터 삭제
+    RecommendModule, // B8 — 다축 규칙기반 추천 + 행동로그
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter }, // 표준 에러 응답
