@@ -12,6 +12,9 @@ import { AuthModule } from './modules/auth/auth.module';
 import { UsersModule } from './modules/users/users.module';
 import { TripsModule } from './modules/trips/trips.module';
 import { MediaModule } from './modules/media/media.module';
+import { FeedModule } from './modules/feed/feed.module';
+import { SocialModule } from './modules/social/social.module';
+import { BlockFilterModule } from './common/moderation/block-filter.module';
 
 @Module({
   imports: [
@@ -26,7 +29,10 @@ import { MediaModule } from './modules/media/media.module';
     UsersModule, // B3 — 내 정보/프로필/계정삭제
     TripsModule, // B4 — 여행 세션·기록 + 위치 자동 장소매칭
     MediaModule, // B5 — 미디어 presigned 업로드 + 인코딩/썸네일
-    // 이후: FeedModule ...
+    BlockFilterModule, // 공통 — 양방향 차단 제외 필터(@Global)
+    SocialModule, // B6 — 좋아요/댓글/장소 찜
+    FeedModule, // B6 — 개인/공개 피드
+    // 이후: ModerationModule(B7) ...
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter }, // 표준 에러 응답

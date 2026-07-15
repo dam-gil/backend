@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Visibility } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlacesService } from '../places/places.service';
 import { AddTripItemDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
@@ -19,10 +20,16 @@ export class TripsService {
     return trip;
   }
 
-  /** 여행 Start */
+  /** 여행 Start (공개로 시작하면 publishedAt 세팅 → 공개 피드 노출) */
   create(userId: bigint, dto: CreateTripDto) {
+    const publishAt = dto.visibility === 'public' ? new Date() : undefined;
     return this.prisma.trip.create({
-      data: { userId, title: dto.title, ...(dto.visibility ? { visibility: dto.visibility } : {}) },
+      data: {
+        userId,
+        title: dto.title,
+        ...(dto.visibility ? { visibility: dto.visibility } : {}),
+        ...(publishAt ? { publishedAt: publishAt } : {}),
+      },
     });
   }
 
@@ -48,8 +55,12 @@ export class TripsService {
   }
 
   async update(userId: bigint, tripId: bigint, dto: UpdateTripDto) {
-    await this.ownedTrip(userId, tripId);
-    return this.prisma.trip.update({ where: { id: tripId }, data: { ...dto } });
+    const trip = await this.ownedTrip(userId, tripId);
+    // 공개 전환 시 publishedAt(공개 피드 정렬 기준) 세팅, 비공개 전환 시 제거.
+    const data: { title?: string; visibility?: Visibility; publishedAt?: Date | null } = { ...dto };
+    if (dto.visibility === 'public' && trip.visibility !== 'public') data.publishedAt = new Date();
+    if (dto.visibility === 'private') data.publishedAt = null;
+    return this.prisma.trip.update({ where: { id: tripId }, data });
   }
 
   async remove(userId: bigint, tripId: bigint) {
