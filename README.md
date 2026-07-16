@@ -1,91 +1,160 @@
-# Triplog Backend (NestJS)
+# Triplog Backend
 
-백엔드 빌드. 설계는 [`../docs/04_BACKEND_DESIGN.md`](../docs/04_BACKEND_DESIGN.md), 순서는 [`../docs/03_TODO.md`](../docs/03_TODO.md) (B1~B9).
+위치기반 **여행기록 · 3~5초 숏폼 소셜 · 규칙기반 여행 추천** 서비스의 백엔드 API.
+한국관광공사 TourAPI를 후보 소스로 쓰고, 여행 기록을 타임라인으로 정리하며, 공개 피드·소셜·모더레이션·다축 추천을 제공한다.
 
-## 스택
-NestJS · Prisma · PostgreSQL(PostGIS) · Redis · (예정) BullMQ/ffmpeg · S3/CloudFront
+> **상태:** 핵심 도메인 **B1~B8 구현·검증 완료** (스캐폴딩 · TourAPI 연동 · 인증 · 여행기록 · 미디어 · 피드/소셜 · 모더레이션 · 추천). 로컬(PGlite/s3rver)에서 실 DB·실 API·실 영상으로 end-to-end 검증. 배포는 미진행.
 
-## 시작하기
+---
+
+## 기술 스택
+
+| 레이어 | 사용 |
+| --- | --- |
+| 런타임/프레임워크 | Node.js 24 · **NestJS 11** (Express) |
+| ORM/DB | **Prisma 6** · PostgreSQL(PostGIS 예정) |
+| 인증 | JWT(access/refresh) · bcryptjs |
+| 외부 API | 한국관광공사 **TourAPI(KorService2)** — Node 내장 fetch |
+| 미디어 | S3(presigned) · **ffmpeg**(트랜스코딩/썸네일) |
+| 캐시/큐 | Redis(선택, 없으면 graceful) · (운영) BullMQ |
+| 문서 | **Swagger UI** (`/docs`) |
+
+---
+
+## 구현 현황
+
+| 단계 | 도메인 | 핵심 |
+| --- | --- | --- |
+| **B1** | 스캐폴딩 | `/health`, 전역 프리픽스 `/api/v1`, 표준 에러 필터, BigInt 직렬화 |
+| **B2** | TourAPI 연동 | `/places · /festivals · /courses · /meta` + 캐시·일일 쿼터 가드 |
+| **B3** | 인증·계정 | 이메일 가입/JWT/프로필/계정삭제 + **약관동의 이력** |
+| **B4** | 여행 세션·기록 | `/trips` Start/END/타임라인 + **위치 자동 장소매칭** |
+| **B5** | 미디어 | presigned 업로드 → ffmpeg 트랜스코딩+썸네일 → ready (3~5초 검증) |
+| **B6** | 피드·소셜 | 개인/공개 피드, 좋아요·댓글·찜, 공개범위+양방향 차단 강제 |
+| **B7** | 모더레이션 | 신고(상태머신)·차단·문의 + 계정·데이터 하드삭제(S3 포함) |
+| **B8** | 추천 | 다축 규칙 점수(테마·지역·동행·계절·시간·접근·비용·인기) + 코스 다양성 + 이유 |
+
+전체 엔드포인트·요청/응답 스키마는 서버 실행 후 **[Swagger UI `/docs`](#api-문서)** 에서 확인.
+
+### 주요 엔드포인트 요약
+
+```
+# 공개
+GET  /health
+GET  /api/v1/places/nearby · /places/search · /places/:contentId
+GET  /api/v1/festivals · /courses · /meta/areas · /meta/categories
+POST /api/v1/auth/signup · /auth/login · /auth/refresh
+
+# 인증(Bearer)
+GET/PUT/DELETE /api/v1/users/me · /users/me/profile
+POST/GET/PATCH/DELETE /api/v1/trips ...          # 여행 세션·기록·타임라인
+POST /api/v1/media/upload-url · /media/:id/complete · GET /media/:id
+GET  /api/v1/feed/me · /feed/public
+POST /api/v1/trips/:id/likes · /trips/:id/comments · /saves
+GET  /api/v1/recommend · /recommend/now          # 다축 추천(이유 포함)
+POST /api/v1/behaviors                            # 행동로그(수집만)
+POST /api/v1/blocks · /reports · /inquiries       # 모더레이션
+DELETE /api/v1/account                            # 계정+데이터 삭제
+```
+
+---
+
+## 로컬 실행
+
+이 저장소는 **설치 0 대체 인프라**로 바로 돌릴 수 있다(로컬에 docker/postgres/redis 불필요).
+PGlite(WASM Postgres)와 s3rver(S3 목)로 실 DB·실 S3 흐름을 재현한다.
 
 ```bash
-# 1) 의존성
 npm install
 
-# 2) 로컬 인프라 (docker 필요)
-docker compose up -d          # postgres(5432) · redis(6379) · minio(9000/9001)
+# 인프라 (각각 별도 터미널, Ctrl+C 종료)
+node scripts/dev-db.mjs      # :5432  PGlite (데이터 → .pglite/)
+node scripts/dev-s3.mjs      # :9000  s3rver (자격증명 S3RVER/S3RVER, 데이터 → .s3/)
 
-# 3) DB 마이그레이션 + Prisma 클라이언트
-cp .env.example .env          # 필요 시 값 수정 (TOUR_API_KEY 등)
-npm run prisma:migrate        # 최초 스키마 반영
-npm run prisma:generate
-
-# 4) 서버 실행
-npm run start:dev             # http://localhost:3000  (health: /health)
+cp .env.example .env         # TOUR_API_KEY 등 값 채우기
+npm run db:push              # 스키마 반영 (최초 1회)
+npm run start:dev            # :3100  → 확인: curl localhost:3100/health
 ```
 
-> 인프라가 없어도 서버는 부팅되며 `GET /health` 가 각 의존성 상태(`up/down`)를 보고한다.
+- 앱 포트 **3100** (3000은 로컬 타앱 점유 가정) · Redis는 선택(없으면 캐시/쿼터 graceful 비활성)
+- 운영은 실 **PostgreSQL(PostGIS) · Redis · AWS S3/CloudFront** 로 교체. 동형 인프라는 `docker-compose.yml`(postgres·redis·minio) 참고.
 
-### docker 없이 로컬 DB (PGlite)
-docker/postgres 설치가 어려우면 **PGlite(WASM Postgres, 설치 0)** 로 대체한다.
+### 대체 인프라 매핑
 
-```bash
-npm run db:dev     # 터미널 A: PGlite Postgres 를 127.0.0.1:5432 에 노출 (Ctrl+C 종료)
-npm run db:push    # 터미널 B: 스키마를 DB 에 반영 (prisma db push)
-npm run start:dev  # 앱 실행 → /health 의 db=up
+| 로컬(설치 0) | 운영 |
+| --- | --- |
+| PGlite (`dev-db.mjs`) | PostgreSQL + PostGIS |
+| s3rver (`dev-s3.mjs`) | AWS S3 + CloudFront |
+| ffmpeg-static(번들) · 인라인 인코딩 | ffmpeg 워커 / MediaConvert · BullMQ+Redis 큐 |
+
+---
+
+## API 문서
+
+서버 실행 후 브라우저에서:
+
 ```
-데이터는 `backend/.pglite/` 에 영속(gitignore). 진짜 postgres 를 쓸 수 있으면 `docker compose up -d` 를 우선한다.
-> PGlite 는 로컬 검증용 대체재이며, 운영은 PostgreSQL(PostGIS) 을 쓴다.
-
-## 현재 구현
-**B1 스캐폴딩**
-- `GET /health` — DB/Redis/TourAPI 키 상태 리포트 · 전역 프리픽스 `/api/v1`(health 제외)
-- Prisma 스키마 `prisma/schema.prisma`(docs §3 전 모델) · CORS · ValidationPipe · BigInt JSON 직렬화
-
-**B2 TourAPI 연동 레이어** (라이브 검증 완료)
-- `GET /api/v1/places/nearby?lat&lng&radius&type` — 좌표 주변(거리순)
-- `GET /api/v1/places/search?q&type` — 키워드 검색
-- `GET /api/v1/places/:contentId?contentTypeId` — 상세(개요+운영정보+이미지+연관+코스 병합)
-- `GET /api/v1/festivals?date&areaCode` · `GET /api/v1/courses?areaCode`
-- `GET /api/v1/meta/areas` · `GET /api/v1/meta/categories`
-- Redis 캐시(TTL 차등) + 일일 쿼터 가드(Redis 없으면 graceful) · 표준 에러 `{error:{code,message,detail}}`
-
-```bash
-# 예시
-curl -G localhost:3100/api/v1/places/search --data-urlencode "q=경복궁"
-curl "localhost:3100/api/v1/places/nearby?lat=37.795&lng=128.8969&radius=2000"
+http://localhost:3100/docs
 ```
 
-**B3 인증·계정** (코드 완료 / DB 흐름은 docker 후 검증)
-- `POST /api/v1/auth/signup` — 이메일·비번·닉네임 + `agreements`(terms/privacy/age14 필수) → `{access, refresh}`
-- `POST /api/v1/auth/login` · `POST /api/v1/auth/refresh`
-- `GET /api/v1/users/me` · `PUT /api/v1/users/me/profile` · `DELETE /api/v1/users/me` (Bearer 필요)
-- JWT(access/refresh) · bcryptjs · 약관동의 이력(`UserAgreement`) · Prisma 에러 표준화
-- TODO: `POST /auth/kakao` (Kakao 키 설정 후)
+- 39개 엔드포인트가 도메인 태그로 그룹핑, DTO 스키마 자동 문서화(`@nestjs/swagger` CLI 플러그인).
+- 인증 API 테스트: `POST /auth/login` 실행 → `access` 토큰을 우측 상단 **Authorize** 에 입력 → 이후 Bearer 자동 첨부.
+- OpenAPI JSON: `GET /docs-json`.
 
-**B4 여행 세션·기록** (DB end-to-end 검증)
-- `POST /trips`(Start) · `PATCH /trips/:id/end`(END) · `GET /trips` · `GET /trips/:id`(타임라인)
-- `PUT /trips/:id`(제목·공개범위) · `DELETE /trips/:id`(기록 cascade)
-- `POST /trips/:id/items` — 기록 추가 + **위치 자동 장소매칭**(B2 `locationBasedList2` 반경 500m)
-- `DELETE /trips/:id/items/:itemId` — 개별 기록/위치 삭제 · 소유권 강제(남의 여행 404)
+---
 
-**B5 미디어 파이프라인** (실영상 end-to-end 검증)
-- `POST /api/v1/media/upload-url` — `{mime,bytes}` → presigned PUT URL + Media(pending)
-- `POST /api/v1/media/:id/complete` — 업로드 완료 → ffmpeg 트랜스코딩+썸네일 (인라인; 운영은 BullMQ)
-- `GET /api/v1/media/:id` — 상태(`pending/encoding/ready/failed`)·재생URL·썸네일·길이
-- 영상 3~5초 검증, S3(로컬 s3rver) 저장. **로컬 S3:** `node scripts/dev-s3.mjs`(9000, 자격증명 `S3RVER/S3RVER`)
+## 데이터 모델 (요약)
 
-## 디렉토리
+`prisma/schema.prisma` — `User`/`UserProfile`/`UserAgreement` · `Trip`/`TripItem`/`Media` · `PlaceCache` · `Like`/`Comment`/`SavedPlace` · `Block`/`Report`/`Inquiry` · `BehaviorLog`.
+공개범위는 `Visibility` enum **2단계(private/public)** — 친구공개는 값만 추가하는 무손실 확장.
+
+---
+
+## 환경 변수 (`.env.example` 참고)
+
+| 키 | 용도 |
+| --- | --- |
+| `PORT` | 앱 포트(기본 3100) |
+| `DATABASE_URL` | PostgreSQL/PGlite 접속 |
+| `REDIS_URL` | Redis(선택) |
+| `TOUR_API_KEY` | 한국관광공사 서비스키(서버 전용) |
+| `KAKAO_REST_KEY` | Kakao Local/로그인 (선택, 후속) |
+| `JWT_SECRET` / `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` | 토큰 |
+| `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` / `S3_REGION` / `CLOUDFRONT_URL` | 미디어 저장/배포 |
+| `ADMIN_USER_IDS` | 신고 상태변경 운영자(쉼표구분 user id) |
+
+> 키는 `.env`(gitignore)에만. 코드/문서/커밋에 하드코딩 금지.
+
+---
+
+## 프로젝트 구조
+
 ```
 src/
-├─ main.ts            부트스트랩
-├─ app.module.ts
-├─ prisma/            PrismaService(+Module)
-├─ redis/             RedisService(+Module)
-└─ health/            /health
-prisma/schema.prisma  DB 스키마
-docker-compose.yml    postgres·redis·minio
+├─ main.ts · app.module.ts        부트스트랩 · Swagger(/docs)
+├─ common/    auth(가드/데코) · cache · filters(에러표준화) · moderation(차단필터)
+├─ integrations/  tour-api · s3
+├─ prisma · redis · health
+└─ modules/   auth · users · trips · media · places · feed · social · moderation · recommend
+prisma/schema.prisma · scripts/dev-db.mjs · scripts/dev-s3.mjs · docker-compose.yml
 ```
 
-## 다음 (B2~)
-- B2 `integrations/tour-api` — 프로토타입 `server.js` 로직 이식 + 캐시/쿼터, `/places·/meta·/festivals·/courses`
-- B3 인증(카카오·JWT)+약관동의 · B4 여행 세션 · **B5 미디어 파이프라인(최우선 리스크)**
+---
+
+## 검증
+
+각 단계는 로컬 PGlite/s3rver + 실 TourAPI로 end-to-end 확인:
+- **B2/B8** 실 TourAPI (nearby·검색·축제·상세 병합 / 경북·경주 추천 코스)
+- **B3/B4** DB e2e (가입→로그인→프로필→여행 Start→위치매칭→타임라인→삭제)
+- **B5** 실영상 (4초→ready, 10초→failed, S3 original/play/thumb)
+- **B6/B7** 다계정 e2e (피드 공개범위·좋아요/댓글 카운트·차단 제외·신고 상태머신·계정 purge)
+
+---
+
+## 남은 작업
+
+- 카카오 **Local 연동**(카페·맛집 후보 밀도) · **소셜 로그인** (`.env`에 `KAKAO_REST_KEY` 입력 후)
+- 미디어 **BullMQ 큐잉**(현재 인라인) · CloudFront · 미디어↔기록 연결
+- `place_cache` 미러 적재(추천 축 영속화·쿼터 절감)
+- 배포/CI (실 PostgreSQL/Redis/S3 + 공용 URL)
+- 후순위: 친구공개 · 실시간 공동편집 · LLM 추천이유(후보는 API·설명만)
