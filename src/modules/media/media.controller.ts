@@ -1,10 +1,13 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { CreateUploadDto } from './dto/media.dto';
 import { MediaService } from './media.service';
 
 // 실제 경로: /api/v1/media ...  (모두 인증 필요)
+@ApiTags('media')
+@ApiBearerAuth('access-token')
 @Controller('media')
 @UseGuards(JwtAuthGuard)
 export class MediaController {

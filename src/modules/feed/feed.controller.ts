@@ -1,10 +1,13 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { FeedQueryDto } from './dto/feed.dto';
 import { FeedService } from './feed.service';
 
 // /api/v1/feed/*  (인증 필요)
+@ApiTags('feed')
+@ApiBearerAuth('access-token')
 @Controller('feed')
 @UseGuards(JwtAuthGuard)
 export class FeedController {

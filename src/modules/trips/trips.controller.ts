@@ -1,10 +1,13 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { AddTripItemDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
 import { TripsService } from './trips.service';
 
 // 실제 경로: /api/v1/trips ...  (모두 인증 필요)
+@ApiTags('trips')
+@ApiBearerAuth('access-token')
 @Controller('trips')
 @UseGuards(JwtAuthGuard)
 export class TripsController {

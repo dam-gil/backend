@@ -1,10 +1,13 @@
 import { Body, Controller, Get, Post, Query, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { CreateBehaviorDto, RecommendNowQueryDto, RecommendQueryDto } from './dto/recommend.dto';
 import { RecommendService } from './recommend.service';
 
 // /api/v1/recommend*  ·  /behaviors  (인증 필요)
+@ApiTags('recommend')
+@ApiBearerAuth('access-token')
 @Controller()
 @UseGuards(JwtAuthGuard)
 export class RecommendController {

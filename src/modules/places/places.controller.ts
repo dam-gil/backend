@@ -1,7 +1,9 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
 import { PlacesService } from './places.service';
 
 // 전역 프리픽스 적용 → 실제 경로는 /api/v1/places, /api/v1/festivals, /api/v1/courses
+@ApiTags('places')
 @Controller()
 export class PlacesController {
   constructor(private readonly places: PlacesService) {}
