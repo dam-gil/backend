@@ -99,7 +99,19 @@ B9 설계 논의 중 확정된 결정 3개를 `GET /recommend`(홈 선제 추천
 - **콜드스타트** (`region-similarity.ts`, `course.config.ts`): `dataScore = 여행기록수·1 + 저장코스수·2`(저장 코스가 더 강한 신호로 가정)가 임계(5) 미만이면 콜드스타트 판정 → 코사인 유사도 ≥0.6(`REGION_SIMILARITY_MIN`)인 유사 지역이 있으면 그 지역 기록을 **별도 병기**(목표 지역을 대체하지 않음, 요청 지역 코스는 정상 생성).
 - **B8 정합화 fix**: `recommend.service.ts`의 `lane()`/`interleave()`에 하드코딩돼 있던 음식점(39)/카페 제외 로직을 `tag-rules.ts`의 `isExcludedCandidate()` 단일 기준으로 통합(호출부마다 필터 재구현 시 하나만 빠뜨려도 정책이 새는 문제 방지). `STYLE_SYNONYMS`에서도 맛집/감성카페/카페 항목 제거(제외 정책상 해당 theme을 가질 후보가 없어 항상 미매칭이었음) — **온보딩 UI(프론트)의 travelStyles 옵션 목록에서도 맛집/카페 항목 제거 필요**(미반영).
 - **검증 방식**: `scripts/try-course-score.ts`/`try-course-full.ts`(CLI 플래그, 1회성/DB저장) + `scripts/try-course-ui.ts`(수동 확인) + `scripts/try-course-scenarios.ts`(다중 시나리오 회귀 — `data/course-scenarios.json` 편집만으로 시나리오 추가, 결과는 `outputs/results/course_scenarios.json`).
-- **다음 순번**: 이동수단별 반경/must-include/다일차 분할/콜드스타트 시나리오 실측 검증 → `CourseController`/`CourseModule` 작성·API 노출(블랭크 유저 반영은 완료 — 위 B8 노트).
+- **검증 5케이스 실측 완료(2026-07-28)** — `npm run course:full`로 각 케이스 실행, 결과는 아래 표. 이 과정에서 발견한 버그 2건도 같이 수정:
+  - **버그①**: `filterByRadius()`가 어디서도 호출되지 않아 `transport`가 실제로는 무효과였음(특히 `days=1`이면 완전 무시). `assembleCourse()`에서 앵커 기준 `pool` 필터링으로 연결.
+  - **버그②**: `splitIntoDays()`가 거리예산 초과로만 컷을 결정해서, 컷 횟수가 `days-1`로 고정된 상태로 경로 앞쪽에 먼 지점이 몰리면 마지막 날이 나머지를 전부 떠안는 불균형 발생(`area=35,days=3` 실측: 2/2/11). 목표 개수(남은 후보/남은 일수, 매 컷 재계산)를 병행하고 거리컷은 그 날이 목표치 60% 이상 찼을 때만 허용하도록 수정 → 같은 시나리오 3/4/8로 개선.
+
+  | # | 케이스 | 조건 | 결과 |
+  | --- | --- | --- | --- |
+  | ① | 이동수단 반경 차이 | area=35, start=포항(→감포항 매칭), rows=15, days=1 | car(25km): 감포항+3곳(총 4곳) vs transit(5km): 감포항만(총 1곳) — 버그① 수정 후 실측 차이 확인 |
+  | ② | must-include 앵커 | area=1, theme=액티비티, category=액티비티, mood=핫플, mustInclude=국립중앙박물관(의도적 취향 불일치) | 이유 문구에 취향/무드/계절 매칭 근거 없이 "꼭 가고 싶다고 하신 곳이에요"만 붙은 채로 1번 자리에 포함 — 점수 무관 앵커 배치 확인 |
+  | ③ | 다일차 분할 | area=35, theme=자연,역사, days=3, rows=20, transport=car | 버그② 수정 전 2/2/11 → 수정 후 3/4/8로 개선(완전 균등은 아니나 지리적 밀집도 반영이라 합리적 범위로 판단) |
+  | ④ | 콜드스타트 | area=6(부산), theme=자연,액티비티 | tripCount=0·courseCount=0 → 콜드스타트 판정, "성격이 비슷한 지역(areaCode=39 제주, 유사도 0.93) 참고" 안내문구 노출. 코스 아이템 5곳 전부 부산 실제 장소 — **목표 지역 대체 없음** 확인 |
+  | ⑤ | blank vs 온보딩 1개 | `GET /recommend`(B8) — blank 유저 vs `styles=역사` | blank: `blankFallback:true`, 이유는 계절/대표성 기반("여름에 가기 좋아요"/"이 지역 인기 장소예요")만. `styles=역사`: `blankFallback:false`, 매칭 후보만 "취향(자연·역사)과 잘 맞아요" — 랭킹·이유 모두 갈림 확인 |
+
+- **다음 순번**: `CourseController`/`CourseModule` 작성·API 노출.
 - 지킬 제약(설계 유지): 후보 100% TourAPI(LLM이 장소 생성 안 함), 추천 이유는 매칭 축에서 규칙 조립(LLM 미사용), 가중치·반경은 `course.config.ts` 상수로 분리, 분류 함수는 순수함수 유지. 범위 밖: 협업 필터링·학습형 가중치 자동 최적화·카카오 실이동시간 라우팅·LLM 코스 요약.
 
 ### B6 구현 노트 (2026-07-16)
