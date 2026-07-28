@@ -1,6 +1,7 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { CacheService } from '../../common/cache/cache.service';
 import { TourApiResult, TourApiService } from '../../integrations/tour-api/tour-api.service';
+import { KakaoLocalService, KakaoSearchResult } from '../../integrations/kakao-local/kakao-local.service';
 
 // 캐시 TTL(초) — docs/04_BACKEND_DESIGN §6.1
 const TTL = {
@@ -9,7 +10,11 @@ const TTL = {
   course: 7 * 24 * 60 * 60,
   detail: 7 * 24 * 60 * 60,
   meta: 30 * 24 * 60 * 60,
+  kakao: 24 * 60 * 60, // 카카오 Local 카테고리 검색(결정 S-3) — 상호 존재는 자주 안 바뀌어 TourAPI list(5분)보다 길게
 };
+
+// 카카오 Local 일일 쿼터(무료 티어 기본 100,000/day) — TourAPI(900/900)보다 훨씬 넉넉해 별도 카운터로 분리
+const KAKAO_DAILY_QUOTA = 90000;
 
 export interface PlaceDetail {
   common: Record<string, any> | null;
@@ -34,6 +39,7 @@ export interface PlaceDetail {
 export class PlacesService {
   constructor(
     private readonly tour: TourApiService,
+    private readonly kakao: KakaoLocalService,
     private readonly cache: CacheService,
   ) {}
 
@@ -47,6 +53,24 @@ export class PlacesService {
       );
     }
     return this.tour.call(op, params);
+  }
+
+  /** 카카오 Local 실호출 래퍼: 쿼터 소비(별도 카운터) → 초과 시 503 */
+  private async callKakaoGuarded(categoryGroupCode: string, x: string, y: string, radius: number, size: number) {
+    const quota = await this.cache.consumeQuota(KAKAO_DAILY_QUOTA, 'kakao');
+    if (!quota.allowed) {
+      throw new HttpException(
+        { code: 'KAKAO_QUOTA_EXCEEDED', message: `일일 카카오 Local 한도 초과(${quota.count})` },
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    return this.kakao.searchByCategory(categoryGroupCode, x, y, radius, size);
+  }
+
+  /** 카카오 Local 카테고리 검색(캐시 경유) — 카페(CE7)/음식점(FD6) 후보 수집용(결정 S-2/S-3). x=lng, y=lat. */
+  async kakaoNearby(categoryGroupCode: string, x: string, y: string, radius: number, size = 15): Promise<KakaoSearchResult> {
+    const key = `kakao:cat:${categoryGroupCode}:${x}:${y}:${radius}:${size}`;
+    return this.cache.wrap(key, TTL.kakao, () => this.callKakaoGuarded(categoryGroupCode, x, y, radius, size));
   }
 
   /** 좌표 기반 주변 관광지 (mapX=경도/lng, mapY=위도/lat) */

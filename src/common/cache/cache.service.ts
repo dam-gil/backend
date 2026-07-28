@@ -49,11 +49,11 @@ export class CacheService {
    * 실호출 1건 소비를 기록하고 한도 초과 여부 반환.
    * Redis 미기동 시엔 항상 허용(가드 비활성) — 개발 편의.
    */
-  async consumeQuota(limit = 900): Promise<{ allowed: boolean; count: number }> {
+  async consumeQuota(limit = 900, prefix = 'tour'): Promise<{ allowed: boolean; count: number }> {
     try {
       if (!(await this.ready())) return { allowed: true, count: 0 };
       const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      const key = `tour:quota:${day}`;
+      const key = `${prefix}:quota:${day}`;
       const count = await this.redis.client.incr(key);
       if (count === 1) await this.redis.client.expire(key, 60 * 60 * 26);
       return { allowed: count <= limit, count };
