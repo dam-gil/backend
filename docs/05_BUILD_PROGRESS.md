@@ -11,7 +11,7 @@
 **현재 상태 (2026-07-28)**
 - ✅ 백엔드 **B1~B8 완료·실검증** (스캐폴딩·TourAPI·인증·여행기록·미디어·피드/소셜·모더레이션·추천) — §2
 - ✅ **B8 블랭크 유저 반영 + docs repo 이전** — `GET /recommend`(홈 선제 추천) 대상으로 ① theme 미설정 시 0.5 중립 통일 ② 소프트 온보딩(`?styles=`) ③ 완전 blank 시 대표성(TourAPI 원순서)+진행축제+계절매칭 폴백 구현·로컬 e2e 실검증(§2 B8 노트). `docs/`도 `triplog/`(버전관리 밖) → `backend/docs/`(이 repo 안)로 이전해 코드와 함께 이력 추적
-- ✅ **B9(여행 코스 생성) 완료·API 노출** — 스키마 + Stage0~5(콜드스타트·분류·점수화·라우팅·다일차 조립) + `CourseController`(`POST /courses`·`GET /courses/mine`·`GET /courses/:id`·`POST /courses/:id/events`). 5케이스 실측 검증 중 버그 2건(`filterByRadius` 미연결, `splitIntoDays` 불균형) 발견·수정(§2 B9 노트). **미완**: `region_profiles` 사전계산 미적재(현재는 매 요청 즉석 계산), `pop`(인기) 축 SavedPlace 미연동(중립 0 고정)
+- ✅ **B9(여행 코스 생성) 완료·API 노출 — 여기서 마무리(2026-07-28)** — 스키마 + Stage0~5(콜드스타트·분류·점수화·라우팅·다일차 조립) + `CourseController`(`POST /courses`·`GET /courses/mine`·`GET /courses/:id`·`POST /courses/:id/events`). 5케이스 실측 검증 중 버그 2건(`filterByRadius` 미연결, `splitIntoDays` 불균형) 발견·수정(§2 B9 노트). 남은 한계 2건(`pop` 축 미연동·앵커 주변 밀도)은 **의도적으로 보류 — 카카오 Local 연동 세션에 함께 처리**(§0 표, §2 B9 노트)
 - ✅ **다축 태깅 규칙 구현** ([06_TAGGING_SCHEME](./06_TAGGING_SCHEME.md) → `recommend/tag-rules.ts`) — 실 TourAPI 검증
 - ✅ **GitHub 원격 연결** — `github.com/dam-gil/backend` (`triplog/backend/` = repo 루트)
 - ✅ **앱스토어 게이트 충족** — 신고·차단·문의·계정삭제(§11 체크리스트 5~10 서버측 완료)
@@ -21,8 +21,7 @@
 **바로 이어서 할 수 있는 것 (택1)**
 | 옵션 | 내용 | 선행조건 | 추천 |
 | --- | --- | --- | --- |
-| **B9 인기(pop) 축 연동** | `course-score.ts`의 `pop`(가중치 .12)이 SavedPlace 미연동으로 항상 0 — `CoursesService.generate()`에 인기 조회 붙이기(B8 `recommend.service.ts`의 `popularity()` 패턴 재사용) | B9 API 노출(완료) | 다음 순번 |
-| 카카오 Local 연동 | 장소 후보 밀도 보강(결정 B) — **단, 카페·맛집 밀도 보강 목적은 2026-07-21 제외 결정으로 소멸**. 다른 유형(관광지 등) 밀도 보강 필요 여부는 재검토 필요. B9 앵커(mustInclude/start) 주변 후보가 province 단위 샘플링(rows=12)만으론 종종 0~수 곳뿐인 문제(2026-07-28 발견, §2 B9 노트)도 같은 방향의 보강으로 완화 가능 | `.env`에 REST 키 입력 | 우선순위 재검토 |
+| **카카오 Local 연동** — 진행 시 B9 잔여 2건도 함께 처리 | 장소 후보 밀도 보강(결정 B) — **단, 카페·맛집 밀도 보강 목적은 2026-07-21 제외 결정으로 소멸**. 다른 유형(관광지 등) 밀도 보강 필요 여부는 재검토 필요. **의도적 보류 항목**: ① B9 앵커(mustInclude/start) 주변 후보가 province 단위 샘플링(rows=12)만으론 종종 0~수 곳뿐인 문제(2026-07-28 발견, §2 B9 노트) — 이 연동으로 앵커 좌표 기준 밀도 보강 시 같이 완화. ② `course-score.ts`의 `pop`(가중치 .12) — 지금은 SavedPlace(찜) 데이터 자체가 거의 없어 지금 연동해도 효과가 0이라 뒤로 미룸(로직 자체는 B8 `recommend.service.ts`의 `popularity()` 패턴 재사용하면 됨, 데이터 쌓인 뒤 처리) | `.env`에 REST 키 입력(사용자가 추후 입력 예정) | 카카오 키 입력 후 |
 | 카카오 로그인 | `POST /auth/kakao` | REST 키 + 실토큰 | 로그인 e2e는 실토큰 필요 |
 | 미디어 BullMQ 큐잉 | 인라인 인코딩 → durable 큐 전환 | Redis 기동 | 운영 전 필수 |
 | `place_cache` 미러 적재 | 상세 DB 미러(B2 잔여) → 추천 축 영속화·쿼터 절감 | DB | 추천 규모화 시 |
@@ -68,7 +67,7 @@ npm run db:push && npm run start:dev   # :3100 → 확인: curl localhost:3100/h
 | **B6 피드·소셜** | 개인/공개 피드, 좋아요 토글·댓글·장소 찜, 공개범위+양방향 차단 강제 | ✅ | DB e2e(2계정): 공개피드 노출·닉네임 조인·liked 플래그·좋아요/댓글 카운트·본인만 삭제(403)·차단 시 404+피드 제외 |
 | **B7 모더레이션** | 신고(상태머신)·차단·문의 + 계정·데이터 하드삭제(S3 포함) | ✅ | DB e2e(3계정): 차단 멱등/자기차단400/피드제외·신고 중복방지/허수404·운영자게이트403·상태머신(open→reviewing→resolved, 역전이409)·계정삭제 시 콘텐츠 purge+남의여행 좋아요카운트 보정+신고 분리보관 |
 | **B8 추천** | 다축 규칙 점수기(테마·지역·동행·계절·시간·접근·비용·인기) + 코스 다양성 + 이유 + 행동로그 | ✅ | 실 TourAPI: 경북 선호→팔공산·낙동강 코스(레인 균형+이유), `/recommend/now`(경주 좌표→근접순+야간매칭+근처축제), `/behaviors` 적재. **음식점·카페(39)·숙박(32)는 2026-07-21·22 결정으로 추천 범위에서 제외**(개인편차·품질 신뢰도 문제, 숙박은 유저가 별도로 정하는 영역) |
-| **B9 코스 생성** | Stage0(콜드스타트 지역유사도)~Stage5(코스 조립) 로직 + 이동수단별 라우팅/반경 + `CourseController` API | ✅ | 시나리오 스크립트 검증(2026-07-27) + 5케이스 실측 검증·API e2e(2026-07-28, §2 B9 노트). `region_profiles` 사전계산 미적재(즉석 계산 중)·`pop` 축 미연동은 잔여 |
+| **B9 코스 생성** | Stage0(콜드스타트 지역유사도)~Stage5(코스 조립) 로직 + 이동수단별 라우팅/반경 + `CourseController` API | ✅ 완료(여기서 마무리) | 시나리오 스크립트 검증(2026-07-27) + 5케이스 실측 검증·API e2e(2026-07-28, §2 B9 노트). `pop` 축 미연동·앵커 주변 밀도는 카카오 Local 연동 시 함께 처리(의도적 보류) |
 
 세부 체크리스트는 [03_TODO.md](./03_TODO.md) 참고.
 
@@ -112,8 +111,10 @@ B9 설계 논의 중 확정된 결정 3개를 `GET /recommend`(홈 선제 추천
   | ⑤ | blank vs 온보딩 1개 | `GET /recommend`(B8) — blank 유저 vs `styles=역사` | blank: `blankFallback:true`, 이유는 계절/대표성 기반("여름에 가기 좋아요"/"이 지역 인기 장소예요")만. `styles=역사`: `blankFallback:false`, 매칭 후보만 "취향(자연·역사)과 잘 맞아요" — 랭킹·이유 모두 갈림 확인 |
 
 - **API 노출(2026-07-28)**: `modules/courses`(`CoursesController`/`CoursesService`) — `POST /courses`(생성+저장)·`GET /courses/mine`·`GET /courses/:id`·`POST /courses/:id/events`. `PlacesService`(캐시·쿼터가드)와 앱의 `PrismaService`를 그대로 재사용(스크립트처럼 raw fetch·별도 PrismaClient 안 씀). 기존 B2 `GET /courses`(TourAPI 여행코스 프록시)와 경로는 같지만 메서드(POST)가 달라 충돌 없음. e2e로 생성→목록→상세→이벤트 전부 200, 검증 오류 400, 남의 코스 404 확인.
-- **알게 된 한계**: mustInclude/start 앵커를 줬을 때, province 단위로 얕게(유형당 12곳) 수집한 후보 중 앵커 반경 안에 드는 게 극소수~0인 경우가 있음(예: area=35, mustInclude=첨성대 단독 → 1곳만 나옴 — 5케이스 중 ①에서도 동일 패턴 관측). 후보 수집을 area 전체가 아니라 앵커 좌표 기준 `locationBasedList2`로 보강하면 완화 가능 — 카카오 Local 연동과 같은 방향의 후속 과제로 남김(§0 표).
-- **다음 순번**: `pop`(인기) 축 SavedPlace 연동, 앵커 주변 후보 밀도 보강.
+- **알게 된 한계 (의도적 보류, 2026-07-28 결정)**: 아래 2건은 지금 붙이지 않기로 함 — 카카오 Local 연동 세션에 함께 처리.
+  1. mustInclude/start 앵커를 줬을 때, province 단위로 얕게(유형당 12곳) 수집한 후보 중 앵커 반경 안에 드는 게 극소수~0인 경우가 있음(예: area=35, mustInclude=첨성대 단독 → 1곳만 나옴 — 5케이스 중 ①에서도 동일 패턴 관측). 후보 수집을 area 전체가 아니라 앵커 좌표 기준 `locationBasedList2`로 보강하면 완화 가능하지만, 카카오 Local 연동과 같은 방향의 작업이라 그때 같이 처리.
+  2. `course-score.ts`의 `pop`(가중치 .12) — SavedPlace(찜) 데이터가 지금 거의 없어서(신규 앱) 지금 연동해도 효과가 0. 로직은 B8 `recommend.service.ts`의 `popularity()` 패턴 그대로 재사용하면 되니 구현 자체는 어렵지 않지만, 데이터가 쌓이기 전엔 붙일 이유가 없어 보류.
+- **B9는 여기서 마무리**. 다음은 카카오 REST 키 입력(사용자) → 카카오 Local·로그인 연동.
 - 지킬 제약(설계 유지): 후보 100% TourAPI(LLM이 장소 생성 안 함), 추천 이유는 매칭 축에서 규칙 조립(LLM 미사용), 가중치·반경은 `course.config.ts` 상수로 분리, 분류 함수는 순수함수 유지. 범위 밖: 협업 필터링·학습형 가중치 자동 최적화·카카오 실이동시간 라우팅·LLM 코스 요약.
 
 ### B6 구현 노트 (2026-07-16)
@@ -232,10 +233,10 @@ Node 24 내장 `fetch` 사용(외부 HTTP 의존성 0). 결정 근거는 [planni
 
 | 단계 | 내용 | 비고 |
 | --- | --- | --- |
-| B9 잔여 | `pop`(인기) 축 SavedPlace 연동 · 앵커 주변 후보 밀도 보강(locationBasedList2) · `region_profiles` 사전계산 적재(현재 즉석 계산) | 다음 세션 진행 대상 |
+| B9 잔여 (의도적 보류) | `pop`(인기) 축 SavedPlace 연동(찜 데이터 쌓이기 전엔 효과 0) · 앵커 주변 후보 밀도 보강(locationBasedList2) — **둘 다 카카오 Local 연동 시 함께** · `region_profiles` 사전계산 적재(현재 즉석 계산, 급하지 않음) | 카카오 키 입력 후 |
 | B8 잔여 | 온보딩 UI(프론트)의 travelStyles 옵션 목록에서 맛집/카페 항목 제거(백엔드는 이미 미매칭 처리) | 프론트 담당 |
 | B10~ | 친구공개·실시간 공동편집·혼잡도/날씨·LLM(추천이유/코스요약, 후보는 API·설명만) | 후순위 |
-| 잔여 | B3 카카오 로그인·B2 카카오 Local(**키 확보, `.env` 입력 대기**)·B5 BullMQ·미디어↔기록 연결·`place_cache` 미러(추천 축 영속화) | 외부 키/Redis |
+| 잔여 | B3 카카오 로그인·B2 카카오 Local(**키 확보, `.env` 입력 대기**, 위 B9 잔여 2건도 이때 같이)·B5 BullMQ·미디어↔기록 연결·`place_cache` 미러(추천 축 영속화) | 외부 키/Redis |
 
 ---
 
