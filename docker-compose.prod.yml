@@ -1,0 +1,37 @@
+# 프로덕션 배포용(EC2 단일 인스턴스). 앱 + Postgres 2개만 — Redis/S3/BullMQ 는 이번 범위 아님
+# (docs/08_DEPLOYMENT.md 참고). 로컬 개발용 docker-compose.yml(postgis+redis+minio)과는 별개 파일.
+#
+# 시크릿은 이 파일과 같은 디렉터리의 .env 에서 읽음(git 커밋 금지, .gitignore 처리됨).
+# docker compose 는 프로젝트 디렉터리의 .env 를 자동으로 읽어 ${VAR} 치환에 쓰고,
+# app 서비스는 env_file 로 같은 파일을 프로세스 환경변수로도 그대로 주입받음.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: triplog
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: triplog
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U triplog"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # 외부 미노출 — app 컨테이너만 컴포즈 내부 네트워크로 접근
+
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+    ports:
+      - "127.0.0.1:3100:3100" # 호스트 루프백에만 바인딩 — Caddy 가 프록시, 외부에 직접 노출 안 함
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
