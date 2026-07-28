@@ -1,0 +1,1624 @@
+{
+  "generatedAt": "2026-07-27T09:34:19.020Z",
+  "results": [
+    {
+      "id": "gyeongbuk-nature-history",
+      "label": "경북 · 자연/역사 선호 · 팔공산 찜",
+      "condition": {
+        "area": 35,
+        "theme": [
+          "자연",
+          "역사"
+        ],
+        "mood": [
+          "조용한",
+          "자연친화"
+        ],
+        "category": [
+          "자연",
+          "역사문화"
+        ],
+        "liked": "팔공산"
+      },
+      "likedInfo": {
+        "title": "경산의 팔공산 갓바위에 오르다",
+        "category": "힐링",
+        "moods": []
+      },
+      "candidateCount": 36,
+      "ranking": [
+        {
+          "rank": 1,
+          "score": 0.8,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "대가야 역사테마관광지",
+          "contentId": "1067369"
+        },
+        {
+          "rank": 2,
+          "score": 0.8,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "동락공원",
+          "contentId": "1119452"
+        },
+        {
+          "rank": 3,
+          "score": 0.8,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "안동 장승공원",
+          "contentId": "1181011"
+        },
+        {
+          "rank": 4,
+          "score": 0.8,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "낙동강",
+          "contentId": "1236810"
+        },
+        {
+          "rank": 5,
+          "score": 0.75,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "부용대",
+          "contentId": "1180825"
+        },
+        {
+          "rank": 6,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "구미코",
+          "contentId": "1125796"
+        },
+        {
+          "rank": 7,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "마애선사유적전시관",
+          "contentId": "1181087"
+        },
+        {
+          "rank": 8,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "포항문화원",
+          "contentId": "129712"
+        },
+        {
+          "rank": 9,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "안동시민회관",
+          "contentId": "129752"
+        },
+        {
+          "rank": 10,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "안동시립박물관",
+          "contentId": "129772"
+        },
+        {
+          "rank": 11,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "국립경국대학교 박물관",
+          "contentId": "129827"
+        },
+        {
+          "rank": 12,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "영남대학교박물관",
+          "contentId": "129843"
+        },
+        {
+          "rank": 13,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "의성문화원",
+          "contentId": "130012"
+        },
+        {
+          "rank": 14,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "청도문화원",
+          "contentId": "130014"
+        },
+        {
+          "rank": 15,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "예천문화원",
+          "contentId": "130015"
+        },
+        {
+          "rank": 16,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "성주문화원",
+          "contentId": "130016"
+        },
+        {
+          "rank": 17,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "봉화문화원",
+          "contentId": "130019"
+        },
+        {
+          "rank": 18,
+          "score": 0.64,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "금오산성",
+          "contentId": "1118806"
+        },
+        {
+          "rank": 19,
+          "score": 0.64,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "구미 선산향교",
+          "contentId": "1119550"
+        },
+        {
+          "rank": 20,
+          "score": 0.64,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "구미 채미정",
+          "contentId": "1119621"
+        },
+        {
+          "rank": 21,
+          "score": 0.64,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "매학정일원",
+          "contentId": "1129226"
+        },
+        {
+          "rank": 22,
+          "score": 0.64,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "안동 하회마을 겸암정사",
+          "contentId": "1180879"
+        },
+        {
+          "rank": 23,
+          "score": 0.64,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "삼귀정",
+          "contentId": "1181386"
+        },
+        {
+          "rank": 24,
+          "score": 0.626,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "자연친화"
+          ],
+          "title": "울릉아쿠아캠프",
+          "contentId": "1200671"
+        },
+        {
+          "rank": 25,
+          "score": 0.596,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "자연친화"
+          ],
+          "title": "석포일출일몰전망대",
+          "contentId": "1136251"
+        },
+        {
+          "rank": 26,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "세븐밸리 컨트리클럽",
+          "contentId": "1031073"
+        },
+        {
+          "rank": 27,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[영덕 블루로드] 3코스 바람의 언덕",
+          "contentId": "1041317"
+        },
+        {
+          "rank": 28,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 1코스] 칠백리길",
+          "contentId": "1043293"
+        },
+        {
+          "rank": 29,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 2코스] 초원길",
+          "contentId": "1043329"
+        },
+        {
+          "rank": 30,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 11코스] 바람소리길",
+          "contentId": "1043501"
+        },
+        {
+          "rank": 31,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 12코스] 똥고개길",
+          "contentId": "1043547"
+        },
+        {
+          "rank": 32,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 13코스] 천년길",
+          "contentId": "1043557"
+        },
+        {
+          "rank": 33,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 8코스] 이전길",
+          "contentId": "1043724"
+        },
+        {
+          "rank": 34,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 9코스] 소곰길",
+          "contentId": "1043734"
+        },
+        {
+          "rank": 35,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 4코스] 아자개성길",
+          "contentId": "1043760"
+        },
+        {
+          "rank": 36,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 7코스] 가야길",
+          "contentId": "1043780"
+        }
+      ]
+    },
+    {
+      "id": "jeju-active-hotspot",
+      "label": "제주 · 액티비티/핫플 선호, 찜 없음",
+      "condition": {
+        "area": 39,
+        "theme": [
+          "액티비티",
+          "체험"
+        ],
+        "mood": [
+          "핫플",
+          "인스타감성"
+        ],
+        "category": [
+          "액티비티",
+          "힐링"
+        ],
+        "liked": null
+      },
+      "likedInfo": null,
+      "candidateCount": 36,
+      "ranking": [
+        {
+          "rank": 1,
+          "score": 0.72,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "제주청소년수련원",
+          "contentId": "131222"
+        },
+        {
+          "rank": 2,
+          "score": 0.72,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "오라컨트리클럽",
+          "contentId": "131268"
+        },
+        {
+          "rank": 3,
+          "score": 0.72,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "캐슬렉스제주 골프클럽",
+          "contentId": "131269"
+        },
+        {
+          "rank": 4,
+          "score": 0.72,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "탐라승마장",
+          "contentId": "131604"
+        },
+        {
+          "rank": 5,
+          "score": 0.72,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "제주해양레저",
+          "contentId": "131623"
+        },
+        {
+          "rank": 6,
+          "score": 0.72,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "서귀포시청소년수련관",
+          "contentId": "131644"
+        },
+        {
+          "rank": 7,
+          "score": 0.72,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "크라운컨트리클럽",
+          "contentId": "131649"
+        },
+        {
+          "rank": 8,
+          "score": 0.72,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "제주승마공원",
+          "contentId": "1755101"
+        },
+        {
+          "rank": 9,
+          "score": 0.69,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "제주제트",
+          "contentId": "131829"
+        },
+        {
+          "rank": 10,
+          "score": 0.61,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "자연친화"
+          ],
+          "title": "추자군도",
+          "contentId": "131103"
+        },
+        {
+          "rank": 11,
+          "score": 0.61,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "자연친화"
+          ],
+          "title": "제주항 서부두방파제",
+          "contentId": "131106"
+        },
+        {
+          "rank": 12,
+          "score": 0.61,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "자연친화"
+          ],
+          "title": "차귀도 바다낚시",
+          "contentId": "131107"
+        },
+        {
+          "rank": 13,
+          "score": 0.53,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "사라봉",
+          "contentId": "1069144"
+        },
+        {
+          "rank": 14,
+          "score": 0.53,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "별도봉",
+          "contentId": "1069292"
+        },
+        {
+          "rank": 15,
+          "score": 0.53,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "사라오름",
+          "contentId": "1215292"
+        },
+        {
+          "rank": 16,
+          "score": 0.53,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "수월봉",
+          "contentId": "126434"
+        },
+        {
+          "rank": 17,
+          "score": 0.53,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "성산일출봉 [유네스코 세계자연유산]",
+          "contentId": "126435"
+        },
+        {
+          "rank": 18,
+          "score": 0.53,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "성판악",
+          "contentId": "126436"
+        },
+        {
+          "rank": 19,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "세계조가비박물관",
+          "contentId": "1220821"
+        },
+        {
+          "rank": 20,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "서귀포시립기당미술관",
+          "contentId": "129767"
+        },
+        {
+          "rank": 21,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "제주 탑동해변공연장",
+          "contentId": "129895"
+        },
+        {
+          "rank": 22,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "한국야구명예전당",
+          "contentId": "130141"
+        },
+        {
+          "rank": 23,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "아프리카 박물관",
+          "contentId": "130180"
+        },
+        {
+          "rank": 24,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "서귀포문화원",
+          "contentId": "130193"
+        },
+        {
+          "rank": 25,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "제주항일기념관",
+          "contentId": "130308"
+        },
+        {
+          "rank": 26,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "제주민속촌",
+          "contentId": "130474"
+        },
+        {
+          "rank": 27,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "서복전시관",
+          "contentId": "130682"
+        },
+        {
+          "rank": 28,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "김영갑갤러리두모악",
+          "contentId": "130723"
+        },
+        {
+          "rank": 29,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "제주통일관",
+          "contentId": "130745"
+        },
+        {
+          "rank": 30,
+          "score": 0.494,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "제주돌마을공원",
+          "contentId": "130856"
+        },
+        {
+          "rank": 31,
+          "score": 0.414,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "천지연폭포",
+          "contentId": "126438"
+        },
+        {
+          "rank": 32,
+          "score": 0.414,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "천제연폭포",
+          "contentId": "126439"
+        },
+        {
+          "rank": 33,
+          "score": 0.384,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "에코랜드테마파크",
+          "contentId": "1146121"
+        },
+        {
+          "rank": 34,
+          "score": 0.384,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "안덕계곡",
+          "contentId": "126440"
+        },
+        {
+          "rank": 35,
+          "score": 0.384,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "돈내코 원앙폭포",
+          "contentId": "126441"
+        },
+        {
+          "rank": 36,
+          "score": 0.334,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "제주도 국가지질공원",
+          "contentId": "1162240"
+        }
+      ]
+    },
+    {
+      "id": "seoul-quiet-local",
+      "label": "서울 · 조용한/로컬 선호 · 북촌한옥마을 찜",
+      "condition": {
+        "area": 1,
+        "theme": [
+          "문화",
+          "역사"
+        ],
+        "mood": [
+          "조용한",
+          "로컬"
+        ],
+        "category": [
+          "역사문화",
+          "힐링"
+        ],
+        "liked": "북촌한옥마을"
+      },
+      "likedInfo": {
+        "title": "북촌한옥마을",
+        "category": "역사문화",
+        "moods": [
+          "전통적",
+          "자연친화"
+        ]
+      },
+      "candidateCount": 36,
+      "ranking": [
+        {
+          "rank": 1,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "서울특별시교육청 정독도서관",
+          "contentId": "1019294"
+        },
+        {
+          "rank": 2,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "긱 라이브하우스",
+          "contentId": "1019327"
+        },
+        {
+          "rank": 3,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "금나래아트홀",
+          "contentId": "1105871"
+        },
+        {
+          "rank": 4,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "상상톡톡 미술관",
+          "contentId": "1106194"
+        },
+        {
+          "rank": 5,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "창덕궁 소극장",
+          "contentId": "1112029"
+        },
+        {
+          "rank": 6,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "양천문화회관",
+          "contentId": "1113537"
+        },
+        {
+          "rank": 7,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "예림당아트홀",
+          "contentId": "1188653"
+        },
+        {
+          "rank": 8,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "배재학당역사박물관",
+          "contentId": "1198901"
+        },
+        {
+          "rank": 9,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "CTS아트홀",
+          "contentId": "1250301"
+        },
+        {
+          "rank": 10,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "세종문화회관",
+          "contentId": "129735"
+        },
+        {
+          "rank": 11,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "예술의전당",
+          "contentId": "129747"
+        },
+        {
+          "rank": 12,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "환기미술관",
+          "contentId": "129760"
+        },
+        {
+          "rank": 13,
+          "score": 0.686,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "중명전",
+          "contentId": "1017547"
+        },
+        {
+          "rank": 14,
+          "score": 0.686,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "호암산성",
+          "contentId": "1116022"
+        },
+        {
+          "rank": 15,
+          "score": 0.54,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "와룡공원",
+          "contentId": "1019041"
+        },
+        {
+          "rank": 16,
+          "score": 0.54,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "뚝섬한강공원",
+          "contentId": "1030763"
+        },
+        {
+          "rank": 17,
+          "score": 0.54,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "여의도한강공원",
+          "contentId": "1059479"
+        },
+        {
+          "rank": 18,
+          "score": 0.54,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "망원한강공원",
+          "contentId": "1059638"
+        },
+        {
+          "rank": 19,
+          "score": 0.54,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "봉화산근린공원",
+          "contentId": "1115299"
+        },
+        {
+          "rank": 20,
+          "score": 0.54,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "갈산공원",
+          "contentId": "1116925"
+        },
+        {
+          "rank": 21,
+          "score": 0.54,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "사가정공원",
+          "contentId": "1117141"
+        },
+        {
+          "rank": 22,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "강동그린웨이 가족캠핑장",
+          "contentId": "1017568"
+        },
+        {
+          "rank": 23,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "난지한강공원 익스트림장",
+          "contentId": "1029885"
+        },
+        {
+          "rank": 24,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[북악하늘길 2산책로] 하늘교~성북천발원지",
+          "contentId": "1037020"
+        },
+        {
+          "rank": 25,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[북악하늘길 3산책로] 북카페~숲속다리",
+          "contentId": "1037027"
+        },
+        {
+          "rank": 26,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[북악하늘길 스카이웨이] 하늘한마당~하늘마루",
+          "contentId": "1037031"
+        },
+        {
+          "rank": 27,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "여의도 둘레길(여의도 자전거도로)",
+          "contentId": "1054888"
+        },
+        {
+          "rank": 28,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[북한산 둘레길 4구간] 솔샘길",
+          "contentId": "1196871"
+        },
+        {
+          "rank": 29,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[북한산 둘레길 10구간] 내시묘역길",
+          "contentId": "1197225"
+        },
+        {
+          "rank": 30,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "목동아이스링크(실내)",
+          "contentId": "130978"
+        },
+        {
+          "rank": 31,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "자연친화"
+          ],
+          "title": "고덕사회체육센터",
+          "contentId": "130999"
+        },
+        {
+          "rank": 32,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "시립목동청소년센터",
+          "contentId": "131137"
+        },
+        {
+          "rank": 33,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "서울청소년수련관",
+          "contentId": "131138"
+        },
+        {
+          "rank": 34,
+          "score": 0.494,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "자연친화"
+          ],
+          "title": "서래마을",
+          "contentId": "1021339"
+        },
+        {
+          "rank": 35,
+          "score": 0.494,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "자연친화"
+          ],
+          "title": "양천구어린이교통안전교육장",
+          "contentId": "1105980"
+        },
+        {
+          "rank": 36,
+          "score": 0.49,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "봉화산(서울)",
+          "contentId": "1115042"
+        }
+      ]
+    }
+  ],
+  "likedChangeResults": [
+    {
+      "id": "gyeongbuk-nature-history-plus-bulguksa",
+      "label": "경북 시나리오에서 팔공산 대신 불국사를 찜한 경우",
+      "basedOn": "gyeongbuk-nature-history",
+      "likedInfo": {
+        "title": "경주 불국사 [유네스코 세계유산]",
+        "category": "자연",
+        "moods": [
+          "자연친화"
+        ]
+      },
+      "ranking": [
+        {
+          "rank": 1,
+          "score": 0.789,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "대가야 역사테마관광지",
+          "contentId": "1067369",
+          "beforeRank": 1,
+          "rankDelta": 0
+        },
+        {
+          "rank": 2,
+          "score": 0.789,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "동락공원",
+          "contentId": "1119452",
+          "beforeRank": 2,
+          "rankDelta": 0
+        },
+        {
+          "rank": 3,
+          "score": 0.789,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "안동 장승공원",
+          "contentId": "1181011",
+          "beforeRank": 3,
+          "rankDelta": 0
+        },
+        {
+          "rank": 4,
+          "score": 0.789,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "낙동강",
+          "contentId": "1236810",
+          "beforeRank": 4,
+          "rankDelta": 0
+        },
+        {
+          "rank": 5,
+          "score": 0.739,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "부용대",
+          "contentId": "1180825",
+          "beforeRank": 5,
+          "rankDelta": 0
+        },
+        {
+          "rank": 6,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "구미코",
+          "contentId": "1125796",
+          "beforeRank": 6,
+          "rankDelta": 0
+        },
+        {
+          "rank": 7,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "마애선사유적전시관",
+          "contentId": "1181087",
+          "beforeRank": 7,
+          "rankDelta": 0
+        },
+        {
+          "rank": 8,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "포항문화원",
+          "contentId": "129712",
+          "beforeRank": 8,
+          "rankDelta": 0
+        },
+        {
+          "rank": 9,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "안동시민회관",
+          "contentId": "129752",
+          "beforeRank": 9,
+          "rankDelta": 0
+        },
+        {
+          "rank": 10,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "안동시립박물관",
+          "contentId": "129772",
+          "beforeRank": 10,
+          "rankDelta": 0
+        },
+        {
+          "rank": 11,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "국립경국대학교 박물관",
+          "contentId": "129827",
+          "beforeRank": 11,
+          "rankDelta": 0
+        },
+        {
+          "rank": 12,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "영남대학교박물관",
+          "contentId": "129843",
+          "beforeRank": 12,
+          "rankDelta": 0
+        },
+        {
+          "rank": 13,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "의성문화원",
+          "contentId": "130012",
+          "beforeRank": 13,
+          "rankDelta": 0
+        },
+        {
+          "rank": 14,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "청도문화원",
+          "contentId": "130014",
+          "beforeRank": 14,
+          "rankDelta": 0
+        },
+        {
+          "rank": 15,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "예천문화원",
+          "contentId": "130015",
+          "beforeRank": 15,
+          "rankDelta": 0
+        },
+        {
+          "rank": 16,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "성주문화원",
+          "contentId": "130016",
+          "beforeRank": 16,
+          "rankDelta": 0
+        },
+        {
+          "rank": 17,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "봉화문화원",
+          "contentId": "130019",
+          "beforeRank": 17,
+          "rankDelta": 0
+        },
+        {
+          "rank": 18,
+          "score": 0.669,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "금오산성",
+          "contentId": "1118806",
+          "beforeRank": 18,
+          "rankDelta": 0
+        },
+        {
+          "rank": 19,
+          "score": 0.669,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "구미 선산향교",
+          "contentId": "1119550",
+          "beforeRank": 19,
+          "rankDelta": 0
+        },
+        {
+          "rank": 20,
+          "score": 0.669,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "구미 채미정",
+          "contentId": "1119621",
+          "beforeRank": 20,
+          "rankDelta": 0
+        },
+        {
+          "rank": 21,
+          "score": 0.669,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "매학정일원",
+          "contentId": "1129226",
+          "beforeRank": 21,
+          "rankDelta": 0
+        },
+        {
+          "rank": 22,
+          "score": 0.669,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "안동 하회마을 겸암정사",
+          "contentId": "1180879",
+          "beforeRank": 22,
+          "rankDelta": 0
+        },
+        {
+          "rank": 23,
+          "score": 0.669,
+          "lane": "sight*",
+          "category": "역사문화",
+          "moods": [
+            "전통적",
+            "자연친화"
+          ],
+          "title": "삼귀정",
+          "contentId": "1181386",
+          "beforeRank": 23,
+          "rankDelta": 0
+        },
+        {
+          "rank": 24,
+          "score": 0.667,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "자연친화"
+          ],
+          "title": "울릉아쿠아캠프",
+          "contentId": "1200671",
+          "beforeRank": 24,
+          "rankDelta": 0
+        },
+        {
+          "rank": 25,
+          "score": 0.637,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "자연친화"
+          ],
+          "title": "석포일출일몰전망대",
+          "contentId": "1136251",
+          "beforeRank": 25,
+          "rankDelta": 0
+        },
+        {
+          "rank": 26,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "세븐밸리 컨트리클럽",
+          "contentId": "1031073",
+          "beforeRank": 26,
+          "rankDelta": 0
+        },
+        {
+          "rank": 27,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[영덕 블루로드] 3코스 바람의 언덕",
+          "contentId": "1041317",
+          "beforeRank": 27,
+          "rankDelta": 0
+        },
+        {
+          "rank": 28,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 1코스] 칠백리길",
+          "contentId": "1043293",
+          "beforeRank": 28,
+          "rankDelta": 0
+        },
+        {
+          "rank": 29,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 2코스] 초원길",
+          "contentId": "1043329",
+          "beforeRank": 29,
+          "rankDelta": 0
+        },
+        {
+          "rank": 30,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 11코스] 바람소리길",
+          "contentId": "1043501",
+          "beforeRank": 30,
+          "rankDelta": 0
+        },
+        {
+          "rank": 31,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 12코스] 똥고개길",
+          "contentId": "1043547",
+          "beforeRank": 31,
+          "rankDelta": 0
+        },
+        {
+          "rank": 32,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 13코스] 천년길",
+          "contentId": "1043557",
+          "beforeRank": 32,
+          "rankDelta": 0
+        },
+        {
+          "rank": 33,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 8코스] 이전길",
+          "contentId": "1043724",
+          "beforeRank": 33,
+          "rankDelta": 0
+        },
+        {
+          "rank": 34,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 9코스] 소곰길",
+          "contentId": "1043734",
+          "beforeRank": 34,
+          "rankDelta": 0
+        },
+        {
+          "rank": 35,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 4코스] 아자개성길",
+          "contentId": "1043760",
+          "beforeRank": 35,
+          "rankDelta": 0
+        },
+        {
+          "rank": 36,
+          "score": 0.524,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [],
+          "title": "[상주 MRF 7코스] 가야길",
+          "contentId": "1043780",
+          "beforeRank": 36,
+          "rankDelta": 0
+        }
+      ]
+    }
+  ]
+}

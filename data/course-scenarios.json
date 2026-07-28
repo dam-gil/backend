@@ -1,0 +1,45 @@
+{
+  "scenarios": [
+    {
+      "id": "gyeongbuk-nature-history",
+      "label": "경북 · 자연/역사 선호 · 팔공산 찜",
+      "area": 35,
+      "theme": ["자연", "역사"],
+      "mood": ["조용한", "자연친화"],
+      "category": ["자연", "역사문화"],
+      "liked": "팔공산",
+      "types": ["12", "14", "28"],
+      "rows": 12
+    },
+    {
+      "id": "jeju-active-hotspot",
+      "label": "제주 · 액티비티/핫플 선호, 찜 없음",
+      "area": 39,
+      "theme": ["액티비티", "체험"],
+      "mood": ["핫플", "인스타감성"],
+      "category": ["액티비티", "힐링"],
+      "liked": "",
+      "types": ["12", "14", "28"],
+      "rows": 12
+    },
+    {
+      "id": "seoul-quiet-local",
+      "label": "서울 · 조용한/로컬 선호 · 북촌한옥마을 찜",
+      "area": 1,
+      "theme": ["문화", "역사"],
+      "mood": ["조용한", "로컬"],
+      "category": ["역사문화", "힐링"],
+      "liked": "북촌한옥마을",
+      "types": ["12", "14", "28"],
+      "rows": 12
+    }
+  ],
+  "likedChanges": [
+    {
+      "id": "gyeongbuk-nature-history-plus-bulguksa",
+      "label": "경북 시나리오에서 팔공산 대신 불국사를 찜한 경우",
+      "basedOn": "gyeongbuk-nature-history",
+      "liked": "불국사"
+    }
+  ]
+}
