@@ -147,6 +147,56 @@ model PlaceCache {
   @@map("place_cache")
 }
 
+// ── B9 여행 코스 생성 ────────────────────────────────────
+model Course {
+  id         BigInt   @id @default(autoincrement())
+  userId     BigInt
+  targetArea Int
+  transport  String // car|transit
+  days       Int      @default(1)
+  items      Json // [{contentId, day, order, pinned, reason}]
+  notice     String? // 콜드스타트 시 유사지역 안내문구
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("courses")
+}
+
+model CourseEvent {
+  id        BigInt   @id @default(autoincrement())
+  courseId  BigInt
+  userId    BigInt
+  type      String // shown|saved|edited|place_removed
+  payload   Json?
+  createdAt DateTime @default(now())
+
+  @@index([courseId, type])
+  @@map("course_events")
+}
+
+// Stage 0 — 지역 특성벡터(코사인 유사도용). categoryDist 는 Stage 2 분류 결과의 지역 단위 집계.
+model RegionProfile {
+  areaCode      Int      @id
+  coastal       Boolean  @default(false)
+  urbanity      Float    @default(0.5)
+  categoryDist  Json // { 자연, 역사문화, 액티비티, 힐링 } 비율
+  scale         Float    @default(0) // 정규화된 후보 규모
+  transportHint String   @default("both") // car|transit|both
+  updatedAt     DateTime @updatedAt
+
+  @@map("region_profiles")
+}
+
+// 결정 M — 코사인 자동계산의 수동 오버라이드(예: 지리적으론 안 붙어있지만 성격이 비슷하다고 판단한 지역 쌍)
+model RegionSimilarityOverride {
+  fromArea Int
+  toArea   Int
+  note     String?
+
+  @@id([fromArea, toArea])
+  @@map("region_similarity_overrides")
+}
+
 // ── 소셜 ────────────────────────────────────────────────
 model Like {
   userId    BigInt
