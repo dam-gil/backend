@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlacesService } from '../places/places.service';
+import { TourApiResult } from '../../integrations/tour-api/tour-api.service';
 import {
   Axes,
   Season,
@@ -12,6 +13,7 @@ import {
   deriveAxesFromCategory,
   deriveAxesFromIntro,
   expandStyles,
+  isExcludedCandidate,
   seasonMatch,
   seasonOf,
   themeMatch,
@@ -59,8 +61,6 @@ export class RecommendService {
   }
 
   private lane(axes: Axes): string {
-    if (axes.theme.includes('감성카페')) return 'cafe';
-    if (axes.type === '39') return 'food';
     if (axes.type === '15') return 'festival';
     if (axes.type === '14') return 'culture';
     return 'sight';
@@ -131,13 +131,13 @@ export class RecommendService {
     return clauses.slice(0, 3).join(', ');
   }
 
-  /** 후보를 레인별로 라운드로빈 인터리브 → 관광지·카페·맛집·문화 균형 코스 */
+  /** 후보를 레인별로 라운드로빈 인터리브 → 관광지·문화·축제 균형 코스(음식점·카페는 후보에서 제외 — AI 추천 범위 밖) */
   private interleave(scored: Scored[], limit: number): Scored[] {
     const lanes: Record<string, Scored[]> = {};
     for (const s of scored) (lanes[s.lane] ??= []).push(s);
     for (const k of Object.keys(lanes)) lanes[k].sort((a, b) => b.score - a.score);
 
-    const order = ['sight', 'cafe', 'food', 'culture', 'festival'];
+    const order = ['sight', 'culture', 'festival'];
     const out: Scored[] = [];
     let lastCat2 = '';
     let progressed = true;
@@ -190,15 +190,14 @@ export class RecommendService {
     const targetAreas = opts.area != null ? [String(opts.area)] : profile.wishAreas.length ? profile.wishAreas.map(String) : [DEFAULT_AREA];
     const areasToUse = targetAreas.slice(0, 2); // 쿼터 방어
 
-    // 후보 수집 (유형 혼합)
+    // 후보 수집 (유형 혼합, 음식점·카페는 AI 추천 범위 밖이라 수집하지 않음)
     const collected: Record<string, any>[] = [];
     for (const area of areasToUse) {
-      const [spots, food, culture] = await Promise.all([
-        this.places.areaBased(area, '12', '20').catch(() => ({ totalCount: 0, items: [] })),
-        this.places.areaBased(area, '39', '12').catch(() => ({ totalCount: 0, items: [] })),
-        this.places.areaBased(area, '14', '8').catch(() => ({ totalCount: 0, items: [] })),
+      const [spots, culture] = await Promise.all([
+        this.places.areaBased(area, '12', '20').catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
+        this.places.areaBased(area, '14', '8').catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
       ]);
-      collected.push(...spots.items, ...food.items, ...culture.items);
+      collected.push(...spots.items, ...culture.items);
     }
 
     // dedup
@@ -261,8 +260,9 @@ export class RecommendService {
 
     const near = await this.places
       .nearby(String(lat), String(lng), String(radius), undefined, '25')
-      .catch(() => ({ totalCount: 0, items: [] }));
-    const items = near.items.filter((it) => it.contentid);
+      .catch(() => ({ totalCount: 0, items: [] }) as TourApiResult);
+    // nearby 는 유형 미필터라 여기서 제외(음식점·카페·숙박 — course-score.ts 의 단일 기준 재사용)
+    const items = near.items.filter((it) => it.contentid && !isExcludedCandidate(it));
     if (!items.length) {
       return { context: { season, timeOfDay: ctxTime }, count: 0, items: [], note: '주변에서 후보를 찾지 못했습니다' };
     }
@@ -305,7 +305,7 @@ export class RecommendService {
 
     // 근처 축제 (오늘 기준)
     const areaCode = items[0]?.areacode ? String(items[0].areacode) : undefined;
-    const fest = await this.places.festivals(undefined, areaCode, '5').catch(() => ({ totalCount: 0, items: [] }));
+    const fest = await this.places.festivals(undefined, areaCode, '5').catch(() => ({ totalCount: 0, items: [] }) as TourApiResult);
     const festivals = fest.items.slice(0, 3).map((f) => ({
       contentId: f.contentid,
       title: f.title,

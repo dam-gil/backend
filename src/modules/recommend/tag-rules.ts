@@ -163,14 +163,14 @@ export function deriveAxesFromIntro(axes: Axes, intro: Record<string, any> | nul
 
 // ── 온보딩 값 ↔ 축 매핑 ───────────────────────────────────────────
 /** travelStyles(온보딩 라벨) → 테마 동의어 확장 */
+// 맛집·감성카페·카페 항목 없음 — 음식점·카페(contentTypeId 39)는 AI 추천 후보에서 제외되어
+// 어떤 후보도 해당 theme 을 가질 수 없음. 온보딩에 남아있다면 이 매핑이 없어 항상 미매칭(0점)으로
+// 조용히 무시된다 — travelStyles 옵션 목록(프론트) 쪽에서도 제거 필요.
 const STYLE_SYNONYMS: Record<string, string[]> = {
-  힐링: ['자연', '힐링', '감성카페'],
+  힐링: ['자연', '힐링'],
   자연: ['자연', '바다', '산'],
   바다: ['바다', '자연'],
   산: ['산', '자연', '액티비티'],
-  맛집: ['맛집'],
-  감성카페: ['감성카페', '맛집'],
-  카페: ['감성카페'],
   역사: ['역사', '사찰'],
   문화: ['문화'],
   액티비티: ['액티비티', '캠핑', '바다'],
@@ -245,6 +245,24 @@ export function seasonOf(month1to12: number): Season {
 
 export function timeOfDayOf(hour0to23: number): TimeOfDay {
   return hour0to23 >= 18 || hour0to23 < 6 ? '야간' : '낮';
+}
+
+// ── AI 추천 범위 밖 유형(2026-07-21·22 결정, B8·B9 공통) ────────────────
+// 39=음식점/카페(개인편차 크고 TourAPI 데이터가 얕음), 32=숙박(개인편차 크고 유저가 별도로 정하는 영역).
+// 후보 수집 코드는 반드시 이 헬퍼로 걸러야 함 — 호출부마다 필터를 재구현하면 하나만 빠뜨려도 정책이 샌다.
+const EXCLUDED_CONTENT_TYPES = new Set(['39', '32']);
+
+export function isExcludedCandidate(item: Record<string, any>): boolean {
+  return EXCLUDED_CONTENT_TYPES.has(String(item.contenttypeid));
+}
+
+/** 범용 코사인 유사도. 한쪽이 영벡터(신호 없음)면 0.5 중립 반환 — 감점도 가점도 아님. */
+export function cosineSim(a: number[], b: number[]): number {
+  const dot = a.reduce((s, v, i) => s + v * b[i], 0);
+  const magA = Math.sqrt(a.reduce((s, v) => s + v * v, 0));
+  const magB = Math.sqrt(b.reduce((s, v) => s + v * v, 0));
+  if (magA === 0 || magB === 0) return 0.5;
+  return dot / (magA * magB);
 }
 
 // 점수 가중치 — 06 §5 (합 1.00)
