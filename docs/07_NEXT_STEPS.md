@@ -1,7 +1,7 @@
 # Triplog — 내 다음 작업 + Swagger 사용법
 
 > 기준일: 2026-07-28 · 대상: 담당자(개발/기획) 본인용
-> 현재: 백엔드 **B1~B9 완료**(로컬 검증, B8은 블랭크 유저 반영까지·B9는 5케이스 실측검증+`POST /courses` API 노출까지 완료). GitHub `dam-gil/backend`, Swagger `/docs`.
+> 현재: 백엔드 **B1~B9 완료**(B8은 블랭크 유저 반영까지·B9는 5케이스 실측검증+`POST /courses` API 노출까지 완료) + **AWS EC2 배포 완료**(2026-07-28, [08_DEPLOYMENT.md](./08_DEPLOYMENT.md)). GitHub `dam-gil/backend`, 공용 Swagger `http://43.201.230.238/docs`.
 > 진행보고 단일 소스는 [05_BUILD_PROGRESS](./05_BUILD_PROGRESS.md).
 
 ---
@@ -22,7 +22,7 @@
       승인 나면 혼잡/추천 강화에 사용. 미승인이어도 핵심 기능엔 지장 없음.
 
 ### A-3. 결정이 필요한 것 (내가 방향 정해야 함)
-- [ ] **배포 방식** — MVP는 Railway/Render(앱)+AWS S3(미디어) 추천 / 확장 시 AWS ECS. → 정해지면 Claude가 세팅.
+- [x] **배포 방식** — ✅ 완료(2026-07-28): AWS EC2 단일 인스턴스(Docker Compose, 앱+PostgreSQL) 배포. 공용 URL `http://43.201.230.238`, 상세는 [08_DEPLOYMENT.md](./08_DEPLOYMENT.md).
 - [ ] **카카오 로그인 실기기 테스트** — 소셜 로그인 e2e는 **실제 카카오 계정 토큰**이 있어야 끝까지 검증됨(에뮬레이터로는 발급까지만).
 - [ ] **프론트엔드** — 별도 담당/프레임워크. 백엔드 API 계약은 Swagger `/docs` 로 그대로 넘기면 됨.
 
