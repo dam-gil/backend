@@ -8,7 +8,7 @@
 
 import { Category, Mood } from './tag-rules';
 import { CourseCandidate, CourseScoreResult } from './course-score';
-import { RoutePoint, routeOrder, splitIntoDays } from './course-router';
+import { RoutePoint, filterByRadius, routeOrder, splitIntoDays } from './course-router';
 import { Transport } from './course.config';
 
 export const PLACES_PER_DAY = 5;
@@ -92,8 +92,11 @@ export function assembleCourse(opts: {
 
   const anchors: ScoredCandidate[] = [...(startPlace ? [startPlace] : []), ...pinned];
   const anchorIds = new Set(anchors.map((a) => a.contentId));
+  // 이동수단별 반경(결정 N) — 앵커(시작점+필수장소) 기준 반경 밖 후보는 채우기 단계에서 제외.
+  // 앵커가 없으면 filterByRadius 가 전부 통과시킴(기준점이 없어 반경 자체가 의미 없음).
+  const inRadius = filterByRadius(anchors, pool, transport) as ScoredCandidate[];
   const filled = pickDiverse(
-    pool.filter((p) => !anchorIds.has(p.contentId)),
+    inRadius.filter((p) => !anchorIds.has(p.contentId)),
     fillCount,
   );
 

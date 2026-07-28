@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-07-27T09:34:19.020Z",
+  "generatedAt": "2026-07-28T13:43:38.207Z",
   "results": [
     {
       "id": "gyeongbuk-nature-history",
@@ -60,8 +60,8 @@
             "조용한",
             "자연친화"
           ],
-          "title": "안동 장승공원",
-          "contentId": "1181011"
+          "title": "낙동강",
+          "contentId": "1236810"
         },
         {
           "rank": 4,
@@ -72,23 +72,47 @@
             "조용한",
             "자연친화"
           ],
-          "title": "낙동강",
-          "contentId": "1236810"
+          "title": "팔공산국립공원(갓바위지구)",
+          "contentId": "126019"
         },
         {
           "rank": 5,
-          "score": 0.75,
+          "score": 0.8,
           "lane": "sight*",
           "category": "자연",
           "moods": [
             "조용한",
             "자연친화"
           ],
-          "title": "부용대",
-          "contentId": "1180825"
+          "title": "청량산도립공원",
+          "contentId": "126021"
         },
         {
           "rank": 6,
+          "score": 0.75,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "노음산(노악산)",
+          "contentId": "126035"
+        },
+        {
+          "rank": 7,
+          "score": 0.75,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "주흘산",
+          "contentId": "126036"
+        },
+        {
+          "rank": 8,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -97,16 +121,7 @@
           "contentId": "1125796"
         },
         {
-          "rank": 7,
-          "score": 0.69,
-          "lane": "culture*",
-          "category": "역사문화",
-          "moods": [],
-          "title": "마애선사유적전시관",
-          "contentId": "1181087"
-        },
-        {
-          "rank": 8,
+          "rank": 9,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -115,7 +130,7 @@
           "contentId": "129712"
         },
         {
-          "rank": 9,
+          "rank": 10,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -124,7 +139,7 @@
           "contentId": "129752"
         },
         {
-          "rank": 10,
+          "rank": 11,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -133,7 +148,7 @@
           "contentId": "129772"
         },
         {
-          "rank": 11,
+          "rank": 12,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -142,7 +157,7 @@
           "contentId": "129827"
         },
         {
-          "rank": 12,
+          "rank": 13,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -151,7 +166,7 @@
           "contentId": "129843"
         },
         {
-          "rank": 13,
+          "rank": 14,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -160,7 +175,7 @@
           "contentId": "130012"
         },
         {
-          "rank": 14,
+          "rank": 15,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -169,7 +184,7 @@
           "contentId": "130014"
         },
         {
-          "rank": 15,
+          "rank": 16,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -178,7 +193,7 @@
           "contentId": "130015"
         },
         {
-          "rank": 16,
+          "rank": 17,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -187,7 +202,7 @@
           "contentId": "130016"
         },
         {
-          "rank": 17,
+          "rank": 18,
           "score": 0.69,
           "lane": "culture*",
           "category": "역사문화",
@@ -196,7 +211,16 @@
           "contentId": "130019"
         },
         {
-          "rank": 18,
+          "rank": 19,
+          "score": 0.69,
+          "lane": "culture*",
+          "category": "역사문화",
+          "moods": [],
+          "title": "영덕문화원",
+          "contentId": "130020"
+        },
+        {
+          "rank": 20,
           "score": 0.64,
           "lane": "sight*",
           "category": "역사문화",
@@ -208,7 +232,7 @@
           "contentId": "1118806"
         },
         {
-          "rank": 19,
+          "rank": 21,
           "score": 0.64,
           "lane": "sight*",
           "category": "역사문화",
@@ -220,7 +244,7 @@
           "contentId": "1119550"
         },
         {
-          "rank": 20,
+          "rank": 22,
           "score": 0.64,
           "lane": "sight*",
           "category": "역사문화",
@@ -232,7 +256,7 @@
           "contentId": "1119621"
         },
         {
-          "rank": 21,
+          "rank": 23,
           "score": 0.64,
           "lane": "sight*",
           "category": "역사문화",
@@ -242,30 +266,6 @@
           ],
           "title": "매학정일원",
           "contentId": "1129226"
-        },
-        {
-          "rank": 22,
-          "score": 0.64,
-          "lane": "sight*",
-          "category": "역사문화",
-          "moods": [
-            "전통적",
-            "자연친화"
-          ],
-          "title": "안동 하회마을 겸암정사",
-          "contentId": "1180879"
-        },
-        {
-          "rank": 23,
-          "score": 0.64,
-          "lane": "sight*",
-          "category": "역사문화",
-          "moods": [
-            "전통적",
-            "자연친화"
-          ],
-          "title": "삼귀정",
-          "contentId": "1181386"
         },
         {
           "rank": 24,
@@ -1222,8 +1222,8 @@
             "조용한",
             "자연친화"
           ],
-          "title": "안동 장승공원",
-          "contentId": "1181011",
+          "title": "낙동강",
+          "contentId": "1236810",
           "beforeRank": 3,
           "rankDelta": 0
         },
@@ -1236,44 +1236,50 @@
             "조용한",
             "자연친화"
           ],
-          "title": "낙동강",
-          "contentId": "1236810",
+          "title": "팔공산국립공원(갓바위지구)",
+          "contentId": "126019",
           "beforeRank": 4,
           "rankDelta": 0
         },
         {
           "rank": 5,
-          "score": 0.739,
+          "score": 0.789,
           "lane": "sight*",
           "category": "자연",
           "moods": [
             "조용한",
             "자연친화"
           ],
-          "title": "부용대",
-          "contentId": "1180825",
+          "title": "청량산도립공원",
+          "contentId": "126021",
           "beforeRank": 5,
           "rankDelta": 0
         },
         {
           "rank": 6,
-          "score": 0.69,
-          "lane": "culture*",
-          "category": "역사문화",
-          "moods": [],
-          "title": "구미코",
-          "contentId": "1125796",
+          "score": 0.739,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "노음산(노악산)",
+          "contentId": "126035",
           "beforeRank": 6,
           "rankDelta": 0
         },
         {
           "rank": 7,
-          "score": 0.69,
-          "lane": "culture*",
-          "category": "역사문화",
-          "moods": [],
-          "title": "마애선사유적전시관",
-          "contentId": "1181087",
+          "score": 0.739,
+          "lane": "sight*",
+          "category": "액티비티",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "주흘산",
+          "contentId": "126036",
           "beforeRank": 7,
           "rankDelta": 0
         },
@@ -1283,8 +1289,8 @@
           "lane": "culture*",
           "category": "역사문화",
           "moods": [],
-          "title": "포항문화원",
-          "contentId": "129712",
+          "title": "구미코",
+          "contentId": "1125796",
           "beforeRank": 8,
           "rankDelta": 0
         },
@@ -1294,8 +1300,8 @@
           "lane": "culture*",
           "category": "역사문화",
           "moods": [],
-          "title": "안동시민회관",
-          "contentId": "129752",
+          "title": "포항문화원",
+          "contentId": "129712",
           "beforeRank": 9,
           "rankDelta": 0
         },
@@ -1305,8 +1311,8 @@
           "lane": "culture*",
           "category": "역사문화",
           "moods": [],
-          "title": "안동시립박물관",
-          "contentId": "129772",
+          "title": "안동시민회관",
+          "contentId": "129752",
           "beforeRank": 10,
           "rankDelta": 0
         },
@@ -1316,8 +1322,8 @@
           "lane": "culture*",
           "category": "역사문화",
           "moods": [],
-          "title": "국립경국대학교 박물관",
-          "contentId": "129827",
+          "title": "안동시립박물관",
+          "contentId": "129772",
           "beforeRank": 11,
           "rankDelta": 0
         },
@@ -1327,8 +1333,8 @@
           "lane": "culture*",
           "category": "역사문화",
           "moods": [],
-          "title": "영남대학교박물관",
-          "contentId": "129843",
+          "title": "국립경국대학교 박물관",
+          "contentId": "129827",
           "beforeRank": 12,
           "rankDelta": 0
         },
@@ -1338,8 +1344,8 @@
           "lane": "culture*",
           "category": "역사문화",
           "moods": [],
-          "title": "의성문화원",
-          "contentId": "130012",
+          "title": "영남대학교박물관",
+          "contentId": "129843",
           "beforeRank": 13,
           "rankDelta": 0
         },
@@ -1349,8 +1355,8 @@
           "lane": "culture*",
           "category": "역사문화",
           "moods": [],
-          "title": "청도문화원",
-          "contentId": "130014",
+          "title": "의성문화원",
+          "contentId": "130012",
           "beforeRank": 14,
           "rankDelta": 0
         },
@@ -1360,8 +1366,8 @@
           "lane": "culture*",
           "category": "역사문화",
           "moods": [],
-          "title": "예천문화원",
-          "contentId": "130015",
+          "title": "청도문화원",
+          "contentId": "130014",
           "beforeRank": 15,
           "rankDelta": 0
         },
@@ -1371,8 +1377,8 @@
           "lane": "culture*",
           "category": "역사문화",
           "moods": [],
-          "title": "성주문화원",
-          "contentId": "130016",
+          "title": "예천문화원",
+          "contentId": "130015",
           "beforeRank": 16,
           "rankDelta": 0
         },
@@ -1382,36 +1388,30 @@
           "lane": "culture*",
           "category": "역사문화",
           "moods": [],
-          "title": "봉화문화원",
-          "contentId": "130019",
+          "title": "성주문화원",
+          "contentId": "130016",
           "beforeRank": 17,
           "rankDelta": 0
         },
         {
           "rank": 18,
-          "score": 0.669,
-          "lane": "sight*",
+          "score": 0.69,
+          "lane": "culture*",
           "category": "역사문화",
-          "moods": [
-            "전통적",
-            "자연친화"
-          ],
-          "title": "금오산성",
-          "contentId": "1118806",
+          "moods": [],
+          "title": "봉화문화원",
+          "contentId": "130019",
           "beforeRank": 18,
           "rankDelta": 0
         },
         {
           "rank": 19,
-          "score": 0.669,
-          "lane": "sight*",
+          "score": 0.69,
+          "lane": "culture*",
           "category": "역사문화",
-          "moods": [
-            "전통적",
-            "자연친화"
-          ],
-          "title": "구미 선산향교",
-          "contentId": "1119550",
+          "moods": [],
+          "title": "영덕문화원",
+          "contentId": "130020",
           "beforeRank": 19,
           "rankDelta": 0
         },
@@ -1424,8 +1424,8 @@
             "전통적",
             "자연친화"
           ],
-          "title": "구미 채미정",
-          "contentId": "1119621",
+          "title": "금오산성",
+          "contentId": "1118806",
           "beforeRank": 20,
           "rankDelta": 0
         },
@@ -1438,8 +1438,8 @@
             "전통적",
             "자연친화"
           ],
-          "title": "매학정일원",
-          "contentId": "1129226",
+          "title": "구미 선산향교",
+          "contentId": "1119550",
           "beforeRank": 21,
           "rankDelta": 0
         },
@@ -1452,8 +1452,8 @@
             "전통적",
             "자연친화"
           ],
-          "title": "안동 하회마을 겸암정사",
-          "contentId": "1180879",
+          "title": "구미 채미정",
+          "contentId": "1119621",
           "beforeRank": 22,
           "rankDelta": 0
         },
@@ -1466,8 +1466,8 @@
             "전통적",
             "자연친화"
           ],
-          "title": "삼귀정",
-          "contentId": "1181386",
+          "title": "매학정일원",
+          "contentId": "1129226",
           "beforeRank": 23,
           "rankDelta": 0
         },

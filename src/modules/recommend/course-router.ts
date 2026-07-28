@@ -87,13 +87,24 @@ export function routeOrder(points: RoutePoint[]): RoutePoint[] {
   return order.map((i) => points[i]);
 }
 
-/** days>1 이면 누적 이동거리가 하루 예산(perDay)을 넘을 때마다 다음 날로 끊는다(완전 최적 분할 아님, 결정 O). */
+/**
+ * days>1 이면 누적 이동거리가 하루 예산(perDay)을 넘거나 하루 목표 개수(남은 후보/남은 일수,
+ * 매 컷마다 재계산)에 도달할 때마다 다음 날로 끊는다(완전 최적 분할 아님, 결정 O).
+ *
+ * 목표 개수 조건 없이 거리만 보면 총 컷 횟수가 days-1로 고정돼 있어서, 경로 앞쪽에 먼 지점이
+ * 몰려 있으면 이른 날짜들이 몇 곳 만에 컷을 다 써버리고 마지막 날이 나머지를 전부 떠안는
+ * 불균형이 생긴다(예: 3일 요청에 2/2/11로 갈린 사례, 2026-07-28 발견).
+ * 반대로 목표 개수만 보면 정말 멀어서 하루에 못 묶는 구간도 억지로 묶인다 — 그래서 거리 컷은
+ * 그 날이 목표치의 최소 60% 이상을 채운 뒤에만 허용해 "텅 빈 날"을 방지한다.
+ */
 export function splitIntoDays(routed: RoutePoint[], days: number, transport: Transport): RoutePoint[][] {
   if (days <= 1 || routed.length <= 1) return [routed];
   const perDayLimit = RADIUS_KM[transport].perDay;
+  const n = routed.length;
   const result: RoutePoint[][] = [];
   let current: RoutePoint[] = [];
   let currentDist = 0;
+  let placed = 0; // 이미 확정된 이전 날짜들의 누적 개수
 
   for (const point of routed) {
     if (!current.length) {
@@ -101,7 +112,13 @@ export function splitIntoDays(routed: RoutePoint[], days: number, transport: Tra
       continue;
     }
     const legDist = haversineKm(current[current.length - 1], point);
-    if (currentDist + legDist > perDayLimit && result.length < days - 1) {
+    const daysLeft = days - result.length; // 오늘 포함 남은 일수
+    const target = Math.ceil((n - placed) / daysLeft); // 오늘 포함 남은 후보를 남은 일수로 균등분배한 목표치
+    const minBeforeDistanceCut = Math.max(1, Math.ceil(target * 0.6));
+    const overBudget = currentDist + legDist > perDayLimit && current.length >= minBeforeDistanceCut;
+    const overCount = current.length >= target;
+    if ((overBudget || overCount) && result.length < days - 1) {
+      placed += current.length;
       result.push(current);
       current = [point];
       currentDist = 0;
