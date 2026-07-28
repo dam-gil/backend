@@ -12,7 +12,11 @@
     "db:push": "prisma db push",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:studio": "prisma studio"
+    "prisma:studio": "prisma studio",
+    "course:try": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/try-course-score.ts",
+    "course:ui": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/try-course-ui.ts",
+    "course:full": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/try-course-full.ts",
+    "course:scenarios": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/try-course-scenarios.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",

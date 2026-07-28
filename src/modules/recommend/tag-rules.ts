@@ -276,3 +276,66 @@ export const WEIGHTS = {
   budget: 0.05,
   pop: 0.05,
 };
+
+// ── B9 코스 생성용 분류 (Stage 2) ───────────────────────────────────
+// 결정 Q: 기존 theme/activity/setting 축(위 Group A/B) 위에 투영해서 파생.
+// 별도 태깅 파이프라인을 새로 만들지 않는 이유: theme 이 이미 cat 코드에서 세분화되어
+// 있어 두 체계를 따로 두면 같은 cat 코드가 서로 다른 라벨로 갈라지는 드리프트가 생긴다.
+// 순수함수 — place_cache 미러가 붙기 전까진 요청 시점에 매번 계산(결정 J), 테이블 없음.
+export type Category = '자연' | '역사문화' | '액티비티' | '힐링';
+export type Mood = '조용한' | '북적이는' | '로컬' | '핫플' | '인스타감성' | '전통적' | '자연친화';
+
+export const TAG_MODEL_VERSION = 'v1-axes-projection';
+
+/** theme/activity → 단일 주라벨. 순서가 우선순위(먼저 매치되는 쪽으로 귀속). */
+export function classifyCategory(axes: Axes): Category {
+  const t = axes.theme;
+  if (t.includes('역사') || t.includes('사찰') || t.includes('문화')) return '역사문화';
+  if (t.includes('액티비티') || t.includes('캠핑') || axes.activity.includes('액티브')) return '액티비티';
+  if (t.includes('자연') || t.includes('바다') || t.includes('산')) return '자연';
+  // 맛집·카페·쇼핑·체험·축제 등 4종에 안 걸치는 것들 → 코스 안에서는 쉬어가는 성격으로 취급
+  return '힐링';
+}
+
+// overview 텍스트에서만 판단(키워드 기반, DB 신호 없음 — 인기수는 Stage 3 popularity 축에서 별도 처리)
+const MOOD_KEYWORDS: Partial<Record<Mood, RegExp>> = {
+  핫플: /핫플레이스|핫플|인생샷|포토스팟|sns\s?명소|요즘\s?뜨는/i,
+  인스타감성: /인스타|감성\s?사진|포토존|뷰맛집|무드있는/i,
+  로컬: /전통\s?시장|로컬|향토|현지인|골목/i,
+};
+
+/** theme/activity/setting → 다중 분위기 라벨(0개 이상). */
+export function deriveMoods(axes: Axes, overview?: string | null): Mood[] {
+  const moods = new Set<Mood>();
+
+  if (axes.activity.includes('정적') || axes.activity.includes('힐링')) moods.add('조용한');
+  if (axes.theme.includes('축제') || axes.type === '15' || (axes.activity.includes('액티브') && axes.companion.includes('전부')))
+    moods.add('북적이는');
+  if (axes.theme.includes('역사') || axes.theme.includes('사찰')) moods.add('전통적');
+  if (axes.theme.includes('자연') || axes.theme.includes('바다') || axes.theme.includes('산') || axes.theme.includes('캠핑'))
+    moods.add('자연친화');
+
+  if (overview) {
+    for (const [mood, re] of Object.entries(MOOD_KEYWORDS) as [Mood, RegExp][]) {
+      if (re.test(overview)) moods.add(mood);
+    }
+  }
+
+  return [...moods];
+}
+
+export interface PlaceTagResult {
+  category: Category;
+  moods: Mood[];
+  modelVersion: string;
+}
+
+/** Stage 2 진입점 — cat1~3+contenttypeid(목록) + overview(있으면) → {category, moods, modelVersion} */
+export function classifyPlace(item: Record<string, any>, overview?: string | null): PlaceTagResult {
+  const axes = deriveAxesFromCategory(item);
+  return {
+    category: classifyCategory(axes),
+    moods: deriveMoods(axes, overview),
+    modelVersion: TAG_MODEL_VERSION,
+  };
+}
