@@ -34,7 +34,7 @@
 
 | 작업 | 선행조건 | 효과 |
 | --- | --- | --- |
-| **카카오 Local 연동** (+ B9 잔여 2건: pop 축 연동·앵커 주변 밀도 보강, 의도적으로 여기까지 미뤄둠) | A-1 REST 키 | 카페·맛집 후보 밀도 ↑, mustInclude/start 근처 후보 부족 문제 완화 |
+| **카카오 Local 연동** (+ B9 잔여 2건: pop 축 연동·앵커 주변 밀도 보강 + **결정 S 이행**: `isExcludedCandidate` source-aware 리팩터·개인화 카페·맛집 레인 부활, 의도적으로 여기까지 미뤄둠) | A-1 REST 키 | 카페·맛집 후보 밀도 ↑ + 개인화 카페·맛집 레인 부활(결정 S, 무드 유사도 매칭), mustInclude/start 근처 후보 부족 문제 완화 |
 | **카카오 소셜 로그인** (`POST /auth/kakao`) | A-1 REST 키 (+실토큰은 A-3) | 간편가입 |
 | **미디어 BullMQ 큐잉** | Redis 기동 | 인코딩 durability(운영 전 필수) |
 | **`place_cache` 미러 적재** | — | 추천 축 영속화·TourAPI 쿼터 절감 |
