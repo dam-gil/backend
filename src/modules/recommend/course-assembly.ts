@@ -61,7 +61,9 @@ function pickDiverse(pool: ScoredCandidate[], limit: number): ScoredCandidate[] 
   for (const sc of pool) (lanes[sc.candidate.lane] ??= []).push(sc);
   for (const k of Object.keys(lanes)) lanes[k].sort((a, b) => b.result.score - a.result.score);
 
-  const order = ['sight', 'culture', 'festival'];
+  // cafe/food 는 카카오 소스 개인화 레인(결정 S-2) — sight 다음, culture/festival 앞에 끼워 넣어
+  // "볼거리→카페→식사→문화·축제" 순으로 인터리브.
+  const order = ['sight', 'cafe', 'food', 'culture', 'festival'];
   const out: ScoredCandidate[] = [];
   let progressed = true;
   while (out.length < limit && progressed) {

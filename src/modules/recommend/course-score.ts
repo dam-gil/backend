@@ -2,9 +2,9 @@
  * B9 코스 생성 — Stage 3 점수화.
  *
  * 결정 H(선형 가중합) 그대로: 각 항은 계산 방식이 달라도(규칙매칭 vs 코사인) [0,1]로만 맞추면 합산 가능.
- * 음식점·카페(39)·숙박(32)는 AI 추천 범위 밖 — Stage 1 후보 수집 단계에서 제외(B8 도 동일).
- *   - 음식점·카페: 개인편차가 크고 TourAPI 데이터(영업시간·평점 등)가 얕아 신뢰도 문제
- *   - 숙박: 마찬가지로 개인편차가 크고, 어차피 유저가 별도로 정하는 영역이라 코스에 넣을 이유가 없음
+ * 숙박(32)은 소스 불문 AI 추천 범위 밖(결정 S-1, 예약 결정 영역이라 코스 스톱이 아님) — Stage 1에서 영구 제외.
+ * 음식점·카페(39)는 TourAPI 소스만 제외(결정 S-3, 데이터가 얕아 신뢰도 문제) — 카카오 Local 소스는
+ * courses.service.ts 에서 별도 수집돼 cafe/food lane 으로 이 파일의 점수화를 그대로 통과한다(결정 S-2/S-5).
  */
 
 import { Axes, Category, Mood, Season, cosineSim, expandStyles, seasonMatch, themeMatch } from './tag-rules';
@@ -23,7 +23,9 @@ const MOOD_ORDER: Mood[] = ['조용한', '북적이는', '로컬', '핫플', '�
 
 /**
  * 코스 조립 시 사용할 lane. recommend.service.ts 의 private lane() 과 동일 규칙(중복이지만 B8 코드는 건드리지 않음).
- * 음식점·카페(39)·숙박(32)는 AI 추천 범위 밖이라 Stage 1 후보 수집 단계에서 아예 빼고 들어옴 — 여긴 남은 유형만 분류.
+ * TourAPI 후보 전용 — 숙박은 Stage 1에서 영구 제외돼 여기 안 들어오고, 음식점·카페(39)도 TourAPI 소스는
+ * 제외라 남은 유형(관광지/문화/축제)만 분류하면 된다. 카카오 소스 cafe/food 후보는 이 함수를 거치지 않고
+ * courses.service.ts 에서 lane 을 직접 지정한다(둘 다 axes.type='39' 로 겹쳐 들어와 여기선 구분 못 함).
  */
 export function laneOf(axes: Axes): string {
   if (axes.type === '15') return 'festival';
@@ -31,8 +33,9 @@ export function laneOf(axes: Axes): string {
   return 'sight';
 }
 
-// category/moods 취향 매칭이 의미 있는 lane. 지금은 남은 유형이 전부 볼거리류라 사실상 항상 true.
-const ATTRACTION_LANES = new Set(['sight', 'culture', 'festival', 'activity']);
+// category/moods 취향 매칭이 의미 있는 lane. cafe/food(카카오 소스, 결정 S-2)도 무드 유사도로
+// 개인화해야 하므로 포함 — 개인편차 큰 영역일수록 개인화 가치가 크다는 결정 S 의 핵심 전제.
+const ATTRACTION_LANES = new Set(['sight', 'culture', 'festival', 'activity', 'cafe', 'food']);
 
 function moodVector(moods: Mood[]): number[] {
   return MOOD_ORDER.map((m) => (moods.includes(m) ? 1 : 0));

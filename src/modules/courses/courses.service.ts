@@ -8,11 +8,25 @@ import { computeCategoryDist, dataScore, findSimilarRegion, isColdStart } from '
 import { Transport } from '../recommend/course.config';
 import { CreateCourseDto, CreateCourseEventDto } from './dto/course.dto';
 
-const CANDIDATE_TYPES = ['12', '14', '28']; // 관광지·문화·레포츠 (음식점·카페·숙박은 AI 추천 범위 밖 — B8과 동일 정책)
-const KEYWORD_PLACE_TYPES = new Set(['12', '14', '28', '38']); // liked/mustInclude/start 키워드 매칭 허용 유형
+const CANDIDATE_TYPES = ['12', '14', '28']; // 관광지·문화·레포츠 (TourAPI 음식점·카페·숙박은 여전히 범위 밖 — 결정 S-3/S-1)
+const KEYWORD_PLACE_TYPES = new Set(['12', '14', '28', '38']); // liked/mustInclude/start 키워드 매칭 허용 유형(TourAPI)
 const CANDIDATE_ROWS = '12'; // 유형별 후보 수집 개수(쿼터 방어 — API 클라이언트가 조절 못 하게 고정)
 const REFERENCE_ROWS = '8'; // 콜드스타트 비교용 참고 지역은 가볍게만 수집
 const REFERENCE_AREAS = [1, 6, 39]; // 서울·부산·제주 — 전국 사전계산 배치는 이번 범위 아님(쿼터 절약, try-course-full.ts 와 동일)
+
+// ── 카카오 Local 카페·맛집 후보(결정 S-2/S-3) ────────────────────────────
+// Kakao 카테고리 검색은 areaCode 가 아니라 좌표+반경 기반이라(최대 20km), TourAPI 의 지역 단위 수집과는
+// 별도 경로로 앵커 좌표 주변만 보강한다 — province 전체를 커버하진 못하지만, "앵커 주변 후보 밀도 보강"
+// (B9 잔여 항목①)과 정확히 같은 문제·같은 해법이라 이 김에 함께 해결.
+const KAKAO_CATEGORY = { cafe: 'CE7', food: 'FD6' } as const;
+const KAKAO_RADIUS_M = 20000; // 카카오 category 검색 최대 반경
+const KAKAO_SIZE = 15; // 카카오 category 검색 페이지당 최대 개수
+// TourAPI 축 파생 규칙(tag-rules.ts TYPE_RULES/CAT2_RULES/CAT3_REFINE)을 재사용하기 위해 카카오 후보에도
+// 같은 contenttypeid/cat2/cat3 코드를 부여한다 — 새 태깅 규칙표를 또 만들지 않기 위함(cat3 만 카페/음식 구분).
+const KAKAO_AXES_HINT = {
+  cafe: { contenttypeid: '39', cat2: 'A0502', cat3: 'A05020900' },
+  food: { contenttypeid: '39', cat2: 'A0502', cat3: 'A05020100' },
+} as const;
 
 @Injectable()
 export class CoursesService {
@@ -23,10 +37,10 @@ export class CoursesService {
     private readonly places: PlacesService,
   ) {}
 
-  private toCourseCandidate(item: Record<string, any>, overview?: string | null): CourseCandidate {
+  private toCourseCandidate(item: Record<string, any>, overview?: string | null, laneOverride?: string): CourseCandidate {
     const axes = deriveAxesFromCategory(item);
     const tag = classifyPlace(item, overview);
-    return { item, axes, category: tag.category, moods: tag.moods, lane: laneOf(axes) };
+    return { item, axes, category: tag.category, moods: tag.moods, lane: laneOverride ?? laneOf(axes) };
   }
 
   private toScoredCandidate(cand: CourseCandidate, result: ReturnType<typeof scoreCourseCandidate>, pinned = false): ScoredCandidate {
@@ -62,6 +76,67 @@ export class CoursesService {
     return [...byId.values()].map((it) => this.toCourseCandidate(it));
   }
 
+  /** 카카오 검색 중심좌표 — 앵커(시작점 > 첫 필수장소) 우선, 없으면 이미 모은 TourAPI 후보의 중심점. */
+  private pickKakaoAnchor(
+    startCandidate: CourseCandidate | null,
+    mustIncludeCandidates: CourseCandidate[],
+    areaCandidates: CourseCandidate[],
+  ): { lat: number; lng: number } | null {
+    const anchor = startCandidate ?? mustIncludeCandidates[0];
+    if (anchor) {
+      const lat = Number(anchor.item.mapy);
+      const lng = Number(anchor.item.mapx);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
+    }
+    const coords = areaCandidates
+      .map((c) => ({ lat: Number(c.item.mapy), lng: Number(c.item.mapx) }))
+      .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+    if (!coords.length) return null;
+    return {
+      lat: coords.reduce((s, p) => s + p.lat, 0) / coords.length,
+      lng: coords.reduce((s, p) => s + p.lng, 0) / coords.length,
+    };
+  }
+
+  /** 카카오 Local 카페(CE7)·음식점(FD6) 후보 수집 → cafe/food lane 으로 채움(결정 S-2/S-3/S-5). */
+  private async collectKakaoCandidates(anchor: { lat: number; lng: number }, areaCode: number): Promise<CourseCandidate[]> {
+    const x = String(anchor.lng);
+    const y = String(anchor.lat);
+    const [cafeRes, foodRes] = await Promise.all([
+      this.places.kakaoNearby(KAKAO_CATEGORY.cafe, x, y, KAKAO_RADIUS_M, KAKAO_SIZE).catch(() => ({ totalCount: 0, items: [] })),
+      this.places.kakaoNearby(KAKAO_CATEGORY.food, x, y, KAKAO_RADIUS_M, KAKAO_SIZE).catch(() => ({ totalCount: 0, items: [] })),
+    ]);
+
+    const lanes: { lane: 'cafe' | 'food'; items: typeof cafeRes.items }[] = [
+      { lane: 'cafe', items: cafeRes.items },
+      { lane: 'food', items: foodRes.items },
+    ];
+
+    const out: CourseCandidate[] = [];
+    const seen = new Set<string>();
+    for (const { lane, items } of lanes) {
+      for (const p of items) {
+        const contentid = `kakao_${p.id}`;
+        if (seen.has(contentid)) continue;
+        const item = {
+          contentid,
+          title: p.place_name,
+          addr1: p.road_address_name || p.address_name || '',
+          mapx: p.x,
+          mapy: p.y,
+          areacode: areaCode,
+          source: 'kakao' as const,
+          ...KAKAO_AXES_HINT[lane],
+        };
+        // 방어적 체크(결정 S-1: 숙소는 소스 불문 영구 제외) — CE7/FD6 만 수집하므로 실제로 걸리는 일은 없음.
+        if (isExcludedCandidate(item, 'kakao') || !item.mapx || !item.mapy) continue;
+        seen.add(contentid);
+        out.push(this.toCourseCandidate(item, p.category_name, lane));
+      }
+    }
+    return out;
+  }
+
   /** Stage0 콜드스타트 판정 + (콜드스타트면) 유사 지역 안내문구. 목표 지역 자체는 절대 대체하지 않음. */
   private async coldStartNotice(areaCode: number, candidates: CourseCandidate[]): Promise<string | undefined> {
     const [tripCount, courseCount] = await Promise.all([
@@ -89,12 +164,13 @@ export class CoursesService {
       : '이 지역은 아직 여행 기록이 적어요.';
   }
 
-  /** Stage 1~5 전체 파이프라인 → Course 저장 + CourseEvent(shown) 적재. LLM 미사용 — 후보 100% TourAPI, 이유는 매칭 축 규칙조립. */
+  /** Stage 1~5 전체 파이프라인 → Course 저장 + CourseEvent(shown) 적재. LLM 미사용 — 후보는 TourAPI+카카오(카페·맛집)뿐, 이유는 매칭 축 규칙조립. */
   async generate(userId: bigint, dto: CreateCourseDto) {
     const transport: Transport = dto.transport ?? 'car';
     const days = dto.days ?? 1;
 
     const candidates = await this.collectAreaCandidates(dto.area, CANDIDATE_ROWS);
+    // 콜드스타트 지역 프로필(Stage0)은 TourAPI 4유형 분포로 설계된 비교라 카카오 카페·맛집은 넣지 않는다(원 후보만).
     const notice = await this.coldStartNotice(dto.area, candidates);
 
     const [likedCandidates, mustIncludeCandidates, startCandidate] = await Promise.all([
@@ -102,6 +178,10 @@ export class CoursesService {
       Promise.all((dto.mustInclude ?? []).map((k) => this.resolveKeyword(k))).then((r) => r.filter((c): c is CourseCandidate => !!c)),
       dto.start ? this.resolveKeyword(dto.start) : Promise.resolve(null),
     ]);
+
+    const kakaoAnchor = this.pickKakaoAnchor(startCandidate, mustIncludeCandidates, candidates);
+    const kakaoCandidates = kakaoAnchor ? await this.collectKakaoCandidates(kakaoAnchor, dto.area).catch(() => []) : [];
+    const allCandidates = [...candidates, ...kakaoCandidates];
 
     const targetMood = targetMoodVector(dto.mood, likedCandidates.map((c) => c.moods));
     const season = seasonOf(new Date().getMonth() + 1);
@@ -117,7 +197,7 @@ export class CoursesService {
 
     const pinnedIds = new Set(mustIncludeCandidates.map((c) => c.item.contentid));
     const startId = startCandidate?.item.contentid;
-    const pool = candidates
+    const pool = allCandidates
       .filter((c) => !pinnedIds.has(c.item.contentid) && c.item.contentid !== startId)
       .map((c) => this.toScoredCandidate(c, scoreCourseCandidate(c, scoreCtx)));
     const pinned = mustIncludeCandidates.map((c) => this.toScoredCandidate(c, scoreCourseCandidate(c, scoreCtx), true));
