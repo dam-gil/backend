@@ -3,6 +3,7 @@ import { ApiTags } from '@nestjs/swagger';
 import { AuthService } from './auth.service';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto, RefreshDto } from './dto/login.dto';
+import { KakaoLoginDto } from './dto/kakao-login.dto';
 
 // 실제 경로: /api/v1/auth/*
 @ApiTags('auth')
@@ -25,6 +26,8 @@ export class AuthController {
     return this.auth.refresh(dto.refreshToken);
   }
 
-  // TODO(B3-후속): POST /auth/kakao — Kakao 토큰 → kapi.kakao.com/v2/user/me → upsert.
-  //   KAKAO_REST_KEY 설정 + 실토큰 필요. (결정 E: 카카오 우선)
+  @Post('kakao')
+  kakaoLogin(@Body() dto: KakaoLoginDto) {
+    return this.auth.kakaoLogin(dto);
+  }
 }

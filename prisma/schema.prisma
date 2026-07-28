@@ -43,10 +43,12 @@ model User {
   nickname     String
   passwordHash String?
   provider     String    @default("local") // local/kakao/apple
+  providerId   String? // 카카오 등 소셜 프로바이더의 유저 id — provider+providerId 로 find-or-create
   status       String    @default("active")
   createdAt    DateTime  @default(now())
   deletedAt    DateTime?
 
+  @@unique([provider, providerId])
   @@map("users")
 }
 

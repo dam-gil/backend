@@ -10,6 +10,7 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
+import { KakaoLoginDto } from './dto/kakao-login.dto';
 
 export interface TokenPair {
   access: string;
@@ -72,6 +73,76 @@ export class AuthService {
       throw new UnauthorizedException({ code: 'INVALID_CREDENTIALS', message: '이메일 또는 비밀번호가 올바르지 않음' });
     }
     return this.issueTokens(user.id);
+  }
+
+  /**
+   * 카카오 액세스 토큰 로그인/가입(결정 E). Passport 없이 TourApiService 와 동일하게
+   * 순수 fetch 로 kapi.kakao.com/v2/user/me 를 직접 호출 — 이 프로젝트에 passport 의존성이 없음.
+   * provider+providerId 로 find-or-create. 이메일은 카카오 동의 항목이라 항상 오지 않으므로
+   * 실이메일에 의존하지 않고 계정을 식별하기 위한 합성 이메일(kakao_{id}@kakao.triplog.local)을 쓴다
+   * — 실제 카카오 이메일과 우연히 같은 기존 로컬 계정이 있어도 자동 연동(계정 탈취 위험)하지 않기 위함.
+   */
+  async kakaoLogin(dto: KakaoLoginDto): Promise<TokenPair> {
+    const profile = await this.fetchKakaoProfile(dto.accessToken);
+    const providerId = String(profile.id);
+
+    const existing = await this.prisma.user.findUnique({
+      where: { provider_providerId: { provider: 'kakao', providerId } },
+    });
+    if (existing) {
+      if (existing.deletedAt) {
+        throw new UnauthorizedException({ code: 'ACCOUNT_DELETED', message: '삭제된 계정' });
+      }
+      return this.issueTokens(existing.id);
+    }
+
+    for (const k of REQUIRED_AGREEMENTS) {
+      if (!dto.agreements?.[k]) {
+        throw new BadRequestException({ code: 'AGREEMENT_REQUIRED', message: `필수 동의 누락: ${k}` });
+      }
+    }
+
+    const nickname = profile.kakao_account?.profile?.nickname || profile.properties?.nickname || `카카오사용자${providerId}`;
+    const email = `kakao_${providerId}@kakao.triplog.local`;
+
+    const user = await this.prisma.$transaction(async (tx) => {
+      const u = await tx.user.create({
+        data: { email, nickname, provider: 'kakao', providerId },
+      });
+      await tx.userProfile.create({ data: { userId: u.id } });
+      const rows = Object.entries(dto.agreements!)
+        .filter(([, v]) => typeof v === 'boolean')
+        .map(([docType, agreed]) => ({
+          userId: u.id,
+          docType,
+          version: AGREEMENT_VERSION,
+          agreed: agreed as boolean,
+        }));
+      await tx.userAgreement.createMany({ data: rows });
+      return u;
+    });
+
+    return this.issueTokens(user.id);
+  }
+
+  private async fetchKakaoProfile(accessToken: string): Promise<{
+    id: number;
+    kakao_account?: { profile?: { nickname?: string } };
+    properties?: { nickname?: string };
+  }> {
+    let res: Response;
+    try {
+      res = await fetch('https://kapi.kakao.com/v2/user/me', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch (e) {
+      throw new UnauthorizedException({ code: 'KAKAO_UPSTREAM', message: `카카오 프로필 조회 실패: ${(e as Error).message}` });
+    }
+    if (!res.ok) {
+      throw new UnauthorizedException({ code: 'KAKAO_TOKEN_INVALID', message: '카카오 토큰이 유효하지 않음' });
+    }
+    return res.json();
   }
 
   async refresh(refreshToken: string): Promise<TokenPair> {
