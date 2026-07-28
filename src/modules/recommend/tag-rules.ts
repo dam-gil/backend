@@ -197,7 +197,8 @@ export const COMPANION_MAP: Record<string, Companion> = {
 
 /** 0~1 축 매칭 헬퍼 */
 export function themeMatch(userThemes: Set<string>, placeThemes: string[]): number {
-  if (!userThemes.size || !placeThemes.length) return 0;
+  // 정보 없음(유저 취향 미설정 또는 장소 theme 미분류)은 감점이 아니라 중립 — 다른 축과 동일 원칙
+  if (!userThemes.size || !placeThemes.length) return 0.5;
   const hit = placeThemes.filter((t) => userThemes.has(t)).length;
   return Math.min(1, hit / Math.min(placeThemes.length, 2));
 }

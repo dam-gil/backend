@@ -4,6 +4,9 @@ import { IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from
 export class RecommendQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(20) limit?: number;
   @IsOptional() @Type(() => Number) @IsInt() area?: number; // TourAPI areaCode (미지정 시 프로필 선호지역)
+  // 소프트 온보딩 — 가입 시 스킵 가능한 여행 스타일 선택값을 저장 프로필 없이 그대로 전달(콤마구분, 예: styles=자연,역사).
+  // profile.travelStyles 와 합쳐져 theme 신호로 들어감(둘 다 없으면 blank 취급 — §recommend.service isBlank).
+  @IsOptional() @IsString() @MaxLength(200) styles?: string;
 }
 
 export class RecommendNowQueryDto {

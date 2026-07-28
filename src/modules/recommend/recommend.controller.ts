@@ -15,7 +15,7 @@ export class RecommendController {
 
   @Get('recommend')
   recommendMain(@CurrentUser() u: AuthUser, @Query() q: RecommendQueryDto) {
-    return this.recommend.recommend(u.id, { limit: q.limit, area: q.area });
+    return this.recommend.recommend(u.id, { limit: q.limit, area: q.area, styles: q.styles });
   }
 
   @Get('recommend/now')

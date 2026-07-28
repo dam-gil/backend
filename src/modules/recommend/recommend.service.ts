@@ -86,6 +86,7 @@ export class RecommendService {
     season: Season,
     popCount: number,
     maxPop: number,
+    repScore?: number, // blank 유저 폴백용 대표성 점수(TourAPI arrange=P 순서 기반) — 있으면 pop 대신 사용
   ): Scored {
     const inWish = profile.wishAreas.includes(Number(item.areacode));
     const parts = {
@@ -96,7 +97,7 @@ export class RecommendService {
       time: 0.5,
       access: 0.5,
       budget: 0.5,
-      pop: maxPop > 0 ? popCount / maxPop : 0,
+      pop: repScore ?? (maxPop > 0 ? popCount / maxPop : 0),
     };
     return { item, axes, parts, score: this.weighted(parts), lane: this.lane(axes) };
   }
@@ -114,10 +115,11 @@ export class RecommendService {
     );
   }
 
-  /** 추천 이유 문구 — 매칭된 축에서 조립 */
-  private buildReason(s: Scored, profile: Profile, season: Season, ctxTime?: TimeOfDay): string {
+  /** 추천 이유 문구 — 매칭된 축에서 조립. themeMatch 는 미설정 시에도 중립 0.5를 주므로(감점 금지)
+   *  hasThemeSignal(유저 취향이 실제로 있었는지)로 별도 가드 — 안 그러면 blank 유저에게도 "취향과 맞아요"가 붙는다. */
+  private buildReason(s: Scored, profile: Profile, season: Season, hasThemeSignal: boolean, ctxTime?: TimeOfDay): string {
     const clauses: string[] = [];
-    if (s.parts.theme >= 0.5 && s.axes.theme.length) {
+    if (hasThemeSignal && s.parts.theme >= 0.5 && s.axes.theme.length) {
       clauses.push(`취향(${s.axes.theme.slice(0, 2).join('·')})과 잘 맞아요`);
     }
     if (s.parts.region >= 1) clauses.push('선호 지역에 있어요');
@@ -179,28 +181,38 @@ export class RecommendService {
   }
 
   /** 후보 수집 → Group A 점수 → 상위 N Group B 보정 → 다양성 인터리브 → 이유 */
-  async recommend(userId: bigint, opts: { limit?: number; area?: number }) {
+  async recommend(userId: bigint, opts: { limit?: number; area?: number; styles?: string }) {
     const limit = opts.limit ?? 8;
     const profile = await this.loadProfile(userId);
     const now = new Date();
     const season = seasonOf(now.getMonth() + 1);
-    const userThemes = expandStyles(profile.travelStyles);
+    // 소프트 온보딩(결정 2): 요청 파라미터로 넘어온 스타일을 저장 프로필과 합쳐서 theme 신호로 사용
+    const onboardingStyles = (opts.styles ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    const userThemes = expandStyles([...profile.travelStyles, ...onboardingStyles]);
+    // 완전 blank(결정 3): 취향·동행·선호지역 전부 미설정 → 모든 개인화 축이 중립이라 대표성/계절/축제로 폴백
+    const isBlank = userThemes.size === 0 && !profile.companion && !profile.wishAreas.length;
 
     // 대상 지역: 쿼리 area > 선호지역 > 기본
     const targetAreas = opts.area != null ? [String(opts.area)] : profile.wishAreas.length ? profile.wishAreas.map(String) : [DEFAULT_AREA];
     const areasToUse = targetAreas.slice(0, 2); // 쿼터 방어
 
     // 후보 수집 (유형 혼합, 음식점·카페는 AI 추천 범위 밖이라 수집하지 않음)
+    // blank 유저는 진행 중 축제(15)도 후보에 포함(결정 3 — "대표 관광지+진행 축제+계절 매칭" 폴백)
     const collected: Record<string, any>[] = [];
     for (const area of areasToUse) {
-      const [spots, culture] = await Promise.all([
+      const calls = [
         this.places.areaBased(area, '12', '20').catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
         this.places.areaBased(area, '14', '8').catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
-      ]);
+      ];
+      const [spots, culture] = await Promise.all(calls);
       collected.push(...spots.items, ...culture.items);
+      if (isBlank) {
+        const fest = await this.places.festivals(undefined, area, '6').catch(() => ({ totalCount: 0, items: [] }) as TourApiResult);
+        collected.push(...fest.items);
+      }
     }
 
-    // dedup
+    // dedup (arrange=P/A 로 수집된 원 순서 보존 → blank 폴백 대표성 점수의 근거)
     const byId = new Map<string, Record<string, any>>();
     for (const it of collected) if (it.contentid && !byId.has(it.contentid)) byId.set(it.contentid, it);
     const items = [...byId.values()];
@@ -208,14 +220,15 @@ export class RecommendService {
       return { context: { season, targetAreas: areasToUse.map(Number) }, count: 0, items: [], note: '후보를 찾지 못했습니다' };
     }
 
-    // 인기(찜)
+    // 인기(찜) — blank 유저는 신규 앱 특성상 거의 0이라 신뢰 못 함(결정 3) → TourAPI 원 순서 기반 대표성 점수로 대체
     const pop = await this.popularity([...byId.keys()]);
     const maxPop = Math.max(0, ...pop.values());
 
     // Group A 점수
-    let scored = items.map((it) => {
+    let scored = items.map((it, idx) => {
       const axes = deriveAxesFromCategory(it);
-      return this.scoreGroupA(it, axes, profile, userThemes, season, pop.get(it.contentid) ?? 0, maxPop);
+      const repScore = isBlank ? Math.max(0, 1 - idx / items.length) : undefined;
+      return this.scoreGroupA(it, axes, profile, userThemes, season, pop.get(it.contentid) ?? 0, maxPop, repScore);
     });
     scored.sort((a, b) => b.score - a.score);
 
@@ -239,10 +252,10 @@ export class RecommendService {
 
     // 다양성 인터리브 + 이유
     const picked = this.interleave(scored, limit);
-    const cards = picked.map((s) => this.toCard(s, this.buildReason(s, profile, season, timeOfDayOf(now.getHours()))));
+    const cards = picked.map((s) => this.toCard(s, this.buildReason(s, profile, season, userThemes.size > 0, timeOfDayOf(now.getHours()))));
 
     return {
-      context: { season, targetAreas: areasToUse.map(Number), profileUsed: profile.travelStyles.length > 0 },
+      context: { season, targetAreas: areasToUse.map(Number), profileUsed: userThemes.size > 0, blankFallback: isBlank },
       count: cards.length,
       items: cards,
     };
@@ -301,7 +314,7 @@ export class RecommendService {
     scored.sort((a, b) => b.score - a.score);
 
     const picked = this.interleave(scored, limit);
-    const cards = picked.map((s) => this.toCard(s, this.buildReason(s, profile, season, ctxTime)));
+    const cards = picked.map((s) => this.toCard(s, this.buildReason(s, profile, season, userThemes.size > 0, ctxTime)));
 
     // 근처 축제 (오늘 기준)
     const areaCode = items[0]?.areacode ? String(items[0].areacode) : undefined;
