@@ -1,7 +1,7 @@
 # Triplog — 내 다음 작업 + Swagger 사용법
 
 > 기준일: 2026-07-28 · 대상: 담당자(개발/기획) 본인용
-> 현재: 백엔드 **B1~B8 완료**(로컬 검증, B8은 블랭크 유저 반영까지 완료) + **B9(코스 생성) 진행 중**(로직·시나리오 검증 완료, API 미노출). GitHub `dam-gil/backend`, Swagger `/docs`.
+> 현재: 백엔드 **B1~B9 완료**(로컬 검증, B8은 블랭크 유저 반영까지·B9는 5케이스 실측검증+`POST /courses` API 노출까지 완료). GitHub `dam-gil/backend`, Swagger `/docs`.
 > 진행보고 단일 소스는 [05_BUILD_PROGRESS](./05_BUILD_PROGRESS.md).
 
 ---
@@ -34,7 +34,7 @@
 
 | 작업 | 선행조건 | 효과 |
 | --- | --- | --- |
-| **B9 검증 확대 + API 노출** (블랭크 유저 반영은 완료) | 없음(외부 키 불필요) | `/courses` API로 코스 생성 실사용 가능 |
+| **B9 pop 축 연동 + 앵커 주변 후보 밀도 보강** | 없음(외부 키 불필요) | 인기 신호 반영, mustInclude/start 근처 후보 부족 문제 완화 |
 | **카카오 Local 연동** | A-1 REST 키 | 카페·맛집 후보 밀도 ↑ → 추천 품질 직결 |
 | **카카오 소셜 로그인** (`POST /auth/kakao`) | A-1 REST 키 (+실토큰은 A-3) | 간편가입 |
 | **미디어 BullMQ 큐잉** | Redis 기동 | 인코딩 durability(운영 전 필수) |

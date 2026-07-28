@@ -1,7 +1,7 @@
 # Triplog 백엔드 빌드 현황
 
 > 기준일: 2026-07-28 · 대상: `triplog/backend/` (NestJS)
-> 한 줄 요약: **핵심 백엔드 B1~B8 완료** (B8은 블랭크 유저 반영까지 추가 완료). **B9(여행 코스 생성) 진행 중** — Stage0~4 로직·스코어링 모듈은 구현·시나리오 검증됐으나 아직 REST API로 노출 안 됨(컨트롤러 미작성). 카카오 연동·미디어 큐잉·배포는 그대로 대기.
+> 한 줄 요약: **핵심 백엔드 B1~B9 완료.** B8은 블랭크 유저 반영까지, B9는 5케이스 실측 검증 + `CourseController` API 노출까지 끝남. 카카오 연동·미디어 큐잉·배포는 그대로 대기.
 > 관련: 실행 투두 [03_TODO](./03_TODO.md) · 설계 [04_BACKEND_DESIGN](./04_BACKEND_DESIGN.md) · 결정 [planning/00_OVERVIEW §8](./planning/00_OVERVIEW.md) · 태깅 [06_TAGGING_SCHEME](./06_TAGGING_SCHEME.md)
 
 ---
@@ -11,7 +11,7 @@
 **현재 상태 (2026-07-28)**
 - ✅ 백엔드 **B1~B8 완료·실검증** (스캐폴딩·TourAPI·인증·여행기록·미디어·피드/소셜·모더레이션·추천) — §2
 - ✅ **B8 블랭크 유저 반영 + docs repo 이전** — `GET /recommend`(홈 선제 추천) 대상으로 ① theme 미설정 시 0.5 중립 통일 ② 소프트 온보딩(`?styles=`) ③ 완전 blank 시 대표성(TourAPI 원순서)+진행축제+계절매칭 폴백 구현·로컬 e2e 실검증(§2 B8 노트). `docs/`도 `triplog/`(버전관리 밖) → `backend/docs/`(이 repo 안)로 이전해 코드와 함께 이력 추적
-- 🚧 **B9(여행 코스 생성) 진행 중** — 스키마(`Course`/`CourseEvent`/`RegionProfile`/`RegionSimilarityOverride`) + Stage2 분류·Stage3 점수화·이동수단별 라우팅·다일차 조립·콜드스타트 지역유사도 모듈 구현, 시나리오 스크립트로 검증(§2 B9 구현 노트). **컨트롤러·API 미작성, DB(`region_profiles` 등) 미적재** — 다음 세션 이어서
+- ✅ **B9(여행 코스 생성) 완료·API 노출** — 스키마 + Stage0~5(콜드스타트·분류·점수화·라우팅·다일차 조립) + `CourseController`(`POST /courses`·`GET /courses/mine`·`GET /courses/:id`·`POST /courses/:id/events`). 5케이스 실측 검증 중 버그 2건(`filterByRadius` 미연결, `splitIntoDays` 불균형) 발견·수정(§2 B9 노트). **미완**: `region_profiles` 사전계산 미적재(현재는 매 요청 즉석 계산), `pop`(인기) 축 SavedPlace 미연동(중립 0 고정)
 - ✅ **다축 태깅 규칙 구현** ([06_TAGGING_SCHEME](./06_TAGGING_SCHEME.md) → `recommend/tag-rules.ts`) — 실 TourAPI 검증
 - ✅ **GitHub 원격 연결** — `github.com/dam-gil/backend` (`triplog/backend/` = repo 루트)
 - ✅ **앱스토어 게이트 충족** — 신고·차단·문의·계정삭제(§11 체크리스트 5~10 서버측 완료)
@@ -21,8 +21,8 @@
 **바로 이어서 할 수 있는 것 (택1)**
 | 옵션 | 내용 | 선행조건 | 추천 |
 | --- | --- | --- | --- |
-| **B9 검증 확대 + API 노출** | 이동수단별 반경/must-include/다일차 분할/콜드스타트 시나리오 실측 검증 → `CourseController`/`CourseModule` 작성 | B9 스코어링 모듈(완료) | 다음 순번 |
-| 카카오 Local 연동 | 장소 후보 밀도 보강(결정 B) — **단, 카페·맛집 밀도 보강 목적은 2026-07-21 제외 결정으로 소멸**. 다른 유형(관광지 등) 밀도 보강 필요 여부는 재검토 필요 | `.env`에 REST 키 입력 | 우선순위 재검토 |
+| **B9 인기(pop) 축 연동** | `course-score.ts`의 `pop`(가중치 .12)이 SavedPlace 미연동으로 항상 0 — `CoursesService.generate()`에 인기 조회 붙이기(B8 `recommend.service.ts`의 `popularity()` 패턴 재사용) | B9 API 노출(완료) | 다음 순번 |
+| 카카오 Local 연동 | 장소 후보 밀도 보강(결정 B) — **단, 카페·맛집 밀도 보강 목적은 2026-07-21 제외 결정으로 소멸**. 다른 유형(관광지 등) 밀도 보강 필요 여부는 재검토 필요. B9 앵커(mustInclude/start) 주변 후보가 province 단위 샘플링(rows=12)만으론 종종 0~수 곳뿐인 문제(2026-07-28 발견, §2 B9 노트)도 같은 방향의 보강으로 완화 가능 | `.env`에 REST 키 입력 | 우선순위 재검토 |
 | 카카오 로그인 | `POST /auth/kakao` | REST 키 + 실토큰 | 로그인 e2e는 실토큰 필요 |
 | 미디어 BullMQ 큐잉 | 인라인 인코딩 → durable 큐 전환 | Redis 기동 | 운영 전 필수 |
 | `place_cache` 미러 적재 | 상세 DB 미러(B2 잔여) → 추천 축 영속화·쿼터 절감 | DB | 추천 규모화 시 |
@@ -68,7 +68,7 @@ npm run db:push && npm run start:dev   # :3100 → 확인: curl localhost:3100/h
 | **B6 피드·소셜** | 개인/공개 피드, 좋아요 토글·댓글·장소 찜, 공개범위+양방향 차단 강제 | ✅ | DB e2e(2계정): 공개피드 노출·닉네임 조인·liked 플래그·좋아요/댓글 카운트·본인만 삭제(403)·차단 시 404+피드 제외 |
 | **B7 모더레이션** | 신고(상태머신)·차단·문의 + 계정·데이터 하드삭제(S3 포함) | ✅ | DB e2e(3계정): 차단 멱등/자기차단400/피드제외·신고 중복방지/허수404·운영자게이트403·상태머신(open→reviewing→resolved, 역전이409)·계정삭제 시 콘텐츠 purge+남의여행 좋아요카운트 보정+신고 분리보관 |
 | **B8 추천** | 다축 규칙 점수기(테마·지역·동행·계절·시간·접근·비용·인기) + 코스 다양성 + 이유 + 행동로그 | ✅ | 실 TourAPI: 경북 선호→팔공산·낙동강 코스(레인 균형+이유), `/recommend/now`(경주 좌표→근접순+야간매칭+근처축제), `/behaviors` 적재. **음식점·카페(39)·숙박(32)는 2026-07-21·22 결정으로 추천 범위에서 제외**(개인편차·품질 신뢰도 문제, 숙박은 유저가 별도로 정하는 영역) |
-| **B9 코스 생성** | Stage0(콜드스타트 지역유사도)~Stage4(다일차 조립) 로직 + 이동수단별 라우팅/반경 | 🚧 진행중 | 시나리오 스크립트(`npm run course:scenarios`)로 3건+찜변경 1건 실 TourAPI 검증(2026-07-27). **API 미노출**(컨트롤러 없음), DB(`region_profiles`) 미적재, 블랭크 유저 반영 전 |
+| **B9 코스 생성** | Stage0(콜드스타트 지역유사도)~Stage5(코스 조립) 로직 + 이동수단별 라우팅/반경 + `CourseController` API | ✅ | 시나리오 스크립트 검증(2026-07-27) + 5케이스 실측 검증·API e2e(2026-07-28, §2 B9 노트). `region_profiles` 사전계산 미적재(즉석 계산 중)·`pop` 축 미연동은 잔여 |
 
 세부 체크리스트는 [03_TODO.md](./03_TODO.md) 참고.
 
@@ -111,7 +111,9 @@ B9 설계 논의 중 확정된 결정 3개를 `GET /recommend`(홈 선제 추천
   | ④ | 콜드스타트 | area=6(부산), theme=자연,액티비티 | tripCount=0·courseCount=0 → 콜드스타트 판정, "성격이 비슷한 지역(areaCode=39 제주, 유사도 0.93) 참고" 안내문구 노출. 코스 아이템 5곳 전부 부산 실제 장소 — **목표 지역 대체 없음** 확인 |
   | ⑤ | blank vs 온보딩 1개 | `GET /recommend`(B8) — blank 유저 vs `styles=역사` | blank: `blankFallback:true`, 이유는 계절/대표성 기반("여름에 가기 좋아요"/"이 지역 인기 장소예요")만. `styles=역사`: `blankFallback:false`, 매칭 후보만 "취향(자연·역사)과 잘 맞아요" — 랭킹·이유 모두 갈림 확인 |
 
-- **다음 순번**: `CourseController`/`CourseModule` 작성·API 노출.
+- **API 노출(2026-07-28)**: `modules/courses`(`CoursesController`/`CoursesService`) — `POST /courses`(생성+저장)·`GET /courses/mine`·`GET /courses/:id`·`POST /courses/:id/events`. `PlacesService`(캐시·쿼터가드)와 앱의 `PrismaService`를 그대로 재사용(스크립트처럼 raw fetch·별도 PrismaClient 안 씀). 기존 B2 `GET /courses`(TourAPI 여행코스 프록시)와 경로는 같지만 메서드(POST)가 달라 충돌 없음. e2e로 생성→목록→상세→이벤트 전부 200, 검증 오류 400, 남의 코스 404 확인.
+- **알게 된 한계**: mustInclude/start 앵커를 줬을 때, province 단위로 얕게(유형당 12곳) 수집한 후보 중 앵커 반경 안에 드는 게 극소수~0인 경우가 있음(예: area=35, mustInclude=첨성대 단독 → 1곳만 나옴 — 5케이스 중 ①에서도 동일 패턴 관측). 후보 수집을 area 전체가 아니라 앵커 좌표 기준 `locationBasedList2`로 보강하면 완화 가능 — 카카오 Local 연동과 같은 방향의 후속 과제로 남김(§0 표).
+- **다음 순번**: `pop`(인기) 축 SavedPlace 연동, 앵커 주변 후보 밀도 보강.
 - 지킬 제약(설계 유지): 후보 100% TourAPI(LLM이 장소 생성 안 함), 추천 이유는 매칭 축에서 규칙 조립(LLM 미사용), 가중치·반경은 `course.config.ts` 상수로 분리, 분류 함수는 순수함수 유지. 범위 밖: 협업 필터링·학습형 가중치 자동 최적화·카카오 실이동시간 라우팅·LLM 코스 요약.
 
 ### B6 구현 노트 (2026-07-16)
@@ -173,10 +175,18 @@ POST   /inquiries · GET /inquiries/me                      1:1 문의
 DELETE /account                                            계정+데이터 삭제(= DELETE /users/me)
 
 # 추천 (B8 · 인증)
-GET    /recommend?area&limit                               프로필+지역 기반 다축 코스(이유 포함)
+GET    /recommend?area&limit&styles                        프로필+지역 기반 다축 코스(이유 포함, styles=소프트 온보딩)
 GET    /recommend/now?lat&lng&radius&limit                 "지금 갈 만한 곳"(근접+시간·계절+근처축제)
 POST   /behaviors                                          행동로그 적재(view/save/like/watch/visit) — 수집만
+
+# 코스 (B9 · 인증)
+POST   /courses                                             다일차 코스 생성(area 필수·theme/mood/category/liked/
+                                                             mustInclude/start/transport/days 선택) → 저장+반환
+GET    /courses/mine                                        내가 생성한 코스 목록(경량)
+GET    /courses/:id                                         내 코스 상세(본인만, 404로 존재 비노출)
+POST   /courses/:id/events                                  코스 이벤트 로깅(shown/saved/edited/place_removed)
 ```
+> `GET /courses`(쿼리 `areaCode`)는 B2의 TourAPI 여행코스 프록시(비인증, `places.controller`)로 별개 — 메서드(GET vs POST)가 달라 경로 충돌 없음.
 
 ---
 
@@ -222,7 +232,7 @@ Node 24 내장 `fetch` 사용(외부 HTTP 의존성 0). 결정 근거는 [planni
 
 | 단계 | 내용 | 비고 |
 | --- | --- | --- |
-| B9 잔여 | 검증 확대(이동수단별/must-include/다일차/콜드스타트 시나리오) · `CourseController`/`CourseModule` 작성 · `region_profiles` 데이터 적재 | 다음 세션 진행 대상 |
+| B9 잔여 | `pop`(인기) 축 SavedPlace 연동 · 앵커 주변 후보 밀도 보강(locationBasedList2) · `region_profiles` 사전계산 적재(현재 즉석 계산) | 다음 세션 진행 대상 |
 | B8 잔여 | 온보딩 UI(프론트)의 travelStyles 옵션 목록에서 맛집/카페 항목 제거(백엔드는 이미 미매칭 처리) | 프론트 담당 |
 | B10~ | 친구공개·실시간 공동편집·혼잡도/날씨·LLM(추천이유/코스요약, 후보는 API·설명만) | 후순위 |
 | 잔여 | B3 카카오 로그인·B2 카카오 Local(**키 확보, `.env` 입력 대기**)·B5 BullMQ·미디어↔기록 연결·`place_cache` 미러(추천 축 영속화) | 외부 키/Redis |
