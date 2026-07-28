@@ -16,6 +16,7 @@ import { FeedModule } from './modules/feed/feed.module';
 import { SocialModule } from './modules/social/social.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
 import { RecommendModule } from './modules/recommend/recommend.module';
+import { CoursesModule } from './modules/courses/courses.module';
 import { BlockFilterModule } from './common/moderation/block-filter.module';
 
 @Module({
@@ -36,6 +37,7 @@ import { BlockFilterModule } from './common/moderation/block-filter.module';
     FeedModule, // B6 — 개인/공개 피드
     ModerationModule, // B7 — 신고/차단/문의 + 계정·데이터 삭제
     RecommendModule, // B8 — 다축 규칙기반 추천 + 행동로그
+    CoursesModule, // B9 — 다일차 코스 생성(이동수단 라우팅 + must-include 앵커 + 콜드스타트 안내)
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter }, // 표준 에러 응답
