@@ -1,0 +1,218 @@
+# Triplog 백엔드 빌드 현황
+
+> 기준일: 2026-07-28 · 대상: `triplog/backend/` (NestJS)
+> 한 줄 요약: **핵심 백엔드 B1~B8 완료.** **B9(여행 코스 생성) 진행 중** — Stage0~4 로직·스코어링 모듈은 구현·시나리오 검증됐으나 아직 REST API로 노출 안 됨(컨트롤러 미작성). 카카오 연동·미디어 큐잉·배포는 그대로 대기.
+> 관련: 실행 투두 [03_TODO](./03_TODO.md) · 설계 [04_BACKEND_DESIGN](./04_BACKEND_DESIGN.md) · 결정 [planning/00_OVERVIEW §8](./planning/00_OVERVIEW.md) · 태깅 [06_TAGGING_SCHEME](./06_TAGGING_SCHEME.md)
+
+---
+
+## 0. ▶ 다음 세션 재개 지점 (여기부터 읽기)
+
+**현재 상태 (2026-07-28)**
+- ✅ 백엔드 **B1~B8 완료·실검증** (스캐폴딩·TourAPI·인증·여행기록·미디어·피드/소셜·모더레이션·추천) — §2
+- 🚧 **B9(여행 코스 생성) 진행 중** — 스키마(`Course`/`CourseEvent`/`RegionProfile`/`RegionSimilarityOverride`) + Stage2 분류·Stage3 점수화·이동수단별 라우팅·다일차 조립·콜드스타트 지역유사도 모듈 구현, 시나리오 스크립트로 검증(§2 B9 구현 노트). **컨트롤러·API 미작성, DB(`region_profiles` 등) 미적재** — 다음 세션 이어서
+- ✅ **다축 태깅 규칙 구현** ([06_TAGGING_SCHEME](./06_TAGGING_SCHEME.md) → `recommend/tag-rules.ts`) — 실 TourAPI 검증
+- ✅ **GitHub 원격 연결** — `github.com/dam-gil/backend` (`triplog/backend` = repo 루트), B9 착수분 4개 커밋으로 정리 완료(스키마/exclusion 정리/코스 모듈/시나리오 하네스)
+- ✅ **앱스토어 게이트 충족** — 신고·차단·문의·계정삭제(§11 체크리스트 5~10 서버측 완료)
+- ✅ **카카오 앱 키 확보**(사용자 보유) — 단 `backend/.env` `KAKAO_REST_KEY=` 아직 미입력
+- ⛔ 배포 없음 — 로컬(PGlite/s3rver)에서만 동작. CI·공용 URL 없음
+
+**바로 이어서 할 수 있는 것 (택1)**
+| 옵션 | 내용 | 선행조건 | 추천 |
+| --- | --- | --- | --- |
+| **B9 블랭크 유저 반영** | ① theme 미설정 시 0점→0.5 중립 통일 ② 소프트 온보딩(스킵 가능) ③ 완전 blank 홈 추천 = 대표 관광지+진행축제+계절매칭 폴백 | B9 스코어링 모듈(완료) | 다음 순번 |
+| **B9 검증 확대 + API 노출** | 이동수단별 반경/must-include/다일차 분할/콜드스타트/블랭크 유저 시나리오 실측 검증 → `CourseController`/`CourseModule` 작성 | 위 블랭크 유저 반영 후 | 다음 순번 |
+| 카카오 Local 연동 | 장소 후보 밀도 보강(결정 B) — **단, 카페·맛집 밀도 보강 목적은 2026-07-21 제외 결정으로 소멸**. 다른 유형(관광지 등) 밀도 보강 필요 여부는 재검토 필요 | `.env`에 REST 키 입력 | 우선순위 재검토 |
+| 카카오 로그인 | `POST /auth/kakao` | REST 키 + 실토큰 | 로그인 e2e는 실토큰 필요 |
+| 미디어 BullMQ 큐잉 | 인라인 인코딩 → durable 큐 전환 | Redis 기동 | 운영 전 필수 |
+| `place_cache` 미러 적재 | 상세 DB 미러(B2 잔여) → 추천 축 영속화·쿼터 절감 | DB | 추천 규모화 시 |
+| 배포/CI | 실 PostgreSQL/Redis/S3 + 공용 URL | 인프라 | 통합 데모 전 |
+
+**재개 시 첫 명령 (로컬 기동)**
+```bash
+cd triplog/backend && npm install
+node scripts/dev-db.mjs &   # :5432 PGlite
+node scripts/dev-s3.mjs &   # :9000 s3rver
+npm run db:push && npm run start:dev   # :3100 → 확인: curl localhost:3100/health
+```
+
+**B9 시나리오 회귀 확인**: `npm run course:scenarios` → `data/course-scenarios.json` 편집만으로 시나리오 추가, 결과는 `outputs/results/course_scenarios.json`.
+
+**대기 중 액션(사용자)**: 카카오 REST 키를 `backend/.env` 의 `KAKAO_REST_KEY=` 에 입력 → 카카오 연동 착수 가능.
+
+---
+
+## 1. 지금 살아있는 것 (핵심 루프)
+
+```
+회원가입/JWT ─▶ 여행 Start ─▶ 영상 업로드(presigned)→인코딩→ready
+                    │
+                    ├─▶ 기록 추가 시 촬영위치 → 관광지 자동 태깅(TourAPI)
+                    │
+                    └─▶ 타임라인(촬영시각순) ─▶ END ─▶ 공개범위 설정
+```
+
+인증·여행기록·위치 자동매칭·미디어 파이프라인이 **하나의 흐름으로 서버에서 동작**한다. 전부 실 DB·실 API·실 영상으로 검증됨.
+
+---
+
+## 2. 완료 단계 (B1~B5)
+
+| 단계 | 내용 | 상태 | 검증 근거 |
+| --- | --- | --- | --- |
+| **B1 스캐폴딩** | NestJS+Prisma+`/health`, 전역 프리픽스 `/api/v1`, 표준 에러 필터 | ✅ | 부팅·`/health` 200 |
+| **B2 TourAPI 연동** | 프로토타입 로직 이식, Redis 캐시(폴백)·쿼터, `/places·/festivals·/courses·/meta` | ✅ | 라이브: nearby 116·검색 12·축제 493·상세 병합 |
+| **B3 인증·약관** | 이메일 가입/로그인/JWT, 프로필, 계정삭제, **약관동의 이력** | ✅ | DB e2e: 가입→로그인→me→프로필→삭제→차단 |
+| **B4 여행세션·기록** | `/trips` Start/END/타임라인/삭제, **위치 자동 장소매칭** | ✅ | DB e2e: 경포대 좌표→"초당두부"(73.9m) 매칭 |
+| **B5 미디어** | presigned 업로드→ffmpeg 트랜스코딩+썸네일→ready, 3~5초 검증 | ✅ | 실영상: 4초→ready(썸네일+재생URL), 10초→failed |
+| **B6 피드·소셜** | 개인/공개 피드, 좋아요 토글·댓글·장소 찜, 공개범위+양방향 차단 강제 | ✅ | DB e2e(2계정): 공개피드 노출·닉네임 조인·liked 플래그·좋아요/댓글 카운트·본인만 삭제(403)·차단 시 404+피드 제외 |
+| **B7 모더레이션** | 신고(상태머신)·차단·문의 + 계정·데이터 하드삭제(S3 포함) | ✅ | DB e2e(3계정): 차단 멱등/자기차단400/피드제외·신고 중복방지/허수404·운영자게이트403·상태머신(open→reviewing→resolved, 역전이409)·계정삭제 시 콘텐츠 purge+남의여행 좋아요카운트 보정+신고 분리보관 |
+| **B8 추천** | 다축 규칙 점수기(테마·지역·동행·계절·시간·접근·비용·인기) + 코스 다양성 + 이유 + 행동로그 | ✅ | 실 TourAPI: 경북 선호→팔공산·낙동강 코스(레인 균형+이유), `/recommend/now`(경주 좌표→근접순+야간매칭+근처축제), `/behaviors` 적재. **음식점·카페(39)·숙박(32)는 2026-07-21·22 결정으로 추천 범위에서 제외**(개인편차·품질 신뢰도 문제, 숙박은 유저가 별도로 정하는 영역) |
+| **B9 코스 생성** | Stage0(콜드스타트 지역유사도)~Stage4(다일차 조립) 로직 + 이동수단별 라우팅/반경 | 🚧 진행중 | 시나리오 스크립트(`npm run course:scenarios`)로 3건+찜변경 1건 실 TourAPI 검증(2026-07-27). **API 미노출**(컨트롤러 없음), DB(`region_profiles`) 미적재, 블랭크 유저 반영 전 |
+
+세부 체크리스트는 [03_TODO.md](./03_TODO.md) 참고.
+
+### B8 구현 노트 (2026-07-16)
+- **모듈:** `modules/recommend` — `tag-rules.ts`(축 파생 규칙+매칭 헬퍼, 순수함수), `recommend.service`(후보수집→점수→보정→코스), `recommend.controller`.
+- **핵심 결정 — 축을 후보에서 실시간 파생:** `place_cache` 미적재 상태라 축 컬럼 대신 TourAPI 후보의 `cat2/cat3/contenttypeid` 로 `deriveAxesFromCategory`(Group A) 즉석 계산. **place_cache 미러 적재(B2 잔여)가 붙으면 같은 순수함수를 upsert 시점으로 옮기면 됨** — dead schema 회피.
+- **2패스 스코어링:** Group A(테마·지역·동행·계절·인기)로 전체 후보 점수 → **상위 5곳만** `detailIntro2`(경량 `places.intro`) 로 시간대·비용·접근 보정(쿼터 절약, 06 §5).
+- **후보 수집:** `areaBasedList2`(관광지12·문화14, 최대 2개 지역) 로 혼합 수집. `/recommend/now` 는 `locationBasedList2` 근접(유형 무필터 응답에서 음식점 39 는 후처리로 제외) + `searchFestival2`.
+- **코스 다양성:** 레인(sight/culture/festival) 라운드로빈 인터리브 + 같은 cat2 연속 회피. **음식점·카페(39)·숙박(32)는 2026-07-21·22 결정으로 후보 수집 단계에서 제외** — "식사·카페·볼거리 균형"(02_AI §5, 구 방침)은 더 이상 적용 안 됨. 숙박 제외 사유는 음식점과 별개(개인편차+유저가 별도로 정하는 영역)라 `course-score.ts` 주석에 구분해 남겨둠.
+- **가중치(06 §5, 합 1.0):** theme .30·region .20·companion .12·season .10·time .08·access .10·budget .05·pop .05. 인기는 커뮤니티 `SavedPlace` 찜수 정규화.
+- **LLM 없음(환각 방지):** 후보는 100% TourAPI, 이유 문구는 매칭된 축에서 규칙 조립. 행동로그(`/behaviors`)는 **수집만**(2단계 학습형 대비).
+
+### B9 구현 노트 (2026-07-28, 진행 중)
+- **스키마**: `Course`(다일차 코스, `items: [{contentId, day, order, pinned, reason}]`) · `CourseEvent`(shown/saved/edited/place_removed 행동로그) · `RegionProfile`(Stage0 지역 특성벡터, 코사인 유사도용) · `RegionSimilarityOverride`(결정 M — 지리적으론 안 붙어있지만 성격이 비슷한 지역 쌍 수동 지정).
+- **Stage2 분류** (`tag-rules.ts`): 기존 theme/activity/setting 축 위에 투영해서 파생(결정 Q) — 별도 태깅 파이프라인을 새로 만들지 않음. `Category`(자연/역사문화/액티비티/힐링, 단일) + `Mood`(조용한/북적이는/로컬/핫플/인스타감성/전통적/자연친화, 다중) + `classifyPlace()`. place_cache 미러 붙기 전까진 요청 시점 계산(결정 J, B8과 동일 패턴).
+- **Stage3 점수화** (`course-score.ts`): 선형가중합(결정 H) — theme .28·mood .22·region .18·pop .12·time .10·season .10. `cosineSim()`은 영벡터(신호 없음) 입력 시 0.5 중립 반환(감점 아님) — B9 전용 축(mood/region 유사도)에 적용, B8의 `themeMatch` 등 기존 축은 아직 미적용(§블랭크 유저 반영에서 처리 예정).
+- **이동수단별 라우팅** (`course-router.ts`, `course.config.ts` 결정 N): `car`(장소간 25km·일일 60km) vs `transit`(5km·15km) 고정 반경 상수. mustIncludeIds 앵커 지원.
+- **다일차 조립** (`course-assembly.ts`): dayCluster 반경 기준으로 일자 분할.
+- **콜드스타트** (`region-similarity.ts`, `course.config.ts`): `dataScore = 여행기록수·1 + 저장코스수·2`(저장 코스가 더 강한 신호로 가정)가 임계(5) 미만이면 콜드스타트 판정 → 코사인 유사도 ≥0.6(`REGION_SIMILARITY_MIN`)인 유사 지역이 있으면 그 지역 기록을 **별도 병기**(목표 지역을 대체하지 않음, 요청 지역 코스는 정상 생성).
+- **B8 정합화 fix**: `recommend.service.ts`의 `lane()`/`interleave()`에 하드코딩돼 있던 음식점(39)/카페 제외 로직을 `tag-rules.ts`의 `isExcludedCandidate()` 단일 기준으로 통합(호출부마다 필터 재구현 시 하나만 빠뜨려도 정책이 새는 문제 방지). `STYLE_SYNONYMS`에서도 맛집/감성카페/카페 항목 제거(제외 정책상 해당 theme을 가질 후보가 없어 항상 미매칭이었음) — **온보딩 UI(프론트)의 travelStyles 옵션 목록에서도 맛집/카페 항목 제거 필요**(미반영).
+- **검증 방식**: `scripts/try-course-score.ts`/`try-course-full.ts`(CLI 플래그, 1회성/DB저장) + `scripts/try-course-ui.ts`(수동 확인) + `scripts/try-course-scenarios.ts`(다중 시나리오 회귀 — `data/course-scenarios.json` 편집만으로 시나리오 추가, 결과는 `outputs/results/course_scenarios.json`).
+- **다음 순번**(사용자 확정 결정 3개, 아직 미반영):
+  1. 미설정 축은 감점(0점) 아니라 0.5 중립으로 통일(theme 축 버그성 수정, 온보딩 여부 무관 항상 적용).
+  2. 소프트 온보딩 — 가입 시 여행 스타일 1~2개 스킵 가능하게 받고, 고르면 theme/mood 신호로 바로 반영(요청 파라미터와 동일 경로, 저장 프로필 불필요).
+  3. 완전 blank(프로필 없음+온보딩 스킵) **홈 선제 추천**만 대표 관광지+진행축제+계절매칭 기본순위 폴백(pop 의존 안 함, UGC/찜 쌓이면 자연 축소). 명시적 코스 요청(`/courses`)은 항상 targetRegion(+대개 theme/liked)이 있어 blank 취급 불필요.
+- 지킬 제약(설계 유지): 후보 100% TourAPI(LLM이 장소 생성 안 함), 추천 이유는 매칭 축에서 규칙 조립(LLM 미사용), 가중치·반경은 `course.config.ts` 상수로 분리, 분류 함수는 순수함수 유지. 범위 밖: 협업 필터링·학습형 가중치 자동 최적화·카카오 실이동시간 라우팅·LLM 코스 요약.
+
+### B6 구현 노트 (2026-07-16)
+- **모듈:** `modules/feed`(개인/공개 피드), `modules/social`(좋아요·댓글·찜), `common/moderation/BlockFilterService`(@Global, 양방향 차단 제외 — B7가 재사용).
+- **공개 전환:** `Trip.publishedAt` 은 여행이 `public` 으로 바뀔 때 세팅, `private` 복귀 시 null → 공개 피드 정렬/노출 기준. (`trips.service` create/update).
+- **강제 규칙:** 남의 여행 상호작용/조회는 `visibility='public'` + 상호 차단 없음일 때만 허용, 아니면 404(존재 노출 방지).
+- **카운트:** 좋아요/댓글은 `$transaction` 으로 `likeCount`/`commentCount` 원자 갱신.
+- **B7 게이트:** 차단 필터 코드는 이미 살아있고 `Block` 테이블만 채우면 즉시 작동 — B7은 `/blocks·/reports·/inquiries` 쓰기 API + 계정삭제 배치만 남음.
+
+### B7 구현 노트 (2026-07-16)
+- **모듈:** `modules/moderation` — `ModerationService`(차단·신고·문의), `AccountService`(계정·데이터 하드삭제), `moderation.controller`+`account.controller`.
+- **차단:** 자기차단 400·대상존재 확인·멱등. 조회 제외는 B6 `BlockFilterService` 가 이미 담당.
+- **신고:** 대상 존재 확인(허수 404)·같은 대상 미처리(open/reviewing) 중복 방지·상태머신 `open→reviewing→resolved|rejected`(역전이 409). 상태변경은 `AdminGuard`(`.env ADMIN_USER_IDS`) 게이트.
+- **계정삭제(`DELETE /account`, `DELETE /users/me` 공통):** 여행/아이템·미디어(S3 prefix `media/{userId}/`)·좋아요·댓글·찜·프로필·약관·차단 purge. **남의 여행에 남긴 좋아요/댓글은 해당 `likeCount/commentCount` 보정 후 삭제.** 신고는 `reporterId` **분리보관**(부정이용 방지), 문의는 `userId` de-link. 회원정보는 tombstone 비식별화(재로그인 차단·이메일 재사용 가능).
+- **주의:** 미디어 S3 삭제는 트랜잭션 밖(외부 I/O) — 실패해도 DB purge 는 진행(로그만). `Media` 는 스칼라 FK라 DB cascade 없음 → 명시적 deleteMany.
+
+---
+
+## 3. 내부 API 엔드포인트 (구현됨)
+
+Base `/api/v1` · 인증 필요 시 `Authorization: Bearer <access>` · 표준 에러 `{ "error": { "code", "message", "detail" } }`
+
+```
+# 헬스 (프리픽스 제외)
+GET    /health                     db/redis/키 상태
+
+# 장소 (B2 · 공개)
+GET    /places/nearby?lat&lng&radius&type
+GET    /places/search?q&type
+GET    /places/:contentId?contentTypeId    # 개요+운영정보+이미지+연관+코스 병합
+GET    /festivals?date&areaCode
+GET    /courses?areaCode
+GET    /meta/areas · /meta/categories
+
+# 인증/계정 (B3)
+POST   /auth/signup · /auth/login · /auth/refresh
+GET    /users/me · PUT /users/me/profile · DELETE /users/me
+
+# 여행 (B4 · 인증)
+POST   /trips · GET /trips · GET /trips/:id
+PATCH  /trips/:id/end · PUT /trips/:id · DELETE /trips/:id
+POST   /trips/:id/items · DELETE /trips/:id/items/:itemId
+
+# 미디어 (B5 · 인증)
+POST   /media/upload-url · POST /media/:id/complete · GET /media/:id
+
+# 피드·소셜 (B6 · 인증)
+GET    /feed/me                            개인 피드(내 여행, 최근순)
+GET    /feed/public?area&sort=recent&page&limit   공개 피드(차단 제외, 공개순)
+POST   /trips/:id/likes                    좋아요 토글 → {liked, likeCount}
+POST   /trips/:id/comments · GET /trips/:id/comments · DELETE /comments/:id
+POST   /saves · GET /saves · DELETE /saves/:contentId    장소 찜(멱등)
+
+# 모더레이션 (B7 · 인증 · 앱스토어 게이트)
+POST   /blocks · DELETE /blocks/:userId · GET /blocks       사용자 차단
+POST   /reports · GET /reports/me                          신고 접수·내 신고내역
+PATCH  /reports/:id/status                                 운영자 상태변경(ADMIN_USER_IDS 게이트)
+POST   /inquiries · GET /inquiries/me                      1:1 문의
+DELETE /account                                            계정+데이터 삭제(= DELETE /users/me)
+
+# 추천 (B8 · 인증)
+GET    /recommend?area&limit                               프로필+지역 기반 다축 코스(이유 포함)
+GET    /recommend/now?lat&lng&radius&limit                 "지금 갈 만한 곳"(근접+시간·계절+근처축제)
+POST   /behaviors                                          행동로그 적재(view/save/like/watch/visit) — 수집만
+```
+
+---
+
+## 4. 로컬 실행 방법
+
+> 이 환경엔 docker/postgres/redis/S3 가 없어 **설치 0 대체 인프라**로 돌린다(운영은 실 PostgreSQL/Redis/S3).
+
+```bash
+cd triplog/backend
+npm install
+
+# 인프라 (각각 별도 터미널, Ctrl+C 종료)
+node scripts/dev-db.mjs        # :5432  PGlite (WASM Postgres)
+node scripts/dev-s3.mjs        # :9000  s3rver (S3 목, 자격증명 S3RVER/S3RVER)
+
+npm run db:push               # 스키마 반영 (최초 1회)
+npm run start:dev             # :3100  API 서버
+```
+
+- 앱 포트 **3100** (3000은 로컬 타앱 점유)
+- Redis 는 선택 — 없으면 캐시/쿼터 graceful 비활성
+- 데이터 영속: `.pglite/`, `.s3/` (gitignore)
+
+### 대체 인프라 매핑 (로컬 → 운영)
+| 로컬(설치 0) | 운영 |
+| --- | --- |
+| PGlite (`dev-db.mjs`) | PostgreSQL + PostGIS |
+| s3rver (`dev-s3.mjs`) | AWS S3 + CloudFront |
+| ffmpeg-static (번들) | ffmpeg 워커 → AWS MediaConvert |
+| 인라인 인코딩 | BullMQ + Redis |
+| (없음) | Redis (캐시·큐·쿼터) |
+
+---
+
+## 5. 기술 스택 (확정)
+
+NestJS 11 · Prisma 6 · PostgreSQL(PostGIS) · Redis(캐시/큐) · BullMQ+ffmpeg(미디어) · S3/CloudFront · JWT+bcryptjs.
+Node 24 내장 `fetch` 사용(외부 HTTP 의존성 0). 결정 근거는 [planning/00_OVERVIEW §8](./planning/00_OVERVIEW.md).
+
+---
+
+## 6. 남은 작업
+
+| 단계 | 내용 | 비고 |
+| --- | --- | --- |
+| B9 잔여 | 블랭크 유저 반영(중립축·소프트 온보딩·홈 폴백) · 검증 확대(이동수단별/must-include/다일차/콜드스타트/블랭크 시나리오) · `CourseController`/`CourseModule` 작성 · `region_profiles` 데이터 적재 | 다음 세션 진행 대상 |
+| B10~ | 친구공개·실시간 공동편집·혼잡도/날씨·LLM(추천이유/코스요약, 후보는 API·설명만) | 후순위 |
+| 잔여 | B3 카카오 로그인·B2 카카오 Local(**키 확보, `.env` 입력 대기**)·B5 BullMQ·미디어↔기록 연결·`place_cache` 미러(추천 축 영속화) | 외부 키/Redis |
+
+---
+
+## 7. 환경 특이사항 / 주의
+
+- **docker·brew·postgres·redis 전무** → PGlite/s3rver/ffmpeg-static 로 로컬 검증. 운영 배포 시 실 인프라로 교체.
+- 미디어 인코딩은 현재 **인라인**(Redis 없음). 운영 전 **BullMQ 큐잉**으로 교체 필요(durability).
+- 공개범위는 **2단계(private/public)** enum — 친구공개는 후순위 무손실 확장 (결정 D).
+- 좌표는 Float lat/lng. **PostGIS geography 전환은 후속**(반경쿼리 성능 시).

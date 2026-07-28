@@ -1,0 +1,95 @@
+# Triplog — 내 다음 작업 + Swagger 사용법
+
+> 기준일: 2026-07-28 · 대상: 담당자(개발/기획) 본인용
+> 현재: 백엔드 **B1~B8 완료**(로컬 검증) + **B9(코스 생성) 진행 중**(로직·시나리오 검증 완료, API 미노출). GitHub `dam-gil/backend`, Swagger `/docs`.
+> 진행보고 단일 소스는 [05_BUILD_PROGRESS](./05_BUILD_PROGRESS.md).
+
+---
+
+## A. 내가 직접 해야 할 일 (사람 손 필요)
+
+코드 말고 **내(사람)가 결정·신청·입력**해야 진행되는 것들.
+
+### A-1. 지금 바로 (5분)
+- [ ] **카카오 REST 키 입력** — 발급받아 보유 중인 REST 키를 `triplog/backend/.env` 의 `KAKAO_REST_KEY=` 에 붙여넣기.
+  → 이거 넣으면 "카카오 Local(카페·맛집 후보 보강)", "카카오 로그인" 개발 착수 가능.
+- [ ] **`.env` 운영값 점검** — `JWT_SECRET` 이 아직 `change-me-in-prod` 이면 배포 전 랜덤 값으로 교체. (`TOUR_API_KEY` 는 이미 설정됨)
+
+### A-2. 신청해두기 (승인 대기 있음 → 미리 눌러두면 좋음)
+- [ ] **data.go.kr 운영계정 전환** — 현재 개발계정 **일 1,000건** 제한. 마이페이지에서 한도 상향 신청.
+      (MVP 개발엔 충분하지만 데모·다사용자 테스트 전 상향 권장)
+- [ ] (선택) **관광 데이터 추가 신청** — 혼잡도(15128555)·지역별 방문자수(15101972)·연관 관광지(15128560).
+      승인 나면 혼잡/추천 강화에 사용. 미승인이어도 핵심 기능엔 지장 없음.
+
+### A-3. 결정이 필요한 것 (내가 방향 정해야 함)
+- [ ] **배포 방식** — MVP는 Railway/Render(앱)+AWS S3(미디어) 추천 / 확장 시 AWS ECS. → 정해지면 Claude가 세팅.
+- [ ] **카카오 로그인 실기기 테스트** — 소셜 로그인 e2e는 **실제 카카오 계정 토큰**이 있어야 끝까지 검증됨(에뮬레이터로는 발급까지만).
+- [ ] **프론트엔드** — 별도 담당/프레임워크. 백엔드 API 계약은 Swagger `/docs` 로 그대로 넘기면 됨.
+
+---
+
+## B. Claude(나)에게 시키면 되는 남은 개발
+
+내가 A를 처리하면, 아래는 요청만 하면 구현·검증해줌. (우선순위 순)
+
+| 작업 | 선행조건 | 효과 |
+| --- | --- | --- |
+| **B9 블랭크 유저 반영 + 검증 확대 + API 노출** | 없음(외부 키 불필요) | 신규가입/미로그인 유저도 홈 추천 정상 노출, `/courses` API로 코스 생성 실사용 가능 |
+| **카카오 Local 연동** | A-1 REST 키 | 카페·맛집 후보 밀도 ↑ → 추천 품질 직결 |
+| **카카오 소셜 로그인** (`POST /auth/kakao`) | A-1 REST 키 (+실토큰은 A-3) | 간편가입 |
+| **미디어 BullMQ 큐잉** | Redis 기동 | 인코딩 durability(운영 전 필수) |
+| **`place_cache` 미러 적재** | — | 추천 축 영속화·TourAPI 쿼터 절감 |
+| **배포 + CI** | A-3 배포 결정 | 공용 URL·자동배포 → 통합 데모 가능 |
+| (후순위) 친구공개 · 실시간 공동편집 · LLM 추천이유 | — | 확장 기능 |
+
+> 예: "카카오 Local 붙여줘", "BullMQ로 미디어 큐잉 전환해줘" 처럼 말하면 됨.
+
+---
+
+## C. Swagger 사용법 (API 직접 눌러보기 / 회의 시연)
+
+Swagger UI = **API 문서 + 실행 콘솔**. 코드 몰라도 브라우저에서 클릭으로 모든 API를 호출할 수 있다.
+
+### C-1. 서버 켜기 (안 떠 있으면)
+```bash
+cd triplog/backend
+node scripts/dev-db.mjs &   # :5432 DB
+node scripts/dev-s3.mjs &   # :9000 S3(미디어용)
+npm run start:dev           # :3100
+```
+→ 브라우저에서 **`http://localhost:3100/docs`** 접속. (안 열리면 서버가 꺼진 것)
+
+### C-2. 로그인해서 인증 API까지 열기 (핵심 3단계)
+API 옆 **자물쇠 🔒** 아이콘 = 로그인 필요. 아래로 열 수 있다.
+
+1. **`auth` → `POST /auth/signup`** → `Try it out` → 본문 채우고 → `Execute`
+   ```json
+   { "email": "me@test.com", "password": "pass1234", "nickname": "테스터",
+     "agreements": { "terms": true, "privacy": true, "age14": true } }
+   ```
+2. **`POST /auth/login`** 실행 → 응답의 **`access` 값(긴 토큰) 복사**
+3. 화면 **우측 상단 `Authorize` 🔓 버튼** 클릭 → 복사한 토큰 붙여넣기(‘Bearer’ 안 붙여도 됨) → `Authorize` → `Close`
+   → 이제 자물쇠 잠긴 API도 전부 실행 가능. (새로고침해도 유지됨)
+
+### C-3. 회의 시연 골든 패스 (순서대로 Execute)
+1. `trips` → **`POST /trips`** `{ "title":"경주 1박2일", "visibility":"public" }` → 응답 `id` 기억
+2. `trips` → **`POST /trips/{id}/items`** `{ "kind":"photo", "capturedAt":"2026-07-16T10:00:00Z", "lat":35.8347, "lng":129.2194, "note":"첨성대" }`
+   → 응답의 `matchedPlace` 에 **자동 매칭된 관광지**가 보임(위치 태깅 시연 포인트)
+3. `feed` → **`GET /feed/public`** → 방금 공개 여행이 피드에 노출
+4. `recommend` → **`GET /recommend`** `area=35` → **이유가 붙은 추천 카드** N개(핵심 데모)
+5. `recommend` → **`GET /recommend/now`** `lat=35.8347 lng=129.2194` → 주변+시간대+근처 축제
+6. (모더레이션) `moderation` → `POST /reports`, `POST /blocks` 로 신고/차단 시연
+
+### C-4. 알아두면 좋은 것
+- **태그 = 도메인** — auth/users/trips/media/feed/social/recommend/moderation/account/places/meta/health 로 그룹.
+- **응답 코드**: 200/201 성공 · 400 입력오류 · 401 토큰없음/만료 · 403 권한없음 · 404 없음 · 409 충돌.
+- **운영자 API**(`PATCH /reports/{id}/status`)는 `.env ADMIN_USER_IDS` 에 든 user id 로 로그인해야 통과(그 외 403).
+- **원본 스펙(JSON)**: `http://localhost:3100/docs-json` — 프론트/외부 연동에 그대로 전달 가능.
+- **로컬 전용**: 지금은 이 PC에서만. 배포하면 그 URL의 `/docs` 가 그대로 공개 API 문서가 됨(운영에선 보통 비공개 처리).
+
+---
+
+## D. 한 줄 정리
+1. **`.env` 에 카카오 키 넣기(A-1)** 가 지금 내 유일한 필수 액션.
+2. 그 다음 원하는 개발은 Claude에게 요청(B).
+3. 확인·시연은 **Swagger `/docs`** 에서 login→Authorize→Execute.
