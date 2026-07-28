@@ -248,13 +248,21 @@ export function timeOfDayOf(hour0to23: number): TimeOfDay {
   return hour0to23 >= 18 || hour0to23 < 6 ? '야간' : '낮';
 }
 
-// ── AI 추천 범위 밖 유형(2026-07-21·22 결정, B8·B9 공통) ────────────────
-// 39=음식점/카페(개인편차 크고 TourAPI 데이터가 얕음), 32=숙박(개인편차 크고 유저가 별도로 정하는 영역).
+// ── AI 추천 범위 밖 유형(source-aware, 결정 S-5) ────────────────────────
+// 39=음식점/카페, 32=숙박. 2026-07-21·22엔 소스 불문 전체 제외였으나, 재검토(결정 S) 결과
+// 문제는 "개인편차 큰 카테고리"가 아니라 "TourAPI 카페·맛집 데이터가 얕다"는 소스 품질이었음이 확인됨.
+//   - 숙박(32): 예약 결정 영역이라 코스 스톱이 아님 — 소스 불문 영구 제외(결정 S-1), 변경 없음.
+//   - 음식점·카페(39): TourAPI 는 데이터 부실로 계속 제외(결정 S-3)하되, 카카오 Local 소스는 통과시켜
+//     개인화 레인으로 부활(결정 S-2/S-5).
 // 후보 수집 코드는 반드시 이 헬퍼로 걸러야 함 — 호출부마다 필터를 재구현하면 하나만 빠뜨려도 정책이 샌다.
 const EXCLUDED_CONTENT_TYPES = new Set(['39', '32']);
+const PERMANENTLY_EXCLUDED_CONTENT_TYPES = new Set(['32']); // 숙박 — source 불문(결정 S-1)
 
-export function isExcludedCandidate(item: Record<string, any>): boolean {
-  return EXCLUDED_CONTENT_TYPES.has(String(item.contenttypeid));
+export function isExcludedCandidate(item: Record<string, any>, source: 'tour' | 'kakao' = 'tour'): boolean {
+  const type = String(item.contenttypeid);
+  if (PERMANENTLY_EXCLUDED_CONTENT_TYPES.has(type)) return true;
+  if (source === 'kakao') return false;
+  return EXCLUDED_CONTENT_TYPES.has(type);
 }
 
 /** 범용 코사인 유사도. 한쪽이 영벡터(신호 없음)면 0.5 중립 반환 — 감점도 가점도 아님. */
