@@ -1,7 +1,7 @@
 # Triplog — 내 다음 작업 + Swagger 사용법
 
-> 기준일: 2026-07-28 · 대상: 담당자(개발/기획) 본인용
-> 현재: 백엔드 **B1~B9 완료**(B8은 블랭크 유저 반영까지·B9는 5케이스 실측검증+`POST /courses` API 노출까지 완료) + **AWS EC2 배포 완료**(2026-07-28, [08_DEPLOYMENT.md](./08_DEPLOYMENT.md)). GitHub `dam-gil/backend`, 공용 Swagger `http://43.201.230.238/docs`.
+> 기준일: 2026-07-29 · 대상: 담당자(개발/기획) 본인용
+> 현재: 백엔드 **B1~B9 완료**(B8은 블랭크 유저 반영까지·B9는 5케이스 실측검증+`POST /courses` API 노출+카카오 카페·맛집 레인까지 완료) + **AWS EC2 배포 완료**(2026-07-28, [08_DEPLOYMENT.md](./08_DEPLOYMENT.md)) + **카카오 Local·로그인 연동 완료**(2026-07-29). GitHub `dam-gil/backend`, 공용 Swagger `http://43.201.230.238/docs`.
 > 진행보고 단일 소스는 [05_BUILD_PROGRESS](./05_BUILD_PROGRESS.md).
 
 ---
@@ -11,9 +11,8 @@
 코드 말고 **내(사람)가 결정·신청·입력**해야 진행되는 것들.
 
 ### A-1. 지금 바로 (5분)
-- [ ] **카카오 REST 키 입력** — 발급받아 보유 중인 REST 키를 `triplog/backend/.env` 의 `KAKAO_REST_KEY=` 에 붙여넣기.
-  → 이거 넣으면 "카카오 Local(카페·맛집 후보 보강)", "카카오 로그인" 개발 착수 가능.
-- [ ] **`.env` 운영값 점검** — `JWT_SECRET` 이 아직 `change-me-in-prod` 이면 배포 전 랜덤 값으로 교체. (`TOUR_API_KEY` 는 이미 설정됨)
+- [x] **카카오 REST 키 입력** — ✅ 완료(2026-07-29). 카카오 콘솔에서 OPEN_MAP_AND_LOCAL(카카오맵/로컬)·카카오 로그인 두 제품도 활성화 확인 → 카카오 Local 연동·`POST /auth/kakao`(에러 경로) 구현·검증 완료.
+- [ ] **`.env` 운영값 점검** — `JWT_SECRET` 이 아직 `change-me-in-prod` 이면 배포 전 랜덤 값으로 교체. (`TOUR_API_KEY`·`KAKAO_REST_KEY` 는 이미 설정됨)
 
 ### A-2. 신청해두기 (승인 대기 있음 → 미리 눌러두면 좋음)
 - [ ] **data.go.kr 운영계정 전환** — 현재 개발계정 **일 1,000건** 제한. 마이페이지에서 한도 상향 신청.
@@ -23,7 +22,7 @@
 
 ### A-3. 결정이 필요한 것 (내가 방향 정해야 함)
 - [x] **배포 방식** — ✅ 완료(2026-07-28): AWS EC2 단일 인스턴스(Docker Compose, 앱+PostgreSQL) 배포. 공용 URL `http://43.201.230.238`, 상세는 [08_DEPLOYMENT.md](./08_DEPLOYMENT.md).
-- [ ] **카카오 로그인 실기기 테스트** — 소셜 로그인 e2e는 **실제 카카오 계정 토큰**이 있어야 끝까지 검증됨(에뮬레이터로는 발급까지만).
+- [ ] **카카오 로그인 실토큰 e2e — 🚦 출시 전 필수 검증 게이트**: `POST /auth/kakao`는 에러 경로(무효 토큰 → 401)까지만 검증됨(2026-07-29). 가입→로그인→`/users/me`까지 끝까지 확인하려면 ① 카카오 콘솔에 Redirect URI 등록 ② 실제 카카오 계정으로 로그인 동의가 필요 — 프론트엔드 카카오 로그인 연동 시점에 실제 흐름으로 검증할 것. **이 항목을 건너뛰고 출시하지 말 것.**
 - [ ] **프론트엔드** — 별도 담당/프레임워크. 백엔드 API 계약은 Swagger `/docs` 로 그대로 넘기면 됨.
 
 ---
@@ -34,14 +33,14 @@
 
 | 작업 | 선행조건 | 효과 |
 | --- | --- | --- |
-| **카카오 Local 연동** (+ B9 잔여 2건: pop 축 연동·앵커 주변 밀도 보강 + **결정 S 이행**: `isExcludedCandidate` source-aware 리팩터·개인화 카페·맛집 레인 부활, 의도적으로 여기까지 미뤄둠) | A-1 REST 키 | 카페·맛집 후보 밀도 ↑ + 개인화 카페·맛집 레인 부활(결정 S, 무드 유사도 매칭), mustInclude/start 근처 후보 부족 문제 완화 |
-| **카카오 소셜 로그인** (`POST /auth/kakao`) | A-1 REST 키 (+실토큰은 A-3) | 간편가입 |
 | **미디어 BullMQ 큐잉** | Redis 기동 | 인코딩 durability(운영 전 필수) |
 | **`place_cache` 미러 적재** | — | 추천 축 영속화·TourAPI 쿼터 절감 |
-| **배포 + CI** | A-3 배포 결정 | 공용 URL·자동배포 → 통합 데모 가능 |
+| **`pop`(인기) 축 SavedPlace 연동** | 찜 데이터 축적 | 지금은 찜 데이터가 거의 없어 효과 0(의도적 보류) |
+| **CI 파이프라인** | — | 배포는 완료(수동 rsync) — 자동배포만 남음 |
 | (후순위) 친구공개 · 실시간 공동편집 · LLM 추천이유 | — | 확장 기능 |
 
-> 예: "카카오 Local 붙여줘", "BullMQ로 미디어 큐잉 전환해줘" 처럼 말하면 됨.
+> ✅ 완료: 카카오 Local 연동(카페·맛집 개인화 레인, 앵커 밀도 보강 포함) + `POST /auth/kakao`(2026-07-29) — 상세는 [05_BUILD_PROGRESS §2 카카오 연동 구현 노트](./05_BUILD_PROGRESS.md).
+> 예: "BullMQ로 미디어 큐잉 전환해줘" 처럼 말하면 됨.
 
 ---
 
@@ -77,7 +76,8 @@ API 옆 **자물쇠 🔒** 아이콘 = 로그인 필요. 아래로 열 수 있�
 3. `feed` → **`GET /feed/public`** → 방금 공개 여행이 피드에 노출
 4. `recommend` → **`GET /recommend`** `area=35` → **이유가 붙은 추천 카드** N개(핵심 데모)
 5. `recommend` → **`GET /recommend/now`** `lat=35.8347 lng=129.2194` → 주변+시간대+근처 축제
-6. (모더레이션) `moderation` → `POST /reports`, `POST /blocks` 로 신고/차단 시연
+6. `courses` → **`POST /courses`** `{ "area":35, "mustInclude":["첨성대"], "mood":["조용한"] }` → 볼거리 사이에 **카카오 카페·맛집**(lane=cafe/food)이 무드 매칭 이유("선호 분위기와 비슷해요")와 함께 섞여 나옴(카카오 연동 데모 포인트)
+7. (모더레이션) `moderation` → `POST /reports`, `POST /blocks` 로 신고/차단 시연
 
 ### C-4. 알아두면 좋은 것
 - **태그 = 도메인** — auth/users/trips/media/feed/social/recommend/moderation/account/places/meta/health 로 그룹.
@@ -89,6 +89,6 @@ API 옆 **자물쇠 🔒** 아이콘 = 로그인 필요. 아래로 열 수 있�
 ---
 
 ## D. 한 줄 정리
-1. **`.env` 에 카카오 키 넣기(A-1)** 가 지금 내 유일한 필수 액션.
+1. **카카오 키 입력·제품 활성화(A-1)** — ✅ 완료, 남은 필수 액션은 A-3 게이트(카카오 로그인 실토큰 e2e, 프론트 연동 시점)뿐.
 2. 그 다음 원하는 개발은 Claude에게 요청(B).
 3. 확인·시연은 **Swagger `/docs`** 에서 login→Authorize→Execute.

@@ -1,33 +1,33 @@
 # Triplog 백엔드 빌드 현황
 
-> 기준일: 2026-07-28 · 대상: `triplog/backend/` (NestJS)
-> 한 줄 요약: **핵심 백엔드 B1~B9 완료 + AWS 배포 완료(2026-07-28).** B8은 블랭크 유저 반영까지, B9는 5케이스 실측 검증 + `CourseController` API 노출까지 끝남. 카카오 연동·미디어 큐잉은 그대로 대기.
+> 기준일: 2026-07-29 · 대상: `triplog/backend/` (NestJS)
+> 한 줄 요약: **핵심 백엔드 B1~B9 완료 + AWS 배포 완료(2026-07-28) + 카카오 Local·로그인 연동 완료(2026-07-29).** B8은 블랭크 유저 반영까지, B9는 5케이스 실측 검증 + `CourseController` API 노출 + 카카오 카페·맛집 레인 부활까지 끝남. 미디어 큐잉은 그대로 대기.
 > 관련: 실행 투두 [03_TODO](./03_TODO.md) · 설계 [04_BACKEND_DESIGN](./04_BACKEND_DESIGN.md) · 결정 [planning/00_OVERVIEW §8](./planning/00_OVERVIEW.md) · 태깅 [06_TAGGING_SCHEME](./06_TAGGING_SCHEME.md)
 
 ---
 
 ## 0. ▶ 다음 세션 재개 지점 (여기부터 읽기)
 
-**현재 상태 (2026-07-28)**
+**현재 상태 (2026-07-29)**
 - ✅ 백엔드 **B1~B8 완료·실검증** (스캐폴딩·TourAPI·인증·여행기록·미디어·피드/소셜·모더레이션·추천) — §2
 - ✅ **B8 블랭크 유저 반영 + docs repo 이전** — `GET /recommend`(홈 선제 추천) 대상으로 ① theme 미설정 시 0.5 중립 통일 ② 소프트 온보딩(`?styles=`) ③ 완전 blank 시 대표성(TourAPI 원순서)+진행축제+계절매칭 폴백 구현·로컬 e2e 실검증(§2 B8 노트). `docs/`도 `triplog/`(버전관리 밖) → `backend/docs/`(이 repo 안)로 이전해 코드와 함께 이력 추적
-- ✅ **B9(여행 코스 생성) 완료·API 노출 — 여기서 마무리(2026-07-28)** — 스키마 + Stage0~5(콜드스타트·분류·점수화·라우팅·다일차 조립) + `CourseController`(`POST /courses`·`GET /courses/mine`·`GET /courses/:id`·`POST /courses/:id/events`). 5케이스 실측 검증 중 버그 2건(`filterByRadius` 미연결, `splitIntoDays` 불균형) 발견·수정(§2 B9 노트). 남은 한계 2건(`pop` 축 미연동·앵커 주변 밀도)은 **의도적으로 보류 — 카카오 Local 연동 세션에 함께 처리**(§0 표, §2 B9 노트)
+- ✅ **B9(여행 코스 생성) 완료·API 노출(2026-07-28)** — 스키마 + Stage0~5(콜드스타트·분류·점수화·라우팅·다일차 조립) + `CourseController`(`POST /courses`·`GET /courses/mine`·`GET /courses/:id`·`POST /courses/:id/events`). 5케이스 실측 검증 중 버그 2건(`filterByRadius` 미연결, `splitIntoDays` 불균형) 발견·수정(§2 B9 노트)
 - ✅ **다축 태깅 규칙 구현** ([06_TAGGING_SCHEME](./06_TAGGING_SCHEME.md) → `recommend/tag-rules.ts`) — 실 TourAPI 검증
 - ✅ **GitHub 원격 연결** — `github.com/dam-gil/backend` (`triplog/backend/` = repo 루트)
 - ✅ **앱스토어 게이트 충족** — 신고·차단·문의·계정삭제(§11 체크리스트 5~10 서버측 완료)
-- ✅ **카카오 앱 키 확보**(사용자 보유) — 단 `backend/.env` `KAKAO_REST_KEY=` 아직 미입력
 - ✅ **AWS 배포 완료(2026-07-28)** — EC2(t4g.small, ap-northeast-2) 단일 인스턴스, Docker Compose(앱+실 PostgreSQL). 일일 DB 백업(S3, IAM 역할)+복원 리허설 완료. 공용 URL `http://43.201.230.238`, 상세·한계는 [08_DEPLOYMENT.md](./08_DEPLOYMENT.md). CI는 없음(rsync 수동 배포)
+- ✅ **카카오 Local·로그인 연동 완료(2026-07-29)** — REST 키 입력 + 카카오 콘솔에서 OPEN_MAP_AND_LOCAL·카카오 로그인 두 제품 모두 활성화 확인 후 진행. `isExcludedCandidate` source-aware 리팩터(결정 S-5) + 카카오 카페·맛집 후보 수집(anchor/centroid 좌표 기준, 결정 S-3) + cafe/food 레인 부활(무드 유사도 개인화, 결정 S-2) + `POST /auth/kakao`(에러 경로만 검증, 실토큰 e2e는 07_NEXT_STEPS A-3 게이트로 이관). 5케이스 회귀 + `course:scenarios` before/after 동일 확인(§2 카카오 연동 구현 노트)
 
 **바로 이어서 할 수 있는 것 (택1)**
 | 옵션 | 내용 | 선행조건 | 추천 |
 | --- | --- | --- | --- |
-| **카카오 Local 연동** — 진행 시 B9 잔여 2건 + 결정 S 이행도 함께 처리 | 장소 후보 밀도 보강(결정 B). **카페·맛집은 폐기 아님 — 소스만 카카오로 교체하는 문제**(결정 S: 2026-07-21·22 제외는 데이터 품질 탓이었지 카테고리 자체가 문제였던 게 아님, §0 오해 방지 노트 참고). 이 연동 시 함께 처리할 것: ① `isExcludedCandidate`를 source-aware로 리팩터(TourAPI 카페·맛집은 제외 유지 / 카카오 카페·맛집은 통과, 결정 S-5) ② 개인화된 카페·맛집 레인 부활(무드 유사도 매칭 적용, 레인 자리는 이미 있어 채우기만 하면 됨) ③ B9 앵커(mustInclude/start) 주변 후보가 province 단위 샘플링(rows=12)만으론 종종 0~수 곳뿐인 문제(2026-07-28 발견, §2 B9 노트) — 앵커 좌표 기준 밀도 보강으로 같이 완화 ④ `course-score.ts`의 `pop`(가중치 .12) — 지금은 SavedPlace(찜) 데이터 자체가 거의 없어 지금 연동해도 효과가 0이라 뒤로 미룸(로직 자체는 B8 `recommend.service.ts`의 `popularity()` 패턴 재사용하면 됨, 데이터 쌓인 뒤 처리). 관광지 등 다른 유형 밀도 보강 필요 여부는 별도 재검토 | `.env`에 REST 키 입력(사용자가 추후 입력 예정) | 카카오 키 입력 후 |
-| 카카오 로그인 | `POST /auth/kakao` | REST 키 + 실토큰 | 로그인 e2e는 실토큰 필요 |
 | 미디어 BullMQ 큐잉 | 인라인 인코딩 → durable 큐 전환 | Redis 기동 | 운영 전 필수 |
 | `place_cache` 미러 적재 | 상세 DB 미러(B2 잔여) → 추천 축 영속화·쿼터 절감 | DB | 추천 규모화 시 |
-| 배포/CI | 실 PostgreSQL/Redis/S3 + 공용 URL | 인프라 | 통합 데모 전 |
+| `pop`(인기) 축 SavedPlace 연동 | 찜 데이터 쌓이기 전엔 효과 0이라 계속 보류 | SavedPlace 데이터 축적 | 데이터 쌓인 뒤 |
+| 카카오 로그인 실토큰 e2e | Redirect URI 등록 + 실계정 로그인 동의 필요 | 프론트 카카오 로그인 연동 시점 | **출시 전 필수 검증 게이트**(07_NEXT_STEPS A-3) |
+| 배포/CI | GitHub Actions 등 자동배포 파이프라인(배포 자체는 완료, CI만 없음) | 인프라 | 통합 데모 전 |
 
-> **오해 방지 노트(결정 S, 2026-07-28)**: 지금 코스에 카페·맛집이 안 나오는 건 "카카오 미연동" 때문이 아니라 **우리가 잠정 제외했기 때문**이다. 이건 **폐기가 아니라 카카오 소스로 부활 예정**이며, "식사·카페 균형" 설계(구 [planning/02_AI_RECOMMENDATION.md](./planning/02_AI_RECOMMENDATION.md) §5)도 폐기가 아니라 **보류** 상태다. 지금 코스가 볼거리·문화 중심으로 나오는 건 정상 동작. 결정 로그: [planning/00_OVERVIEW.md §8](./planning/00_OVERVIEW.md).
+> **오해 방지 노트**: 지금 코스에 카페·맛집이 안 나온다면 카카오 연동 전 스냅샷을 보고 있는 것이다. 2026-07-29부로 카카오 Local 소스 카페·맛집이 코스에 들어오며(결정 S-2/S-3), 무드 유사도로 개인화된다. TourAPI 카페·맛집(39)은 여전히 데이터 품질 문제로 제외(결정 S-3), 숙박(32)은 소스 불문 영구 제외(결정 S-1) — 결정 로그: [planning/00_OVERVIEW.md §8](./planning/00_OVERVIEW.md).
 
 **재개 시 첫 명령 (로컬 기동)**
 ```bash
@@ -39,7 +39,7 @@ npm run db:push && npm run start:dev   # :3100 → 확인: curl localhost:3100/h
 
 **B9 시나리오 회귀 확인**: `npm run course:scenarios` → `data/course-scenarios.json` 편집만으로 시나리오 추가, 결과는 `outputs/results/course_scenarios.json`.
 
-**대기 중 액션(사용자)**: 카카오 REST 키를 `backend/.env` 의 `KAKAO_REST_KEY=` 에 입력 → 카카오 연동 착수 가능.
+**대기 중 액션(사용자)**: 없음 — 카카오 REST 키 입력·제품 활성화·연동 모두 완료(2026-07-29). 다음 액션은 위 표 참고.
 
 ---
 
@@ -68,8 +68,8 @@ npm run db:push && npm run start:dev   # :3100 → 확인: curl localhost:3100/h
 | **B5 미디어** | presigned 업로드→ffmpeg 트랜스코딩+썸네일→ready, 3~5초 검증 | ✅ | 실영상: 4초→ready(썸네일+재생URL), 10초→failed |
 | **B6 피드·소셜** | 개인/공개 피드, 좋아요 토글·댓글·장소 찜, 공개범위+양방향 차단 강제 | ✅ | DB e2e(2계정): 공개피드 노출·닉네임 조인·liked 플래그·좋아요/댓글 카운트·본인만 삭제(403)·차단 시 404+피드 제외 |
 | **B7 모더레이션** | 신고(상태머신)·차단·문의 + 계정·데이터 하드삭제(S3 포함) | ✅ | DB e2e(3계정): 차단 멱등/자기차단400/피드제외·신고 중복방지/허수404·운영자게이트403·상태머신(open→reviewing→resolved, 역전이409)·계정삭제 시 콘텐츠 purge+남의여행 좋아요카운트 보정+신고 분리보관 |
-| **B8 추천** | 다축 규칙 점수기(테마·지역·동행·계절·시간·접근·비용·인기) + 코스 다양성 + 이유 + 행동로그 | ✅ | 실 TourAPI: 경북 선호→팔공산·낙동강 코스(레인 균형+이유), `/recommend/now`(경주 좌표→근접순+야간매칭+근처축제), `/behaviors` 적재. **음식점·카페(39)·숙박(32)는 2026-07-21·22 결정으로 추천 범위에서 제외**(개인편차·품질 신뢰도 문제, 숙박은 유저가 별도로 정하는 영역) |
-| **B9 코스 생성** | Stage0(콜드스타트 지역유사도)~Stage5(코스 조립) 로직 + 이동수단별 라우팅/반경 + `CourseController` API | ✅ 완료(여기서 마무리) | 시나리오 스크립트 검증(2026-07-27) + 5케이스 실측 검증·API e2e(2026-07-28, §2 B9 노트). `pop` 축 미연동·앵커 주변 밀도는 카카오 Local 연동 시 함께 처리(의도적 보류) |
+| **B8 추천** | 다축 규칙 점수기(테마·지역·동행·계절·시간·접근·비용·인기) + 코스 다양성 + 이유 + 행동로그 | ✅ | 실 TourAPI: 경북 선호→팔공산·낙동강 코스(레인 균형+이유), `/recommend/now`(경주 좌표→근접순+야간매칭+근처축제), `/behaviors` 적재. **TourAPI 음식점·카페(39)·숙박(32)는 계속 추천 범위 밖**(TourAPI 소스 데이터 품질 문제·숙박은 예약 결정 영역 — 결정 S-1/S-3). `GET /recommend`(B8 홈 추천)는 이번 카카오 연동 범위 밖 — 카페·맛집 부활은 B9 코스 생성에만 적용 |
+| **B9 코스 생성** | Stage0(콜드스타트 지역유사도)~Stage5(코스 조립) 로직 + 이동수단별 라우팅/반경 + `CourseController` API + 카카오 카페·맛집 레인 | ✅ 완료 | 시나리오 스크립트 검증(2026-07-27) + 5케이스 실측 검증·API e2e(2026-07-28) + 카카오 연동 후 5케이스 회귀 재검증·신규 케이스 확인(2026-07-29, §2 카카오 연동 구현 노트). `pop` 축(SavedPlace 찜 데이터 축적 전) 만 의도적 보류로 남음 |
 
 세부 체크리스트는 [03_TODO.md](./03_TODO.md) 참고.
 
@@ -113,11 +113,24 @@ B9 설계 논의 중 확정된 결정 3개를 `GET /recommend`(홈 선제 추천
   | ⑤ | blank vs 온보딩 1개 | `GET /recommend`(B8) — blank 유저 vs `styles=역사` | blank: `blankFallback:true`, 이유는 계절/대표성 기반("여름에 가기 좋아요"/"이 지역 인기 장소예요")만. `styles=역사`: `blankFallback:false`, 매칭 후보만 "취향(자연·역사)과 잘 맞아요" — 랭킹·이유 모두 갈림 확인 |
 
 - **API 노출(2026-07-28)**: `modules/courses`(`CoursesController`/`CoursesService`) — `POST /courses`(생성+저장)·`GET /courses/mine`·`GET /courses/:id`·`POST /courses/:id/events`. `PlacesService`(캐시·쿼터가드)와 앱의 `PrismaService`를 그대로 재사용(스크립트처럼 raw fetch·별도 PrismaClient 안 씀). 기존 B2 `GET /courses`(TourAPI 여행코스 프록시)와 경로는 같지만 메서드(POST)가 달라 충돌 없음. e2e로 생성→목록→상세→이벤트 전부 200, 검증 오류 400, 남의 코스 404 확인.
-- **알게 된 한계 (의도적 보류, 2026-07-28 결정)**: 아래 2건은 지금 붙이지 않기로 함 — 카카오 Local 연동 세션에 함께 처리.
-  1. mustInclude/start 앵커를 줬을 때, province 단위로 얕게(유형당 12곳) 수집한 후보 중 앵커 반경 안에 드는 게 극소수~0인 경우가 있음(예: area=35, mustInclude=첨성대 단독 → 1곳만 나옴 — 5케이스 중 ①에서도 동일 패턴 관측). 후보 수집을 area 전체가 아니라 앵커 좌표 기준 `locationBasedList2`로 보강하면 완화 가능하지만, 카카오 Local 연동과 같은 방향의 작업이라 그때 같이 처리.
-  2. `course-score.ts`의 `pop`(가중치 .12) — SavedPlace(찜) 데이터가 지금 거의 없어서(신규 앱) 지금 연동해도 효과가 0. 로직은 B8 `recommend.service.ts`의 `popularity()` 패턴 그대로 재사용하면 되니 구현 자체는 어렵지 않지만, 데이터가 쌓이기 전엔 붙일 이유가 없어 보류.
-- **B9는 여기서 마무리**. 다음은 카카오 REST 키 입력(사용자) → 카카오 Local·로그인 연동.
-- 지킬 제약(설계 유지): 후보 100% TourAPI(LLM이 장소 생성 안 함), 추천 이유는 매칭 축에서 규칙 조립(LLM 미사용), 가중치·반경은 `course.config.ts` 상수로 분리, 분류 함수는 순수함수 유지. 범위 밖: 협업 필터링·학습형 가중치 자동 최적화·카카오 실이동시간 라우팅·LLM 코스 요약.
+- **알게 된 한계(2026-07-28 발견, 카카오 연동 세션에서 해결됨)**: mustInclude/start 앵커를 줬을 때 province 단위로 얕게(유형당 12곳) 수집한 후보 중 앵커 반경 안에 드는 게 극소수~0인 문제 — 카카오 카페·맛집 후보를 앵커 좌표 기준으로 수집하면서 자연히 함께 완화됨(§ 카카오 연동 구현 노트). `pop`(가중치 .12) 축만 SavedPlace 데이터 축적 전이라 의도적 보류 유지.
+- 지킬 제약(설계 유지): 후보는 TourAPI+카카오뿐(LLM이 장소 생성 안 함), 추천 이유는 매칭 축에서 규칙 조립(LLM 미사용), 가중치·반경은 `course.config.ts` 상수로 분리, 분류 함수는 순수함수 유지. 범위 밖: 협업 필터링·학습형 가중치 자동 최적화·카카오 실이동시간 라우팅·LLM 코스 요약.
+
+### 카카오 연동 구현 노트 (2026-07-29)
+결정 S(숙소 영구 제외/카페·맛집 카카오 소스로 부활/source-aware 배제) 이행 — [planning/00_OVERVIEW.md §8](./planning/00_OVERVIEW.md) 참고.
+
+- **0단계 키 검증**: `KAKAO_REST_KEY` 실호출로 카테고리 검색 확인 — 최초 시도 시 `NotAuthorizedError: App(담길) disabled OPEN_MAP_AND_LOCAL service` 발생(REST 키는 유효했으나 카카오 콘솔에서 카카오맵/로컬 제품 미활성화). 사용자가 콘솔에서 OPEN_MAP_AND_LOCAL·카카오 로그인 두 제품을 활성화한 뒤 재시도해 정상 응답(경주 첨성대 인근 카페 5건) 확인. 카카오 로그인 제품도 `kauth.kakao.com/oauth/authorize` 리다이렉트가 에러 페이지 대신 `accounts.kakao.com/login`으로 정상 넘어가는 것으로 활성화 확인(실토큰 없이 검증 가능한 선까지).
+- **`POST /auth/kakao`** (`modules/auth`): Passport 의존성이 없는 이 프로젝트 관례대로 `TourApiService`와 동일하게 순수 `fetch`로 `kapi.kakao.com/v2/user/me` 직접 호출. `User.provider`+`providerId`(신규 컬럼, `@@unique([provider, providerId])`) 로 find-or-create. 카카오 계정 이메일에 의존하지 않고 합성 이메일(`kakao_{id}@kakao.triplog.local`)을 써서, 우연히 같은 이메일의 기존 로컬 계정에 자동 연동(계정 탈취 리스크)되는 걸 원천 차단. 최초 가입 시 `signup()`과 동일하게 필수 약관 동의(`agreements`) 요구. **검증은 에러 경로까지만**(`accessToken` 무효 시 401 `KAKAO_TOKEN_INVALID` 확인) — 실토큰 e2e는 Redirect URI 등록 + 실계정 로그인 동의가 필요해 [07_NEXT_STEPS.md](./07_NEXT_STEPS.md) A-3의 "출시 전 필수 검증" 게이트로 이관(프론트 카카오 로그인 연동 시점에 실행).
+- **카카오 Local 클라이언트** (`integrations/kakao-local/kakao-local.service.ts`): `TourApiService`와 동일한 모양(순수 fetch, 8초 타임아웃, 내부 에러 타입). 카테고리 검색(`/v2/local/search/category.json`, 카페=CE7/음식점=FD6, x/y+radius, 최대 20km/사이즈 15). `PlacesService.kakaoNearby()`로 캐시(`CacheService.wrap`, TTL 24h — TourAPI list(5분)보다 길게, 상호 존재는 자주 안 바뀜) + 쿼터(`consumeQuota()`에 `prefix` 파라미터 추가해 `kakao:quota:*` 별도 카운터, 일 90,000 — 카카오 무료 티어(10만/일)가 TourAPI(1,000/일)보다 훨씬 넉넉해서 분리).
+- **`isExcludedCandidate` source-aware 리팩터** (`tag-rules.ts`, 결정 S-5): 두 번째 인자 `source: 'tour'|'kakao' = 'tour'`(디폴트라 기존 3개 호출부 무변경) 추가. 숙소(32)는 소스 불문 영구 제외(결정 S-1)를 먼저 체크하고, `source==='kakao'`면 그 다음부터 통과, TourAPI(디폴트)는 기존 39/32 제외 그대로.
+- **카페·맛집 후보 수집** (`modules/courses/courses.service.ts`): TourAPI 는 areaCode(지역) 단위 수집이지만 카카오 카테고리 검색은 좌표+반경(최대 20km) 기반이라 별도 경로로 분리.
+  - **앵커 좌표 우선순위**: `start` > 첫 `mustInclude` > (둘 다 없으면) 이미 모은 TourAPI 후보들의 좌표 중심점(centroid). 이 설계가 **B9 잔여였던 "앵커 주변 후보 밀도 보강" 문제를 그대로 해결**함 — 같은 좌표 기준 수집 로직이라 별도 작업 불필요.
+  - 카페(CE7)/음식점(FD6) 각각 검색 후 `contentid`를 `kakao_{id}`로 합성(TourAPI 숫자 id와 네임스페이스 충돌 없음), `contenttypeid/cat2/cat3`에 TourAPI 규칙표를 재사용할 수 있는 코드(`39`/`A0502`/카페는 `A05020900`·음식점은 `A05020100`)를 부여 — 새 태깅 규칙표를 만들지 않고 기존 `deriveAxesFromCategory`/`classifyPlace`를 그대로 통과시키기 위함. `overview` 자리엔 카카오의 `category_name`을 넘겨 기존 무드 키워드 정규식(핫플/인스타감성/로컬)이 그대로 작동하게 함.
+  - `isExcludedCandidate(item, 'kakao')` 방어 체크 포함(CE7/FD6만 수집하므로 실제로 걸리는 일은 없음, 숙소 소스 확장 시를 대비한 방어 코드).
+  - **콜드스타트 프로필(Stage0)에는 포함 안 함** — `computeCategoryDist`는 TourAPI 4유형 분포로 설계된 비교라 카카오 카페·맛집을 섞으면 왜곡됨.
+- **cafe/food 레인 부활** (결정 S-2): `laneOf(axes)`(순수함수, TourAPI 전용 유지)는 건드리지 않고 `courses.service.ts`에서 카카오 후보에만 lane 을 직접 지정(`toCourseCandidate`에 `laneOverride` 파라미터 추가) — TourAPI/카카오 후보 둘 다 `contenttypeid='39'`로 겹쳐 들어와 `laneOf`만으론 구분 불가능해서 내린 선택. `course-score.ts`의 `ATTRACTION_LANES`(무드 유사도 적용 대상)에 `cafe`/`food` 추가 — 이게 없으면 카카오 후보가 항상 중립 0.5 무드 점수로 고정돼 "개인편차 큰 영역일수록 개인화 가치가 크다"는 결정 S 의 핵심을 못 살림. `course-assembly.ts`의 인터리브 순서를 `['sight','culture','festival']` → `['sight','cafe','food','culture','festival']`로 변경(요청 예시 "볼거리→카페→식사→문화" 순서 그대로). 범위 밖으로 뺀 것: `ATTRACTION_LANES`에 있던 기존에 죽어있던 `activity` 레인(어차피 `laneOf`가 절대 만들지 않는 값, 이번 작업과 무관)과 `place_cache` 미러 적재는 손대지 않음.
+- **실측 검증(로컬 e2e, area=35, mustInclude=첨성대)**: 카페 2곳(제이커피 경주첨성대점·마리오델모나코, lane=cafe)·음식점 2곳(첨성당·불국빵 첨성대점, lane=food) 실데이터로 코스에 포함 확인. `mood=조용한` 추가 시 카페 2곳만 `parts.mood=1`(음식점은 카카오가 무드 신호가 될 텍스트를 안 줘서 moods=[] → 중립 0.5 유지)로 갈리고 이유 문구에 "선호 분위기(조용한)와 비슷해요"가 붙는 것 확인 — 무드 기반 개인화가 실제로 작동.
+- **회귀**: `npm run course:scenarios`(TourAPI 전용 4케이스, DB 미사용) 결과가 변경 전후 **완전히 동일**(`git stash`로 변경분 제거 후 재실행해 diff 확인). 기존 5케이스(`course:full` ①~④ + `GET /recommend` ⑤)도 전부 원래 문서화된 결과와 동일하게 재현(반경 차이 4곳/1곳, must-include 앵커 배치, 3일 분할 3/4/8, 콜드스타트 유사지역 areaCode=39·유사도 0.93, blank/styles 랭킹 갈림) — 카카오 연동이 기존 TourAPI 전용 경로에 부작용을 남기지 않았음을 확인.
 
 ### B6 구현 노트 (2026-07-16)
 - **모듈:** `modules/feed`(개인/공개 피드), `modules/social`(좋아요·댓글·찜), `common/moderation/BlockFilterService`(@Global, 양방향 차단 제외 — B7가 재사용).
@@ -235,10 +248,10 @@ Node 24 내장 `fetch` 사용(외부 HTTP 의존성 0). 결정 근거는 [planni
 
 | 단계 | 내용 | 비고 |
 | --- | --- | --- |
-| B9 잔여 (의도적 보류) | `pop`(인기) 축 SavedPlace 연동(찜 데이터 쌓이기 전엔 효과 0) · 앵커 주변 후보 밀도 보강(locationBasedList2) — **둘 다 카카오 Local 연동 시 함께** · `region_profiles` 사전계산 적재(현재 즉석 계산, 급하지 않음) | 카카오 키 입력 후 |
-| B8 잔여 | 온보딩 UI(프론트)의 travelStyles 옵션 목록에서 맛집/카페 항목 제거(백엔드는 이미 미매칭 처리) | 프론트 담당 |
+| B9 잔여 (의도적 보류) | `pop`(인기) 축 SavedPlace 연동(찜 데이터 쌓이기 전엔 효과 0) · `region_profiles` 사전계산 적재(현재 즉석 계산, 급하지 않음). 앵커 주변 후보 밀도 보강은 카카오 연동(2026-07-29)으로 **해결됨** | 데이터 축적 후 |
+| B8 잔여 | 온보딩 UI(프론트)의 travelStyles 옵션 목록에서 맛집/카페 항목 제거(백엔드는 이미 미매칭 처리 — 카카오 카페·맛집도 무드 유사도로만 개인화하고 travelStyles 매칭 대상은 아님) | 프론트 담당 |
 | B10~ | 친구공개·실시간 공동편집·혼잡도/날씨·LLM(추천이유/코스요약, 후보는 API·설명만) | 후순위 |
-| 잔여 | B3 카카오 로그인·B2 카카오 Local(**키 확보, `.env` 입력 대기**, 위 B9 잔여 2건도 이때 같이)·B5 BullMQ·미디어↔기록 연결·`place_cache` 미러(추천 축 영속화) | 외부 키/Redis |
+| 잔여 | 카카오 로그인 실토큰 e2e(Redirect URI 등록 필요, 07_NEXT_STEPS A-3 게이트) · B5 BullMQ · 미디어↔기록 연결 · `place_cache` 미러(추천 축 영속화) | 외부 설정/Redis |
 
 ---
 
