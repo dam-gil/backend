@@ -2,7 +2,7 @@
   "scenarios": [
     {
       "id": "gyeongbuk-nature-history",
-      "label": "경북 · 자연/역사 선호 · 팔공산 찜",
+      "label": "경북 · 자연/역사 선호 · 팔공산 찜 (풍부한 프로필)",
       "area": 35,
       "theme": ["자연", "역사"],
       "mood": ["조용한", "자연친화"],
@@ -13,7 +13,7 @@
     },
     {
       "id": "jeju-active-hotspot",
-      "label": "제주 · 액티비티/핫플 선호, 찜 없음",
+      "label": "제주 · 액티비티/핫플 선호, 찜 없음 (풍부한 프로필)",
       "area": 39,
       "theme": ["액티비티", "체험"],
       "mood": ["핫플", "인스타감성"],
@@ -24,7 +24,7 @@
     },
     {
       "id": "seoul-quiet-local",
-      "label": "서울 · 조용한/로컬 선호 · 북촌한옥마을 찜",
+      "label": "서울 · 조용한/로컬 선호 · 북촌한옥마을 찜 (풍부한 프로필)",
       "area": 1,
       "theme": ["문화", "역사"],
       "mood": ["조용한", "로컬"],
@@ -32,6 +32,115 @@
       "liked": "북촌한옥마을",
       "types": ["12", "14", "28"],
       "rows": 12
+    },
+    {
+      "id": "gyeongju-anchor-car",
+      "label": "경주 · 첨성대 시작점 · car (이동수단 비교쌍 ①, 온보딩 1개)",
+      "area": 35,
+      "theme": ["자연"],
+      "mood": [],
+      "category": [],
+      "start": "첨성대",
+      "transport": "car",
+      "days": 1,
+      "rows": 15
+    },
+    {
+      "id": "gyeongju-anchor-transit",
+      "label": "경주 · 첨성대 시작점 · transit (이동수단 비교쌍 ②, 온보딩 1개) — ①과 반경만 다름",
+      "area": 35,
+      "theme": ["자연"],
+      "mood": [],
+      "category": [],
+      "start": "첨성대",
+      "transport": "transit",
+      "days": 1,
+      "rows": 15
+    },
+    {
+      "id": "busan-mustinclude-coldstart",
+      "label": "부산 · 해운대해수욕장 필수 포함 (필수장소 + 콜드스타트 지역)",
+      "area": 6,
+      "theme": ["액티비티", "힐링"],
+      "mood": ["핫플"],
+      "category": [],
+      "mustInclude": ["해운대해수욕장"],
+      "transport": "car",
+      "days": 1,
+      "rows": 12
+    },
+    {
+      "id": "gangwon-coldstart",
+      "label": "강원(강릉) · 경포호 시작점 (콜드스타트 지역 — 기록 거의 없음)",
+      "area": 32,
+      "theme": ["자연", "힐링"],
+      "mood": ["조용한", "자연친화"],
+      "category": ["자연"],
+      "start": "경포호",
+      "transport": "car",
+      "days": 1,
+      "rows": 12
+    },
+    {
+      "id": "chungbuk-coldstart-multiday-mustinclude",
+      "label": "충북(제천) · 의림지 필수 포함 · 3일 (콜드스타트 + 다일차 + 필수장소 결합)",
+      "area": 33,
+      "theme": ["자연", "역사"],
+      "mood": [],
+      "category": [],
+      "mustInclude": ["의림지"],
+      "transport": "car",
+      "days": 3,
+      "rows": 15
+    },
+    {
+      "id": "blank-profile-course",
+      "label": "경북 · 온보딩 전 완전 blank 프로필 (theme/mood/category/liked 전부 없음)",
+      "area": 35,
+      "theme": [],
+      "mood": [],
+      "category": [],
+      "liked": "",
+      "transport": "car",
+      "days": 1,
+      "rows": 12
+    },
+    {
+      "id": "seoul-cafe-focus",
+      "label": "서울 · 경복궁 필수 포함 · 인스타감성/핫플 (카카오 카페 밀집지역 개인화 확인용)",
+      "area": 1,
+      "theme": ["문화"],
+      "mood": ["인스타감성", "핫플"],
+      "category": [],
+      "mustInclude": ["경복궁"],
+      "transport": "car",
+      "days": 1,
+      "rows": 12
+    },
+    {
+      "id": "jeju-cafe-focus-2day",
+      "label": "제주 · 성산일출봉 시작점 · 2일 (카카오 카페·맛집 + 다일차 결합)",
+      "area": 39,
+      "theme": ["자연", "액티비티"],
+      "mood": ["핫플", "인스타감성"],
+      "category": [],
+      "start": "성산일출봉",
+      "transport": "car",
+      "days": 2,
+      "rows": 15
+    },
+    {
+      "id": "gyeongju-richprofile-kitchensink",
+      "label": "경주 · 첨성대 필수+불국사 찜 · 3일 (풍부한 프로필+필수장소+다일차+카카오 결합, 종합 케이스)",
+      "area": 35,
+      "theme": ["자연", "역사", "문화"],
+      "mood": ["자연친화", "전통적"],
+      "category": ["자연", "역사문화"],
+      "liked": "불국사",
+      "mustInclude": ["첨성대"],
+      "transport": "car",
+      "days": 3,
+      "rows": 15
     }
   ],
   "likedChanges": [
