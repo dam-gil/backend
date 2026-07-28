@@ -1,0 +1,117 @@
+# Triplog 백엔드 배포 (AWS EC2 단일 인스턴스)
+
+> 기준일: 2026-07-28 · 대상: `triplog/backend/` 운영 배포
+> 방식: **AWS EC2 1대에 앱+PostgreSQL을 Docker Compose로.** 관리형 RDS/ElastiCache 안 씀(최소요금).
+> 미디어(S3)·Redis·BullMQ 큐는 이번 배포 범위 아님 — 영상 기능 붙일 때 추가.
+
+---
+
+## 1. 인프라 현황
+
+| 리소스 | 값 |
+| --- | --- |
+| 리전 | ap-northeast-2(서울) |
+| EC2 | `i-08a0540bb62b502b7` (t4g.small, Ubuntu 24.04 LTS arm64) |
+| Elastic IP | `43.201.230.238` |
+| 키페어 | `triplog-key` (로컬 `~/.ssh/triplog-key.pem`, git 밖) |
+| 보안그룹 | `triplog-ec2-sg` — SSH(22) 관리자 IP만, HTTP(80)/HTTPS(443) 개방 |
+| S3 백업 버킷 | `triplog-backups-205474063205` (비공개, 버저닝, SSE-AES256, 라이프사이클 14일) |
+| IAM | `triplog-ec2-backup-role` → 인스턴스 프로파일 `triplog-ec2-backup-profile`(EC2에 연결됨). 정책은 이 버킷 하나에만 `s3:ListBucket`/`PutObject`/`GetObject`/`DeleteObject` — 정적 액세스키 없음 |
+| 태그 | 전부 `Project=triplog` — 계정 내 다른 프로젝트(stockpia 등) 리소스와 분리 |
+
+**접속**: `ssh -i ~/.ssh/triplog-key.pem ubuntu@43.201.230.238`
+
+---
+
+## 2. 배포 구조
+
+```
+EC2 (~/triplog-backend/)
+├─ Dockerfile                  # node:22-bookworm-slim, nest build → dist/src/main.js
+├─ docker-compose.prod.yml     # app + db(postgres:16-alpine) 2개만
+├─ .env                        # 서버에만 존재, git 밖(시크릿)
+└─ scripts/deploy/
+   ├─ backup-postgres.sh       # 일일 백업(cron)
+   ├─ install-backup-cron.sh   # 백업 스크립트+cron 설치
+   └─ restore-postgres.sh      # 복원 리허설/실복구
+```
+
+- `db` 컨테이너는 named volume(`triplog-backend_pgdata`)로 영속화, 외부 미노출(호스트 포트 매핑 없음).
+- `app` 컨테이너는 `127.0.0.1:3100`에만 바인딩 — 외부에서 3100 직접 접근 불가, Caddy가 80/443에서 리버스 프록시.
+- 코드는 GitHub 리포가 비공개라 `rsync`로 로컬→서버 전달(CI 없음). 재배포 시:
+  ```bash
+  rsync -az -e "ssh -i ~/.ssh/triplog-key.pem" \
+    --exclude node_modules --exclude .git --exclude dist --exclude .env \
+    ./ ubuntu@43.201.230.238:~/triplog-backend/
+  ssh -i ~/.ssh/triplog-key.pem ubuntu@43.201.230.238 \
+    'cd ~/triplog-backend && sudo docker compose -f docker-compose.prod.yml up -d --build'
+  ```
+- 스키마 변경 시: `sudo docker compose -f docker-compose.prod.yml exec app npx prisma db push` (마이그레이션 파일이 생기면 `migrate deploy`로 전환).
+
+---
+
+## 3. 시크릿
+
+서버 `~/triplog-backend/.env`에만 존재(git 커밋 금지, `.gitignore` 처리됨). `.env.example` 대비 이번 배포에서 실제로 채운 값:
+
+| 변수 | 값 | 비고 |
+| --- | --- | --- |
+| `POSTGRES_PASSWORD` | 랜덤 32byte hex | `openssl rand -hex 24`로 서버에서 직접 생성, 로컬로 전송 안 함 |
+| `DATABASE_URL` | `postgresql://triplog:<위 값>@db:5432/triplog` | 컴포즈 내부 네트워크의 `db` 호스트명 사용 |
+| `JWT_SECRET` | 랜덤 96byte hex | 로컬 dev의 `change-me-in-prod` 아님, 서버 전용 신규 생성 |
+| `TOUR_API_KEY` | 로컬 dev와 동일 실키 | data.go.kr 서비스키 |
+| `KAKAO_REST_KEY` | (비어있음) | **발급 대기 — 입력되면 카카오 Local/로그인 연동 착수 가능** |
+| `ADMIN_USER_IDS` | (비어있음) | 운영자 지정 필요해지면 채움(신고 상태변경 권한) |
+
+Redis/S3 관련 env는 **의도적으로 아예 안 넣음** — `redis.service.ts`(lazyConnect, 연결 실패해도 예외 안 던짐)와 `s3.service.ts`(빈 자격증명으로도 생성자가 안 죽음)가 이미 graceful하게 없는 상태를 견디도록 짜여 있어서, 그냥 없어도 앱이 정상 기동함(`/health`의 `redis: down`만 표시). 미디어 업로드(`POST /media/*`)만 실제 호출하면 실패함 — 이번 배포 범위 밖이라 의도된 상태.
+
+---
+
+## 4. DB 백업
+
+**왜 직접 관리하나**: RDS 자동백업을 안 쓰는 구성(비용 절감)이라 백업이 없으면 인스턴스 장애=데이터 전부 소실.
+
+### 4-1. 일일 자동 백업
+- `/opt/triplog/backup-postgres.sh`가 매일 **03:00 KST(=18:00 UTC)**에 cron(`/etc/cron.d/triplog-backup`)으로 실행.
+- 흐름: `docker compose exec db pg_dump` → gzip → `s3://triplog-backups-205474063205/postgres/triplog-<UTC타임스탬프>.sql.gz` 업로드 → 로컬(`/var/backups/triplog/`)은 3일치만 남기고 정리.
+- **S3가 진짜 보관소**다 — EC2 디스크에만 두면 인스턴스 소실 시 백업도 같이 사라짐. S3 쪽은 버킷 라이프사이클 규칙으로 14일 지나면 자동 만료(별도 정리 스크립트 불필요).
+- 로그: `/var/log/triplog-backup.log`.
+- 수동 1회 실행: `sudo /opt/triplog/backup-postgres.sh`
+
+### 4-2. 복원 절차 (리허설/실복구 공용)
+```bash
+sudo /opt/triplog/restore-postgres.sh latest                 # S3 최신 백업
+sudo /opt/triplog/restore-postgres.sh s3://<bucket>/postgres/triplog-XXXX.sql.gz
+sudo /opt/triplog/restore-postgres.sh /var/backups/triplog/triplog-XXXX.sql.gz
+```
+- **운영 `db` 컨테이너를 건드리지 않음** — 매번 완전히 별도의 임시 `postgres:16-alpine` 컨테이너(`triplog-restore-test`)를 새로 띄워 그 안에 복원하고, 테이블별 행수 + `users` count를 확인한 뒤 임시 컨테이너를 삭제함.
+- **실제 운영 DB에 복구해야 하는 상황**(재해복구)이라면: 위 스크립트로 먼저 리허설해서 덤프가 정상인지 확인 → `db` 컨테이너 볼륨을 비우고(`docker compose down -v` 또는 볼륨 교체) → `gunzip -c <dump> | docker compose exec -T db psql -U triplog -d triplog`로 직접 복원 → `docker compose up -d`.
+
+### 4-3. 복원 리허설 결과(배포 직후, 2026-07-28)
+```
+[restore] 최신 백업: triplog-20260728T145135Z.sql.gz
+[restore] 복원된 테이블/행수 확인
+ users 1 · user_profiles 1 · user_agreements 3 (나머지 15개 테이블 0행, 신규 배포라 정상)
+[restore] users 테이블 count = 1
+[restore] 성공 — 덤프가 실제로 복원 가능함을 확인함.
+```
+배포 직후 스모크테스트로 만든 테스트 계정(`deploytest@test.com`) 1건이 백업→S3 업로드→별도 컨테이너 복원까지 정확히 살아있음을 확인. **덤프 파일이 아니라 "복원해서 실제로 열리는 데이터"까지 검증한 것.**
+
+---
+
+## 5. 알려진 한계 (의도적, 데모/MVP 단계)
+
+- **단일 인스턴스 — 가용성 한계**: 인스턴스가 죽으면(하드웨어 장애·수동 재부팅 등) 서비스가 중단됨. Auto Scaling/다중 AZ 없음. 지금은 상시가동 1대로 데모·MVP 목적엔 허용하기로 한 트레이드오프.
+- **RDS 자동백업 없음** — 위 §4의 수동(cron) 백업이 유일한 보호장치. 백업 스크립트/cron이 죽으면 무방비 상태가 되니 `/var/log/triplog-backup.log`를 가끔 확인할 것.
+- **Redis/S3/BullMQ 없음** — 캐시·쿼터가드 비활성(TourAPI 매 요청 직접 호출, graceful degrade라 에러는 안 남), 미디어 업로드 기능은 호출 시 에러.
+- **HTTPS 없음(도메인 미정)** — 지금은 HTTP만(§6). 도메인 연결되면 Caddy가 자동으로 Let's Encrypt 인증서를 받아오도록 전환 가능(설정 한 줄).
+- **`KAKAO_REST_KEY`, `ADMIN_USER_IDS` 비어있음** — 카카오 키 입력 전까지 로그인/Local 연동 불가, 운영자 지정 전까지 신고 상태변경 API 사용 불가(기능 자체는 정상 배포됨).
+
+---
+
+## 6. 노출
+
+- 리버스 프록시: Caddy (도메인 없어 지금은 80 평문)
+- 헬스체크: `curl http://43.201.230.238/health`
+- API 베이스: `http://43.201.230.238/api/v1`
+- Swagger: `http://43.201.230.238/docs`
