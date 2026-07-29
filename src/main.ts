@@ -16,7 +16,20 @@ async function bootstrap() {
 
   // /api/v1 전역 프리픽스 (인프라 프로브용 /health 는 제외)
   app.setGlobalPrefix('api/v1', { exclude: ['health'] });
-  app.enableCors();
+
+  // CORS — 허용 origin은 CORS_ORIGINS(콤마구분) env로 관리(하드코딩 금지). 미설정 시 로컬 개발
+  // 포트만 허용(운영 배포는 반드시 .env에 실제 프론트 도메인을 넣을 것 — 안 넣으면 그 도메인만 막힘,
+  // 조용히 전체 허용으로 새지 않음).
+  const DEFAULT_DEV_CORS_ORIGINS = ['http://localhost:3000', 'http://localhost:5173', 'http://localhost:8081', 'http://localhost:19006'];
+  const corsOrigins = (config.get<string>('CORS_ORIGINS') ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  app.enableCors({
+    origin: corsOrigins.length ? corsOrigins : DEFAULT_DEV_CORS_ORIGINS,
+    credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   app.enableShutdownHooks();
 
