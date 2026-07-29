@@ -99,7 +99,10 @@ const CAT3_REFINE: Record<string, Rule> = {
 function mergeRule(base: Rule, over?: Rule): Rule {
   if (!over) return base;
   return {
-    theme: [...new Set([...(base.theme ?? []), ...(over.theme ?? [])])],
+    // theme 은 문서화된 우선순위(type 기본 < cat2 < cat3)대로 "교체" — setting/companion/season 과 동일 원칙.
+    // 이전엔 합집합이라 type 기본값(예: 관광지=자연)이 cat2/cat3 의 더 정확한 theme(힐링·체험 등) 뒤에도
+    // 안 지워지고 남아, classifyCategory 의 자연 분기가 먼저 걸려버리는 오분류가 있었음(QA 버그2).
+    theme: over.theme ?? base.theme,
     setting: over.setting ?? base.setting,
     activity: [...new Set([...(base.activity ?? []), ...(over.activity ?? [])])],
     companion: over.companion ?? base.companion,
@@ -333,6 +336,26 @@ export function deriveMoods(axes: Axes, overview?: string | null): Mood[] {
   return [...moods];
 }
 
+// ── 역사 랜드마크 이름 보정(QA 버그2, cat 공백/느슨한 TourAPI 분류 임시 보완) ──────────
+// 첨성대·경복궁은 TourAPI 가 cat1/cat2/cat3 를 아예 비워둔 데이터 결손이라 규칙표 확장으로 못 잡고,
+// 대가야 역사테마관광지는 cat2=A0202(휴양관광지)로 실제보다 느슨하게 분류돼 있어 규칙표만으론 역사문화가
+// 안 됨. 셋 다 이름에 명확한 역사 토큰이 있어 이걸로만 좁게 보정 — "성"·"릉" 같은 느슨한 substring 은
+// 상호명 오탐(예: 궁중족발, OO성형외과)이 나서 제외하고, 끝자리 고유명사 패턴(궁/왕릉/릉/읍성/산성/도성)과
+// 첨성대·역사테마 같은 확정적 복합어만 허용한다. type(관광지/문화시설)·cat1(비어있거나 인문 A02 계열)
+// 가드까지 통과해야 적용 — 자연(A01) 코드가 실제로 붙어있으면 보정하지 않아 새 오분류를 막는다.
+// 근본 해법(overview 기반 v2 분류)은 별도 과제로 남겨둠 — 이건 랜드마크용 임시 보완일 뿐.
+const HISTORY_NAME_ANYWHERE = /(첨성대|역사테마|고궁)/;
+const HISTORY_NAME_SUFFIX = /(궁|왕릉|릉|읍성|산성|도성)$/;
+
+function looksHistoricalByName(item: Record<string, any>): boolean {
+  const title = String(item.title ?? '').trim();
+  if (!HISTORY_NAME_ANYWHERE.test(title) && !HISTORY_NAME_SUFFIX.test(title)) return false;
+  const type = String(item.contenttypeid ?? '');
+  if (type !== '12' && type !== '14') return false; // 관광지·문화시설 외(매장·음식점 등)는 이름만으론 보정 안 함
+  const cat1 = String(item.cat1 ?? '');
+  return cat1 === '' || cat1 === 'A02'; // 데이터 결손(공백) 또는 인문 대분류만 허용, 자연(A01) 코드면 보정 안 함
+}
+
 export interface PlaceTagResult {
   category: Category;
   moods: Mood[];
@@ -342,8 +365,10 @@ export interface PlaceTagResult {
 /** Stage 2 진입점 — cat1~3+contenttypeid(목록) + overview(있으면) → {category, moods, modelVersion} */
 export function classifyPlace(item: Record<string, any>, overview?: string | null): PlaceTagResult {
   const axes = deriveAxesFromCategory(item);
+  let category = classifyCategory(axes);
+  if (category !== '역사문화' && looksHistoricalByName(item)) category = '역사문화';
   return {
-    category: classifyCategory(axes),
+    category,
     moods: deriveMoods(axes, overview),
     modelVersion: TAG_MODEL_VERSION,
   };
