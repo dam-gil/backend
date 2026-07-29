@@ -149,6 +149,7 @@ async function collectKakaoCandidates(anchor: { lat: number; lng: number }, area
         mapy: p.y,
         areacode: areaCode,
         source: 'kakao' as const,
+        kakaoCategoryName: p.category_name, // QA 버그3-② dedup 용(course-assembly.ts capSimilarSubcategory) — courses.service.ts 와 동일
         ...KAKAO_AXES_HINT[lane],
       };
       if (isExcludedCandidate(item, 'kakao') || !item.mapx || !item.mapy) continue;

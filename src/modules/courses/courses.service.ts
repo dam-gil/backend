@@ -151,6 +151,7 @@ export class CoursesService {
           mapy: p.y,
           areacode: areaCode,
           source: 'kakao' as const,
+          kakaoCategoryName: p.category_name, // QA 버그3-② dedup 용(course-assembly.ts) — 상호명 유사도보다 정확한 신호
           ...KAKAO_AXES_HINT[lane],
         };
         // 방어적 체크(결정 S-1: 숙소는 소스 불문 영구 제외) — CE7/FD6 만 수집하므로 실제로 걸리는 일은 없음.

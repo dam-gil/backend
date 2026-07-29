@@ -55,6 +55,46 @@ function buildReason(sc: ScoredCandidate): string {
   return clauses.slice(0, 2).join(', ');
 }
 
+// ── 유사 상품군 dedup(QA 버그3-②) ──────────────────────────────────────
+// 같은 lane 안에 세부 업종이 동일한 후보(예: 경주 특산 빵집 변형 상호 "첨성당/불국빵/경주십원빵/
+// 경주빵찰보리빵/첨성찰보리경주빵")가 다 살아남으면 하루가 사실상 같은 상품으로 도배된다.
+// 처음엔 상호명 문자열 유사도(바이그램)로 시도했으나 실측 결과 신뢰할 수 없었음 — 위 다섯 상호는
+// "경주"·"빵"·"첨성" 토큰을 뒤섞어 조합해서 서로 유사도가 낮게 나오는데(최대 0.44), 반대로 완전히
+// 다른 브랜드가 같은 지점명을 공유하는 경우(예: "스타벅스 경주대릉원점" vs "빽다방 경주대릉원점")는
+// 지점명만으로 유사도가 비슷하게 올라와 오탐 위험이 있었다. 대신 카카오가 자체 제공하는 세부
+// category_name(예: "음식점 > 간식 > 제과,베이커리")의 말단 카테고리로 묶어서 같은 lane·같은 세부업종
+// 후보를 점수 상위 N개로 캡 — 상호명 패턴에 기대지 않는 정확한 신호라 오탐이 없다.
+const MAX_PER_SUBCATEGORY = 2;
+
+function leafSubcategory(item: Record<string, any>): string | null {
+  const raw = String(item.kakaoCategoryName ?? '').trim();
+  if (!raw) return null;
+  const segments = raw.split('>').map((s) => s.trim());
+  return segments[segments.length - 1] || null;
+}
+
+/**
+ * pinned/startPlace 는 절대 제거하지 않고, 채우기 후보(pool)에서만 같은 lane·같은 세부업종을 캡.
+ * 그룹핑 후 재조립하는 대신 원본 순서를 유지한 채 초과분만 걸러낸다 — Map 그룹 순서로 새로 이어붙이면
+ * pickDiverse 의 안정 정렬(동점 시 원래 순서 유지)이 흐트러져 이 dedup 과 무관한 동점 후보의 선택까지
+ * 바뀌는 부작용이 있었다(회귀 확인 중 발견: 관련 없는 시나리오에서 동점 카페 후보가 다르게 뽑힘).
+ */
+function capSimilarSubcategory(pool: ScoredCandidate[]): ScoredCandidate[] {
+  const groups = new Map<string, ScoredCandidate[]>();
+  for (const sc of pool) {
+    const leaf = leafSubcategory(sc.candidate.item);
+    if (!leaf) continue; // 세부 카테고리 신호가 없는 후보(TourAPI 등)는 캡 대상에서 제외
+    const key = `${sc.candidate.lane}::${leaf}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(sc);
+  }
+  const keep = new Set<ScoredCandidate>();
+  for (const group of groups.values()) {
+    const survivors = [...group].sort((a, b) => b.result.score - a.result.score).slice(0, MAX_PER_SUBCATEGORY);
+    for (const sc of survivors) keep.add(sc);
+  }
+  return pool.filter((sc) => !leafSubcategory(sc.candidate.item) || keep.has(sc));
+}
+
 /** 레인 라운드로빈 다양성 선택 — recommend.service.ts 의 interleave() 와 동일 원칙(B8 코드는 건드리지 않고 여기 재구현). */
 function pickDiverse(pool: ScoredCandidate[], limit: number): ScoredCandidate[] {
   const lanes: Record<string, ScoredCandidate[]> = {};
@@ -79,6 +119,62 @@ function pickDiverse(pool: ScoredCandidate[], limit: number): ScoredCandidate[] 
   return out;
 }
 
+// ── 하루 단위 레인 균형(QA 버그3-①) ──────────────────────────────────
+// pickDiverse 는 코스 전체 기준으로만 레인을 섞고, 그 뒤 routeOrder(지리적 최근접 재배열)와
+// splitIntoDays(거리·개수 컷)가 레인을 전혀 모른 채 순서를 다시 자르기 때문에, 특정 지역에 같은
+// lane 이 몰려 있으면 하루 전체가 그 lane 으로만 채워지는 사례가 나왔다(예: Day 가 카페·식당 5개뿐,
+// 혹은 볼거리 0개). 날짜 분할 이후 카페/식당(cafe·food) 비중 상한을 넘는 날은 다른 날의 볼거리
+// (sight·culture·festival) 항목과 맞바꿔 총 일수·하루 개수는 그대로 두고 구성만 완화한다.
+const FOOD_LANES = new Set(['cafe', 'food']);
+
+function isFoodLane(sc: ScoredCandidate): boolean {
+  return FOOD_LANES.has(sc.candidate.lane);
+}
+
+/**
+ * 고정 상한(예: 하루 40%) 방식은 지역에 따라 볼거리 후보 자체가 적을 때(예: 앵커 반경 안에 sight/culture가
+ * 단 2~3곳뿐) 모든 날짜가 동시에 상한을 넘어버려서 "받는 날도 이미 상한 초과"로 스왑을 아예 못 하는
+ * 경우가 있었다(QA 버그3 실측 재현: 경주 3일 kitchensink 케이스 Day2가 여전히 5개 전부 식음료로 남음).
+ * 상한값 대신 "식음료 개수가 가장 많은 날 ↔ 가장 적은 날"을 매 라운드 다시 찾아 맞바꾸는 방식으로
+ * 바꿔서, 완전한 균형(상한 이내)이 불가능한 공급 부족 상황에서도 가능한 한 고르게 흩어지도록 한다.
+ */
+function rebalanceDaysByLane(days: ScoredCandidate[][]): ScoredCandidate[][] {
+  if (days.length < 2) return days;
+
+  for (let guard = 0; guard < days.length * PLACES_PER_DAY; guard++) {
+    let maxIdx = 0;
+    let minIdx = 0;
+    let maxCount = -1;
+    let minCount = Infinity;
+    for (let i = 0; i < days.length; i++) {
+      const count = days[i].filter(isFoodLane).length;
+      if (count > maxCount) {
+        maxCount = count;
+        maxIdx = i;
+      }
+      if (count < minCount) {
+        minCount = count;
+        minIdx = i;
+      }
+    }
+    if (maxCount - minCount < 2) break; // 더 좁혀도 한쪽을 늘리고 한쪽을 줄이는 것뿐 — 이 안이 균형 한계
+
+    const maxDay = days[maxIdx];
+    const minDay = days[minIdx];
+    const foodOut = maxDay
+      .map((sc, idx) => ({ sc, idx }))
+      .filter((x) => isFoodLane(x.sc) && !x.sc.pinned)
+      .sort((a, b) => a.sc.result.score - b.sc.result.score)[0]; // 점수 가장 낮은 것부터 내보냄
+    const sightOutIdx = minDay.findIndex((sc) => !isFoodLane(sc) && !sc.pinned);
+    if (!foodOut || sightOutIdx === -1) break; // 스왑할 게 더 없음(공급 자체가 한쪽에 몰림) — 무한루프 방지
+
+    const tmp = minDay[sightOutIdx];
+    minDay[sightOutIdx] = foodOut.sc;
+    maxDay[foodOut.idx] = tmp;
+  }
+  return days;
+}
+
 export function assembleCourse(opts: {
   pinned: ScoredCandidate[]; // must-include — 이미 앵커로 확정, 점수와 무관하게 포함
   pool: ScoredCandidate[]; // 핀 제외 나머지 점수매긴 후보
@@ -97,14 +193,12 @@ export function assembleCourse(opts: {
   // 이동수단별 반경(결정 N) — 앵커(시작점+필수장소) 기준 반경 밖 후보는 채우기 단계에서 제외.
   // 앵커가 없으면 filterByRadius 가 전부 통과시킴(기준점이 없어 반경 자체가 의미 없음).
   const inRadius = filterByRadius(anchors, pool, transport) as ScoredCandidate[];
-  const filled = pickDiverse(
-    inRadius.filter((p) => !anchorIds.has(p.contentId)),
-    fillCount,
-  );
+  const deduped = capSimilarSubcategory(inRadius.filter((p) => !anchorIds.has(p.contentId)));
+  const filled = pickDiverse(deduped, fillCount);
 
   const allPoints: ScoredCandidate[] = [...anchors, ...filled];
   const routed = routeOrder(allPoints) as ScoredCandidate[];
-  const dayGroups = splitIntoDays(routed, days, transport) as ScoredCandidate[][];
+  const dayGroups = rebalanceDaysByLane(splitIntoDays(routed, days, transport) as ScoredCandidate[][]);
 
   const items: CourseItem[] = [];
   dayGroups.forEach((group, dayIdx) => {
