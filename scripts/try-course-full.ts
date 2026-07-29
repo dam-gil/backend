@@ -68,12 +68,26 @@ function toScoredCandidate(cand: CourseCandidate, result: ReturnType<typeof scor
 }
 
 const PLACE_TYPES = new Set(['12', '14', '28', '38']);
+const KEYWORD_TYPE_FIT: Record<string, number> = { '12': 20, '14': 15, '28': 10, '38': -10 }; // courses.service.ts 와 동일(QA 버그1)
+
+/** courses.service.ts 의 scoreKeywordMatch 와 동일(QA 버그1) — 하네스가 별도 구현을 복제해서 들고 있어 같이 고침. */
+function scoreKeywordMatch(keyword: string, place: Record<string, any>): number {
+  const title = String(place.title ?? '');
+  // 접두일치 단계를 따로 두면 "불국사" 검색 시 "불국사(서울)"가 "경주 불국사"를 이겨버리는 회귀가 있었음
+  // (courses.service.ts scoreKeywordMatch 와 동일 — QA 버그1 검증 중 발견).
+  let score = title === keyword ? 100 : 30;
+
+  score += KEYWORD_TYPE_FIT[String(place.contenttypeid)] ?? 0;
+  if (String(place.contenttypeid) === '38' && /(입구점|사거리점|역점|\d+호점|점)$/.test(title)) score -= 30;
+  return score;
+}
 
 /** 키워드로 실제 장소 하나 찾아서 CourseCandidate 로. 좌표 없는 결과는 스킵. */
 async function resolveKeyword(keyword: string): Promise<CourseCandidate | null> {
-  const found = await call('searchKeyword2', { numOfRows: 5, pageNo: 1, arrange: 'A', keyword });
-  const place = found.items.find((p) => PLACE_TYPES.has(String(p.contenttypeid)) && !isExcludedCandidate(p) && p.mapx && p.mapy);
-  if (!place) return null;
+  const found = await call('searchKeyword2', { numOfRows: 10, pageNo: 1, arrange: 'A', keyword });
+  const candidates = found.items.filter((p) => PLACE_TYPES.has(String(p.contenttypeid)) && !isExcludedCandidate(p) && p.mapx && p.mapy);
+  if (!candidates.length) return null;
+  const place = candidates.reduce((best, cur) => (scoreKeywordMatch(keyword, cur) > scoreKeywordMatch(keyword, best) ? cur : best));
   const detail = await call('detailCommon2', { contentId: place.contentid, overviewYN: 'Y' });
   const overview = detail.items[0]?.overview as string | undefined;
   const axes = deriveAxesFromCategory(place);

@@ -10,6 +10,9 @@ import { CreateCourseDto, CreateCourseEventDto } from './dto/course.dto';
 
 const CANDIDATE_TYPES = ['12', '14', '28']; // 관광지·문화·레포츠 (TourAPI 음식점·카페·숙박은 여전히 범위 밖 — 결정 S-3/S-1)
 const KEYWORD_PLACE_TYPES = new Set(['12', '14', '28', '38']); // liked/mustInclude/start 키워드 매칭 허용 유형(TourAPI)
+const KEYWORD_SEARCH_ROWS = '10'; // mustInclude 등 매칭 후보 폭(QA 버그1 — 첫 결과만 보면 유형이 안 맞는 지점이 걸릴 수 있어 스코어링할 여지를 둠)
+// 유형 적합도 가점 — 관광지/문화시설 우선, 쇼핑(38)은 매장·지점명이 원 지명을 그대로 삼키는 경우가 많아 낮게(QA 버그1)
+const KEYWORD_TYPE_FIT: Record<string, number> = { '12': 20, '14': 15, '28': 10, '38': -10 };
 const CANDIDATE_ROWS = '12'; // 유형별 후보 수집 개수(쿼터 방어 — API 클라이언트가 조절 못 하게 고정)
 const REFERENCE_ROWS = '8'; // 콜드스타트 비교용 참고 지역은 가볍게만 수집
 const REFERENCE_AREAS = [1, 6, 39]; // 서울·부산·제주 — 전국 사전계산 배치는 이번 범위 아님(쿼터 절약, try-course-full.ts 와 동일)
@@ -54,11 +57,33 @@ export class CoursesService {
     };
   }
 
+  /**
+   * 키워드-상호명 일치도 + 유형 적합도 점수(QA 버그1) — TourAPI searchKeyword2 는 arrange=A(제목순)라
+   * 관련도 순이 아니고, 상호명에 지명이 그대로 들어간 매장(예: "다비치안경 해운대해수욕장입구점")이
+   * 실제 랜드마크보다 먼저 오는 경우가 있어 첫 매치를 그냥 쓰면 안 됨.
+   */
+  private scoreKeywordMatch(keyword: string, place: Record<string, any>): number {
+    const title = String(place.title ?? '');
+    // 정확일치만 별도 우대 — "접두일치" 단계를 따로 두면 "불국사" 검색 시 "불국사(서울)"(접두일치)가
+    // "경주 불국사"(지명이 앞에 붙어 접두일치가 아닌 부분일치)를 이겨버리는 회귀가 있었음(QA 버그1
+    // 검증 중 발견). 정확일치가 아니면 전부 동일 부분일치 취급 — 동점은 TourAPI 응답 순서(제목 가나다순)
+    // 를 그대로 따르는데, 유명 랜드마크는 보통 "OO 첨성대"보다 앞선 지명이 붙어도 앞순서로 정렬되는 편.
+    let score = title === keyword ? 100 : 30;
+
+    score += KEYWORD_TYPE_FIT[String(place.contenttypeid)] ?? 0;
+    // "OO 지점/입구점/2호점" 같은 체인 매장 지점명 패턴 — 원 지명을 상호에 붙인 무관 유형 배제(QA 버그1)
+    if (String(place.contenttypeid) === '38' && /(입구점|사거리점|역점|\d+호점|점)$/.test(title)) score -= 30;
+    return score;
+  }
+
   /** 키워드로 실제 장소 하나 찾아서 CourseCandidate 로(liked/mustInclude/start 공용). 좌표 없으면 스킵. */
   private async resolveKeyword(keyword: string): Promise<CourseCandidate | null> {
-    const found = await this.places.search(keyword, undefined, '5');
-    const place = found.items.find((p) => KEYWORD_PLACE_TYPES.has(String(p.contenttypeid)) && !isExcludedCandidate(p) && p.mapx && p.mapy);
-    if (!place) return null;
+    const found = await this.places.search(keyword, undefined, KEYWORD_SEARCH_ROWS);
+    const candidates = found.items.filter((p) => KEYWORD_PLACE_TYPES.has(String(p.contenttypeid)) && !isExcludedCandidate(p) && p.mapx && p.mapy);
+    if (!candidates.length) return null;
+    const place = candidates.reduce((best, cur) =>
+      this.scoreKeywordMatch(keyword, cur) > this.scoreKeywordMatch(keyword, best) ? cur : best,
+    );
     const detail = await this.places.detail(place.contentid, place.contenttypeid).catch(() => null);
     return this.toCourseCandidate(place, detail?.common?.overview);
   }
