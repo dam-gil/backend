@@ -16,11 +16,35 @@ export function logStructured(logger: Logger, level: LogLevel, event: string, fi
 // 이름 기반 매칭이라 새로운 민감필드가 생겨도 이름에 이 단어들이 들어가면 자동으로 잡힘.
 const SENSITIVE_KEY_PATTERN = /token|secret|password|passwd|api[_-]?key|service[_-]?key|authorization|cookie|^key$/i;
 
-/** 외부 API 호출 파라미터 등 key-value 객체에서 민감한 값만 마스킹(구조는 유지). */
+// AI-SRV-014 위치정보 로그 미기록 — 좌표 키는 부분일치(substring)로 잡으면 x/y처럼 짧은 이름이
+// max/day 같은 무관한 키에 오탐하므로, 전체 키 이름이 정확히 일치할 때만 좌표로 취급한다.
+const COORDINATE_KEY_NAMES = new Set(['lat', 'lng', 'latitude', 'longitude', 'x', 'y', 'mapx', 'mapy']);
+
+// 소수점 2자리 절삭 ≈ 반경 1.1km(시/구 단위) — "이 지역 호출이 실패"는 여전히 추적 가능하되
+// 개인 식별(정확한 위치)은 불가능한 수준. 실제 API 호출에 쓰는 원본 정밀도는 건드리지 않고,
+// 로그에 넣을 값만 이 함수를 거친 사본으로 별도 계산한다.
+const COORDINATE_LOG_PRECISION = 2;
+
+function truncateCoordinateForLog(value: unknown): unknown {
+  const num = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+  return Number.isNaN(num) ? value : Number(num.toFixed(COORDINATE_LOG_PRECISION));
+}
+
+/**
+ * 외부 API 호출 파라미터 등 key-value 객체를 로그에 남기기 전 처리(구조는 유지):
+ * - 민감키(토큰/시크릿/비밀번호 등) → 완전 마스킹
+ * - 좌표키(lat/lng/x/y/mapX/mapY 등) → 소수점 2자리로 절삭한 사본(원본 파라미터는 무변경)
+ */
 export function maskSensitiveParams(params: Record<string, unknown>): Record<string, unknown> {
   const masked: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(params)) {
-    masked[k] = SENSITIVE_KEY_PATTERN.test(k) ? '***' : v;
+    if (SENSITIVE_KEY_PATTERN.test(k)) {
+      masked[k] = '***';
+    } else if (COORDINATE_KEY_NAMES.has(k.toLowerCase())) {
+      masked[k] = truncateCoordinateForLog(v);
+    } else {
+      masked[k] = v;
+    }
   }
   return masked;
 }
@@ -31,6 +55,8 @@ export function maskSensitiveParams(params: Record<string, unknown>): Record<str
  * 로그에 남기지 않음).
  */
 export function summarizeErrorDetail(text: string, maxLen = 300): string {
-  const masked = text.replace(/(serviceKey|service[_-]?key|api[_-]?key|token|secret)=[^&\s"']+/gi, '$1=***');
+  const masked = text
+    .replace(/(serviceKey|service[_-]?key|api[_-]?key|token|secret)=[^&\s"']+/gi, '$1=***')
+    .replace(/\b(lat|lng|latitude|longitude|mapX|mapY|x|y)=[^&\s"']+/gi, '$1=***');
   return masked.length > maxLen ? masked.slice(0, maxLen) + '…' : masked;
 }
