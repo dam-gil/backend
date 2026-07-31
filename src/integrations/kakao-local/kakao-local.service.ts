@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { logStructured, maskSensitiveParams, summarizeErrorDetail } from '../../common/logging/log-format';
 
 const BASE = 'https://dapi.kakao.com/v2/local';
 
@@ -33,7 +34,8 @@ export interface KakaoSearchResult {
 
 /**
  * 카카오 Local 저수준 클라이언트(카테고리 검색). TourApiService(tour-api.service.ts)와 동일한
- * 모양(순수 fetch, 8초 타임아웃, 내부 에러 타입 변환) — 이 프로젝트엔 passport/카카오 SDK 의존성이 없다.
+ * 모양(순수 fetch, 8초 타임아웃, 내부 에러 타입 변환, COM-SRV-005 로깅) — 이 프로젝트엔
+ * passport/카카오 SDK 의존성이 없다.
  */
 @Injectable()
 export class KakaoLocalService {
@@ -59,6 +61,22 @@ export class KakaoLocalService {
     });
     const url = `${BASE}/search/category.json?${qs.toString()}`;
 
+    // COM-SRV-005: 인증은 헤더(Authorization: KakaoAK <key>)로만 전달되고 쿼리스트링엔
+    // 안 섞이지만, 로그에는 그 헤더 자체를 아예 남기지 않는다(마스킹 유틸은 방어적으로 통일).
+    const maskedParams = maskSensitiveParams({ categoryGroupCode, x, y, radius, size });
+    const startedAtNs = process.hrtime.bigint();
+    const logResult = (success: boolean, extra: Record<string, unknown>) => {
+      const durationMs = Math.round((Number(process.hrtime.bigint() - startedAtNs) / 1e6) * 100) / 100;
+      logStructured(this.logger, success ? 'log' : 'warn', 'external_api_call', {
+        service: 'kakao-local',
+        op: 'search/category',
+        params: maskedParams,
+        durationMs,
+        success,
+        ...extra,
+      });
+    };
+
     let res: Response;
     try {
       res = await fetch(url, {
@@ -66,6 +84,7 @@ export class KakaoLocalService {
         signal: AbortSignal.timeout(8000),
       });
     } catch (e) {
+      logResult(false, { error: summarizeErrorDetail((e as Error).message) });
       throw new KakaoApiError(`요청 실패: ${(e as Error).message}`);
     }
 
@@ -74,12 +93,17 @@ export class KakaoLocalService {
     try {
       json = JSON.parse(text);
     } catch {
-      throw new KakaoApiError('JSON 파싱 실패: ' + text.slice(0, 160));
+      logResult(false, { httpStatus: res.status, error: summarizeErrorDetail(text) });
+      throw new KakaoApiError('JSON 파싱 실패: ' + summarizeErrorDetail(text));
     }
     if (!res.ok) {
-      throw new KakaoApiError(`API ${res.status}: ${json?.message ?? text.slice(0, 160)}`, String(res.status));
+      const message = json?.message ?? summarizeErrorDetail(text);
+      logResult(false, { httpStatus: res.status, error: message });
+      throw new KakaoApiError(`API ${res.status}: ${message}`, String(res.status));
     }
 
-    return { totalCount: json?.meta?.total_count ?? 0, items: json?.documents ?? [] };
+    const items = json?.documents ?? [];
+    logResult(true, { httpStatus: res.status, resultCount: items.length });
+    return { totalCount: json?.meta?.total_count ?? 0, items };
   }
 }
