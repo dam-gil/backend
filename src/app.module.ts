@@ -1,6 +1,7 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
+import { RequestLoggerMiddleware } from './common/logging/request-logger.middleware';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { CacheModule } from './common/cache/cache.module';
@@ -43,4 +44,9 @@ import { BlockFilterModule } from './common/moderation/block-filter.module';
     { provide: APP_FILTER, useClass: AllExceptionsFilter }, // 표준 에러 응답
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  // COM-SRV-005 — 모든 요청에 응답시간/requestId 로깅 미들웨어 적용.
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(RequestLoggerMiddleware).forRoutes('*');
+  }
+}
