@@ -274,6 +274,45 @@ model BehaviorLog {
 - 검증 오퍼레이션: `locationBasedList2 / searchKeyword2 / detailCommon2·Intro2·Image2·Info2 / searchFestival2 / areaBasedList2(type=25) / areaCode2 / categoryCode2`.
 - **Kakao Local**(결정 B): 일반 상호(카페·식당) 후보 보강, B단계에서 추가. `PlaceCache.source='kakao'`로 흡수.
 
+### 6.4 로깅/관측 (COM-SRV-005)
+
+APM 등 외부 수집 도구 없이, `@nestjs/common`의 기본 `Logger`만으로 MVP 수준 관측성을 확보한다
+(winston/pino 등 추가 의존성 없음). 모든 구조화 로그는 메시지 바디를 한 줄 JSON으로 남겨서
+나중에 파싱·수집(CloudWatch 등)이 쉽게 한다 — **지금은 stdout까지만, 외부 수집 연동은 후속
+과제.**
+
+**무엇을 남기나**
+| 지점 | 위치 | 필드 |
+| --- | --- | --- |
+| 모든 요청 | `RequestLoggerMiddleware`(`src/common/logging/`, 전역 미들웨어) | `requestId`, `method`, `path`, `statusCode`, `responseTimeMs`, `userId`(인증 시) |
+| 외부 API 호출(TourAPI/카카오) | `TourApiService.call()` / `KakaoLocalService.searchByCategory()` | `service`, `op`, `params`(마스킹됨), `durationMs`, `success`, `httpStatus`, 실패 시 `error` |
+| 모든 예외 | `AllExceptionsFilter`(기존 표준 에러 응답 필터에 통합) | 위 요청 필드 + `code`, `message`, `stack`(앞 6줄만) |
+
+**어디에**: 지금은 stdout만(Docker/journald가 이미 수집 중 — `docker compose logs app` /
+`journalctl`). 파일 로테이션·CloudWatch 등 외부 수집은 이번 범위 밖, 트래픽 늘면 검토.
+
+**레벨 구분**: 2xx/3xx → `log`, 4xx → `warn`, 5xx·외부 API 실패 → `error`. **예외**:
+`/health`는 인프라 프로브(로드밸런서·모니터링 등)가 매우 자주 찔러서 매번 access log를 남기면
+소음만 커짐 — 이 경로만 `debug`로 낮춤(완전히 끄지는 않음, 필요하면 로그 레벨 조정으로 확인
+가능).
+
+**requestId 상관관계**: 미들웨어가 요청마다 `requestId`를 생성(또는 `X-Request-Id` 헤더 재사용)해서
+`req`에 심고 응답 헤더로도 돌려줌. 에러 필터가 같은 `requestId`를 읽어 로그에 남기므로, 접근
+로그와 에러 로그를 `requestId`로 연결해서 원인을 추적할 수 있다. **외부 API 로깅에는 의도적으로
+requestId를 안 엮었다** — `TourApiService`/`KakaoLocalService`는 컨트롤러 호출 체인 여러
+단계 아래에 있어서 `req`를 자연스럽게 못 받고, 억지로 통과시키려면 비즈니스 로직(서비스 시그니처)을
+건드려야 해서 범위를 넘어간다고 판단(대신 `op`+타이밍만으로 어떤 외부 호출이 언제 얼마나
+걸렸는지는 항상 알 수 있음).
+
+**민감정보 마스킹** (`src/common/logging/log-format.ts`)
+- Authorization 헤더/쿠키는 애초에 로그 대상 필드에 안 넣음(요청 로그는 method/path/status/
+  시간/requestId/userId만 남기고 헤더 전체를 로그하지 않음).
+- 외부 API 로그는 URL 전체(`serviceKey` 등 인증정보 포함)를 절대 안 남기고, `op`+파라미터만
+  남김 — 파라미터도 `maskSensitiveParams()`가 이름에 `token`/`secret`/`password`/`api key`/
+  `service key` 등이 들어간 필드를 자동으로 `***` 처리.
+- 에러 상세(외부 API 응답 본문 등)는 `summarizeErrorDetail()`을 거쳐 쿼리스트링에 섞인 키 패턴을
+  마스킹하고 300자로 길이도 제한 — 원문 그대로 로그에 안 남김.
+
 ---
 
 ## 7. 내부 REST API 명세 (v1)

@@ -9,17 +9,25 @@ import {
 import { Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { TourApiError } from '../../integrations/tour-api/tour-api.service';
+import { logStructured } from '../logging/log-format';
+import { RequestWithId } from '../logging/request-logger.middleware';
 
 /**
  * 표준 에러 응답으로 통일 (docs/04_BACKEND_DESIGN §7):
  *   { "error": { "code": "...", "message": "...", "detail": null } }
+ *
+ * COM-SRV-005: 응답을 내려주는 것과 별개로, 모든 에러를 구조화 로그로 남긴다 — requestId로
+ * request-logger.middleware.ts가 남긴 접근 로그와 상관관계를 맞출 수 있고, 스택트레이스까지
+ * 같이 남아서 로그만 보고 원인 추적이 가능하다.
  */
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger('Exception');
 
   catch(exception: unknown, host: ArgumentsHost) {
-    const res = host.switchToHttp().getResponse<Response>();
+    const ctx = host.switchToHttp();
+    const res = ctx.getResponse<Response>();
+    const req = ctx.getRequest<RequestWithId>();
 
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let code = 'INTERNAL';
@@ -65,7 +73,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
       message = exception.message;
     }
 
-    if (status >= 500) this.logger.error(`${code}: ${message}`);
+    // 응답 바디(사용자에게 나가는 것)엔 스택/내부 경로를 절대 안 넣지만, 로그에는 원인 추적을
+    // 위해 남긴다. 4xx는 warn(클라이언트 문제일 확률이 높음), 5xx는 error(서버 버그·장애).
+    const level = status >= 500 ? 'error' : 'warn';
+    const stack = exception instanceof Error && exception.stack ? exception.stack.split('\n').slice(0, 6).join('\n') : undefined;
+
+    logStructured(this.logger, level, 'http_exception', {
+      requestId: req?.requestId,
+      method: req?.method,
+      path: req?.path,
+      statusCode: status,
+      code,
+      message,
+      userId: req?.user?.id !== undefined ? req.user.id.toString() : undefined,
+      stack,
+    });
 
     res.status(status).json({ error: { code, message, detail } });
   }
