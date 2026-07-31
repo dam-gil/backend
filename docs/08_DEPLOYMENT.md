@@ -104,14 +104,45 @@ sudo /opt/triplog/restore-postgres.sh /var/backups/triplog/triplog-XXXX.sql.gz
 - **단일 인스턴스 — 가용성 한계**: 인스턴스가 죽으면(하드웨어 장애·수동 재부팅 등) 서비스가 중단됨. Auto Scaling/다중 AZ 없음. 지금은 상시가동 1대로 데모·MVP 목적엔 허용하기로 한 트레이드오프.
 - **RDS 자동백업 없음** — 위 §4의 수동(cron) 백업이 유일한 보호장치. 백업 스크립트/cron이 죽으면 무방비 상태가 되니 `/var/log/triplog-backup.log`를 가끔 확인할 것.
 - **Redis/S3/BullMQ 없음** — 캐시·쿼터가드 비활성(TourAPI 매 요청 직접 호출, graceful degrade라 에러는 안 남), 미디어 업로드 기능은 호출 시 에러.
-- **HTTPS 없음(도메인 미정)** — 지금은 HTTP만(§6). 도메인 연결되면 Caddy가 자동으로 Let's Encrypt 인증서를 받아오도록 전환 가능(설정 한 줄).
 - **`KAKAO_REST_KEY`, `ADMIN_USER_IDS` 비어있음** — 카카오 키 입력 전까지 로그인/Local 연동 불가, 운영자 지정 전까지 신고 상태변경 API 사용 불가(기능 자체는 정상 배포됨).
 
 ---
 
 ## 6. 노출
 
-- 리버스 프록시: Caddy (도메인 없어 지금은 80 평문)
-- 헬스체크: `curl http://43.201.230.238/health`
-- API 베이스: `http://43.201.230.238/api/v1`
-- Swagger: `http://43.201.230.238/docs`
+- 도메인: **`dam-gil.duckdns.org`**(DuckDNS, EIP `43.201.230.238`로 수동 고정 — EIP라 IP가 안 바뀌므로 갱신 스크립트/토큰 불필요, DuckDNS 웹에서 한 번 설정하면 끝)
+- 리버스 프록시: Caddy — 도메인 요청은 자동 HTTPS(Let's Encrypt), IP 직접 접속은 기존처럼 평문 HTTP 유지(둘 다 살아있음)
+- HTTPS(권장): `curl https://dam-gil.duckdns.org/health`
+- HTTP→HTTPS 리다이렉트: `curl http://dam-gil.duckdns.org/health` → 308 → `https://dam-gil.duckdns.org/health`
+- IP 직접 접속(스모크테스트용, 그대로 유지): `curl http://43.201.230.238/health`
+- API 베이스: `https://dam-gil.duckdns.org/api/v1`
+- Swagger: `https://dam-gil.duckdns.org/docs`
+
+### 6-1. Caddy 설정 (`/etc/caddy/Caddyfile`)
+
+```caddyfile
+# dam-gil.duckdns.org: 도메인 요청이라 Caddy가 자동으로 Let's Encrypt 인증서 발급/갱신
+# + HTTP(80)->HTTPS(443) 자동 리다이렉트까지 처리함(추가 설정 불필요).
+dam-gil.duckdns.org {
+	reverse_proxy 127.0.0.1:3100
+}
+
+# 기존 IP 직접 접속(스모크테스트용) 유지 — 평문 HTTP, 위 도메인 블록과 별개로 계속 서빙.
+:80 {
+	reverse_proxy 127.0.0.1:3100
+}
+```
+
+적용: `sudo cp <새 Caddyfile> /etc/caddy/Caddyfile && sudo systemctl reload caddy` (무중단 리로드, 재시작 아님).
+
+### 6-2. 인증서 발급/갱신 방식
+
+- 최초 발급 시 Caddy가 자동으로 ACME 계정을 만들고 `tls-alpn-01` 챌린지(443 포트 자체로 검증, 80 포트 불필요)로 Let's Encrypt에서 인증서를 받아옴 — 별도 스크립트/cron 없음.
+- 발급 결과(2026-07-31): `issuer=Let's Encrypt CN=YE2`, `notBefore=2026-07-31`, `notAfter=2026-10-29`(90일, 표준).
+- **자동 갱신**: Caddy가 백그라운드에서 만료 전(기본적으로 만료 1/3 지점 이후) 자동으로 갱신을 시도함 — 별도 cron 설정 불필요, 서버가 계속 떠있기만 하면 됨.
+- 인증서 로그 확인: `sudo journalctl -u caddy | grep -i "tls.obtain\|certificate"`
+
+### 6-3. 보안그룹
+
+- `triplog-ec2-sg`: HTTP(80)/HTTPS(443)는 처음부터 `0.0.0.0/0` 개방 상태였음(HTTPS 붙이면서 추가로 열 것 없었음).
+- SSH(22)는 관리자 IP 1개만 허용 — IP가 바뀌면 `authorize-security-group-ingress`로 새 IP 추가 후 `revoke-security-group-ingress`로 이전 IP 제거(교체, 누적 금지).
