@@ -1,8 +1,8 @@
 # Triplog — 내 다음 작업 + Swagger 사용법
 
-> 기준일: 2026-07-29 · 대상: 담당자(개발/기획) 본인용
-> 현재: 백엔드 **B1~B9 완료**(B8은 블랭크 유저 반영까지·B9는 5케이스 실측검증+`POST /courses` API 노출+카카오 카페·맛집 레인까지 완료) + **AWS EC2 배포 완료**(2026-07-28, [08_DEPLOYMENT.md](./08_DEPLOYMENT.md)) + **카카오 Local·로그인 연동 완료**(2026-07-29). GitHub `dam-gil/backend`, 공용 Swagger `http://43.201.230.238/docs`.
-> 진행보고 단일 소스는 [05_BUILD_PROGRESS](./05_BUILD_PROGRESS.md).
+> 기준일: 2026-07-29(B1~B9) · 대상: 담당자(개발/기획) 본인용
+> 현재: 백엔드 **B1~B9 완료**(B8은 블랭크 유저 반영까지·B9는 5케이스 실측검증+`POST /courses` API 노출+카카오 카페·맛집 레인까지 완료) + **AWS EC2 배포 완료**(2026-07-28, [08_DEPLOYMENT.md](./08_DEPLOYMENT.md)) + **카카오 Local·로그인 연동 완료**(2026-07-29) + **HTTPS·로깅/관측·계정삭제 purge 완전화 완료**(2026-07-31, COM-SRV-001~005). GitHub `dam-gil/backend`, 공용 Swagger `https://dam-gil.duckdns.org/docs`(직접 IP `http://43.201.230.238/docs`도 병행).
+> **완료/미완료 현황의 단일 진실 소스는 [00_STATUS.md](./00_STATUS.md)**. 구현 이력은 [05_BUILD_PROGRESS](./05_BUILD_PROGRESS.md).
 
 ---
 

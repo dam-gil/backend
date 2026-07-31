@@ -1,7 +1,8 @@
 # Triplog 백엔드 빌드 현황
 
-> 기준일: 2026-07-29 · 대상: `triplog/backend/` (NestJS)
-> 한 줄 요약: **핵심 백엔드 B1~B9 완료 + AWS 배포 완료(2026-07-28) + 카카오 Local·로그인 연동 완료(2026-07-29).** B8은 블랭크 유저 반영까지, B9는 5케이스 실측 검증 + `CourseController` API 노출 + 카카오 카페·맛집 레인 부활까지 끝남. 미디어 큐잉은 그대로 대기.
+> 기준일: 2026-07-29(B1~B9 기준) · 대상: `triplog/backend/` (NestJS)
+> **전체 완료/미완료 현황의 단일 진실 소스는 [00_STATUS.md](./00_STATUS.md)** — 이 문서는 B1~B9 기능 구현의 세부 이력·검증 근거를 남기는 용도. COM-SRV(서버 기반 인프라: 환경분리·HTTPS·로깅·계정삭제 purge 등)는 00_STATUS 참고.
+> 한 줄 요약: **핵심 백엔드 B1~B9 완료 + AWS 배포 완료(2026-07-28) + 카카오 Local·로그인 연동 완료(2026-07-29) + HTTPS·로깅/관측·계정삭제 purge 완전화 완료(2026-07-31, [00_STATUS.md](./00_STATUS.md)).** B8은 블랭크 유저 반영까지, B9는 5케이스 실측 검증 + `CourseController` API 노출 + 카카오 카페·맛집 레인 부활까지 끝남. 미디어 큐잉은 그대로 대기.
 > 관련: 실행 투두 [03_TODO](./03_TODO.md) · 설계 [04_BACKEND_DESIGN](./04_BACKEND_DESIGN.md) · 결정 [planning/00_OVERVIEW §8](./planning/00_OVERVIEW.md) · 태깅 [06_TAGGING_SCHEME](./06_TAGGING_SCHEME.md)
 
 ---
@@ -17,6 +18,7 @@
 - ✅ **앱스토어 게이트 충족** — 신고·차단·문의·계정삭제(§11 체크리스트 5~10 서버측 완료)
 - ✅ **AWS 배포 완료(2026-07-28)** — EC2(t4g.small, ap-northeast-2) 단일 인스턴스, Docker Compose(앱+실 PostgreSQL). 일일 DB 백업(S3, IAM 역할)+복원 리허설 완료. 공용 URL `http://43.201.230.238`, 상세·한계는 [08_DEPLOYMENT.md](./08_DEPLOYMENT.md). CI는 없음(rsync 수동 배포)
 - ✅ **카카오 Local·로그인 연동 완료(2026-07-29)** — REST 키 입력 + 카카오 콘솔에서 OPEN_MAP_AND_LOCAL·카카오 로그인 두 제품 모두 활성화 확인 후 진행. `isExcludedCandidate` source-aware 리팩터(결정 S-5) + 카카오 카페·맛집 후보 수집(anchor/centroid 좌표 기준, 결정 S-3) + cafe/food 레인 부활(무드 유사도 개인화, 결정 S-2) + `POST /auth/kakao`(에러 경로만 검증, 실토큰 e2e는 07_NEXT_STEPS A-3 게이트로 이관). 5케이스 회귀 + `course:scenarios` before/after 동일 확인(§2 카카오 연동 구현 노트)
+- ✅ **HTTPS·로깅/관측·계정삭제 purge 완전화 완료(2026-07-31)** — 상세는 [00_STATUS.md](./00_STATUS.md)(COM-SRV-001~005). ① `dam-gil.duckdns.org` Caddy 자동 HTTPS ② 요청/외부API/에러 구조화 로깅(마스킹 포함) ③ 계정삭제 purge에서 누락돼 있던 `Course`/`CourseEvent`/`BehaviorLog` 추가 — 전부 EC2 라이브 검증 완료
 
 **바로 이어서 할 수 있는 것 (택1)**
 | 옵션 | 내용 | 선행조건 | 추천 |
