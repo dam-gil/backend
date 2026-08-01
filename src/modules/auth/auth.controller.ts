@@ -1,5 +1,7 @@
-import { Body, Controller, Post } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { Body, Controller, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { CurrentUser } from '../../common/auth/current-user.decorator';
+import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { AuthService } from './auth.service';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto, RefreshDto } from './dto/login.dto';
@@ -29,5 +31,13 @@ export class AuthController {
   @Post('kakao')
   kakaoLogin(@Body() dto: KakaoLoginDto) {
     return this.auth.kakaoLogin(dto);
+  }
+
+  @Post('logout')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiBearerAuth('access-token')
+  @UseGuards(JwtAuthGuard)
+  async logout(@CurrentUser() user: AuthUser) {
+    await this.auth.logout(user.id);
   }
 }

@@ -45,7 +45,9 @@ model User {
   provider     String    @default("local") // local/kakao/apple
   providerId   String? // 카카오 등 소셜 프로바이더의 유저 id — provider+providerId 로 find-or-create
   status       String    @default("active")
+  tokenVersion Int       @default(0) // 로그아웃 시 증가 — refresh 토큰의 ver 클레임과 대조해 이전 발급분 전부 무효화
   createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @default(now()) @updatedAt
   deletedAt    DateTime?
 
   @@unique([provider, providerId])
