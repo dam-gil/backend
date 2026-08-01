@@ -42,13 +42,13 @@
 | **AI-SRV-014** 로그·모니터링 | ⚠️갭있음(부분해소) | 응답시간·requestId 추적 O. **③ 위치 로그 갭 ✅해소(2026-07-31, `f6b8602`)** — `maskSensitiveParams()`에 좌표키(lat/lng/x/y/mapX/mapY, 전체 키 이름 정확매칭) 소수점 2자리 절삭 추가, `/recommend/now`·카카오 Local·TourAPI nearby 실호출로 원본 정밀좌표 로그 0건 확인(절삭값만 남음), 시크릿 마스킹/응답시간/requestId 회귀 없음 확인. 실패율/최적화시간 집계 없음(원시 이벤트만) → [갭#6](#갭-후속-목록-우선순위별-2026-07-31-검증). 관리자 알림 전무 → [갭#5](#갭-후속-목록-우선순위별-2026-07-31-검증) |
 | **AI-SRV-015** 백업·복구 | ⚠️갭있음 | 정기백업(cron 일 1회)·보관기간(S3 14일)·암호화(SSE-AES256)·복구절차 문서화 O. **테스트복구가 2026-07-28 1회성**, 정기 스케줄 없음 → [갭#7](#갭-후속-목록-우선순위별-2026-07-31-검증) |
 | **AI-SRV-016** 접근보안 | ⚠️갭있음 | 소유권검사(404)·관리자권한(`AdminGuard`)·전송암호화+JWT O. **비정상접근 전용 로그 없음**(IP 미기록, 401/403이 일반 에러로그에만 포함) → [갭#8](#갭-후속-목록-우선순위별-2026-07-31-검증) |
-| **COM-BE-001** 가입·로그인 | ⚠️갭있음 | 가입·로그인·토큰 재발급 O. **로그아웃 엔드포인트 자체가 없음** → [갭#9](#갭-후속-목록-우선순위별-2026-07-31-검증) |
-| **COM-BE-002** 프로필 | ✅검증완료 | `GET /users/me`·`PUT /users/me/profile` — UserProfile 조회·수정 O |
-| **COM-BE-003** 동의 관리 | ⚠️갭있음 | 가입 시 최초 동의 기록만 O. **조회/철회/변경이력 API가 전혀 없음**(`UserAgreement` 관련 GET·PATCH·DELETE 라우트 0건) → [갭#10](#갭-후속-목록-우선순위별-2026-07-31-검증) |
+| **COM-BE-001** 가입·로그인 | ✅검증완료 | 가입·로그인·토큰 재발급 O. **로그아웃 ✅해소(2026-08-02, `71950d8`)** — `POST /auth/logout`(tokenVersion 기반) → [갭#9](#갭-후속-목록-우선순위별-2026-07-31-검증) |
+| **COM-BE-002** 프로필 | ✅검증완료 | `GET /users/me`·`PATCH /users/me`(닉네임)·`PUT /users/me/profile` — User 본체+UserProfile 조회·수정 O(2026-08-02, `20192a3`) |
+| **COM-BE-003** 동의 관리 | ✅검증완료 | 가입 시 최초 동의 기록 O. **조회/변경/이력 ✅해소(2026-08-02, `20192a3`)** — `GET/PATCH /users/me/agreements`·`GET /users/me/agreements/history`, 필수 약관 철회는 400 거부 → [갭#10](#갭-후속-목록-우선순위별-2026-07-31-검증) |
 | **COM-BE-004** 공통 장소검색 | ⚠️갭있음(설계판단) | AI(코스생성, `courses.service.ts`)는 공통 `PlacesService.search()` 사용 확인. **여행기록(`trips.service.ts`)은 좌표기반 `nearby()`만 쓰고 키워드검색(`search()`) 자체를 안 씀** — 자동매칭이 애초에 좌표 기반이라 검색 API가 필요 없는 설계 → [갭#11](#갭-후속-목록-우선순위별-2026-07-31-검증) |
 | **COM-BE-005** 공통 오류응답 | ✅검증완료 | `AllExceptionsFilter` — 전 예외 `{error:{code,message,detail}}` 통일 |
-| **COM-DATA-001** 사용자 구조 | ⚠️갭있음 | id·닉네임·가입상태·생성일 O. **`User` 모델에 수정일(`updatedAt`) 없음, 닉네임 등 User 필드 자체를 바꾸는 엔드포인트 없음**(UserProfile만 수정 가능) → [갭#12](#갭-후속-목록-우선순위별-2026-07-31-검증) |
-| **COM-DATA-002** 동의 데이터 | ⚠️갭있음 | 데이터 구조(docType: terms/privacy/age14/location/marketing/push/taste)는 항목 커버 O. **조회 API 없음**(COM-BE-003과 동일 원인) → [갭#13](#갭-후속-목록-우선순위별-2026-07-31-검증) |
+| **COM-DATA-001** 사용자 구조 | ✅검증완료 | id·닉네임·가입상태·생성일 O. **수정일 ✅해소(2026-08-02, `71950d8`/`20192a3`)** — `User.updatedAt`(`@updatedAt`) 추가 + `PATCH /users/me`로 닉네임 수정 시 갱신 확인 → [갭#12](#갭-후속-목록-우선순위별-2026-07-31-검증) |
+| **COM-DATA-002** 동의 데이터 | ✅검증완료 | 데이터 구조(docType: terms/privacy/age14/location/marketing/push/taste) 항목 커버 O. **조회 API ✅해소(2026-08-02, `20192a3`)** — COM-BE-003과 동일 API로 해소 → [갭#13](#갭-후속-목록-우선순위별-2026-07-31-검증) |
 
 ---
 
@@ -74,10 +74,12 @@
 - **#4 AI-SRV-014-gap-location-leak** — ✅해소(2026-07-31, `f6b8602`): `maskSensitiveParams()`에 좌표키(lat/lng/x/y/mapX/mapY, 전체 키 이름 정확매칭) 처리 추가 — 소수점 2자리(≈1.1km, 시/구 단위) 절삭한 사본만 로그에 남기고 실제 API 호출용 원본 파라미터는 무변경. `summarizeErrorDetail()`에도 방어적으로 동일 패턴 반영. **검증**: `/recommend/now`(사용자 실시간 위치)·카카오 Local·TourAPI nearby를 distinctive 정밀좌표(`37.556789`/`127.987654`)로 실호출 → EC2 로그 전체 grep 결과 원본 정밀좌표 **0건**, 절삭값(`37.56`/`127.99`)만 노출 확인. 시크릿 마스킹(TOUR_API_KEY/KAKAO_REST_KEY/JWT_SECRET/POSTGRES_PASSWORD 0건)·응답시간·requestId 회귀 없음.
 
 ### 🟡 완료기준 충족용 — API 표면 자체가 없음
-- **#9 COM-BE-001-gap-logout**: 로그아웃 엔드포인트 없음(JWT stateless, revocation 메커니즘도 없음).
-- **#10 COM-BE-003-gap-agreement-api**: 동의 조회/철회/변경이력 API 전무 — 가입 시 1회성 기록만 존재.
-- **#12 COM-DATA-001-gap-updatedat**: `User` 모델에 수정일 필드 없음, 닉네임 등 User 필드 수정 엔드포인트 없음.
-- **#13 COM-DATA-002-gap-history-access**: 동의 이력 조회 API 없음(#10과 동일 원인 — 데이터는 있으나 접근 경로 없음).
+- **#9 COM-BE-001-gap-logout** — ✅해소(2026-08-02, `71950d8`): `User.tokenVersion`(Int, additive) 추가 → refresh 토큰에 `ver` 클레임으로 심고, `POST /auth/logout`이 tokenVersion 을 +1 해서 그때까지 발급된 refresh 전부(모든 기기) 무효화. `refresh()`가 이제 User 를 조회해서 ver 대조 + `deletedAt`/`status` 확인까지 함(기존엔 서명만 검증하고 바로 재발급해서 **탈퇴 계정의 refresh 로도 재발급이 계속 되던 별도 구멍**도 같이 닫음). **검증**: 신규 테스트 계정으로 로그인→로그아웃→같은 refresh 재발급 시도 401(`TOKEN_REVOKED`), 로그아웃 전 재발급은 정상 200 확인. 탈퇴 계정의 refresh 로 재발급 시도 401(`INVALID_TOKEN`) 확인(신규 회귀 케이스).
+- **#10 COM-BE-003-gap-agreement-api** — ✅해소(2026-08-02, `20192a3`): `UserAgreement`가 원래 (userId, docType) unique 제약이 없어 append 가능한 구조였음을 확인하고, `GET /users/me/agreements`(docType 별 최신 row), `PATCH /users/me/agreements`(항상 새 row insert, update 아님 — PIPA 이력 보존), `GET /users/me/agreements/history`(전체 이력) 추가. 필수 약관(terms/privacy/age14) 철회 시도는 `AGREEMENT_REQUIRED_CANNOT_WITHDRAW` 400 으로 거부, 선택 약관(location/marketing/push/taste)만 철회 가능. **검증**: 신규 테스트 계정으로 필수 약관 철회 400 확인, 선택 약관(marketing) true→false→true→false 반복 변경 후 이력에 4개 row(값 변화 포함) 전부 남는 것 확인, 현재 상태 조회는 최신 row 만 정확히 반영됨을 확인.
+- **#12 COM-DATA-001-gap-updatedat** — ✅해소(2026-08-02, `71950d8`/`20192a3`): `User.updatedAt`(`@default(now()) @updatedAt`, additive) 추가 + `PATCH /users/me`로 닉네임 수정 경로 신설(기존 `PUT /users/me/profile`은 `UserProfile`만 다뤄 User 필드를 못 바꿨음). **검증**: 닉네임 변경 요청 후 응답의 `updatedAt`이 갱신됨을 확인.
+- **#13 COM-DATA-002-gap-history-access** — ✅해소(2026-08-02, `20192a3`): #10과 동일 API(`GET /users/me/agreements`·`/history`)로 조회 경로 확보.
+
+**계정삭제 purge 회귀(2026-08-02 확인)**: 신규 테스트 계정으로 위 시나리오(로그아웃·동의변경·닉네임변경) 수행 후 `DELETE /users/me` 호출 → DB 직접 조회로 `userAgreement` 0건(이력 포함 전체 purge), `userProfile` null, `User`는 tombstone(email/nickname 비식별화, `status=deleted`, `deletedAt` 설정) 확인. `tokenVersion`/`updatedAt`은 별도 purge 로직 없이 User row 자체가 tombstone 업데이트되며 자연히 처리됨 — `AccountService` 코드 변경 불필요.
 
 ### 🟢 운영 강화 — 있으면 좋음, 지금 당장 기능 결함은 아님
 - **#2 AI-SRV-003-gap-monitoring**: DB 연결수·쿼리성능 모니터링 없음.
