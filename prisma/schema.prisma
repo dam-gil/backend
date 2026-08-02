@@ -201,6 +201,39 @@ model RegionSimilarityOverride {
   @@map("region_similarity_overrides")
 }
 
+// ── COM-DATA-003 지역 코드 표준화 ────────────────────────
+// canonical id = areaCode*100 + sigunguCode(시도 자체 행은 0) — TourAPI 코드를 그대로 표준화한 합성 ID.
+// 시도 레벨 id 는 기존 코드가 이미 곳곳에서 쓰는 areaCode*100 과 사실상 대응돼서, 기존 area 코드 사용처를
+// 지금 당장 이 체계로 옮기지 않아도 됨(점진 이관, 04_BACKEND_DESIGN 참고). 사용자 데이터가 아니라
+// 참조 데이터라 계정삭제 purge 대상 아님.
+model Region {
+  id                 Int     @id // areaCode*100 + sigunguCode(시도 행은 0)
+  level              String // 'sido' | 'sigungu'
+  parentId           Int? // sigungu 행만 — 소속 시도의 id
+  sidoName           String
+  sigunguName        String?
+  lat                Float? // 대략 중심좌표
+  lng                Float?
+  tourApiAreaCode    Int
+  tourApiSigunguCode Int?
+
+  @@index([parentId])
+  @@map("regions")
+}
+
+// alias → Region 매핑. 행정 정식명(자동 시드)·관광 비행정 지명(수동 큐레이션) 구분 없이 같은 조회 경로로 처리.
+model RegionAlias {
+  id        BigInt  @id @default(autoincrement())
+  alias     String // 정규화된 표기(공백 제거) — 조회 시에도 동일 정규화 후 매치
+  regionId  Int
+  aliasType String // 'admin' | 'tourist'
+  note      String?
+
+  @@unique([alias])
+  @@index([regionId])
+  @@map("region_aliases")
+}
+
 // ── 소셜 ────────────────────────────────────────────────
 model Like {
   userId    BigInt

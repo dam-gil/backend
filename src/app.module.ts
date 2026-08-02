@@ -18,6 +18,7 @@ import { SocialModule } from './modules/social/social.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
 import { RecommendModule } from './modules/recommend/recommend.module';
 import { CoursesModule } from './modules/courses/courses.module';
+import { RegionsModule } from './modules/regions/regions.module';
 import { BlockFilterModule } from './common/moderation/block-filter.module';
 
 @Module({
@@ -39,6 +40,7 @@ import { BlockFilterModule } from './common/moderation/block-filter.module';
     ModerationModule, // B7 — 신고/차단/문의 + 계정·데이터 삭제
     RecommendModule, // B8 — 다축 규칙기반 추천 + 행동로그
     CoursesModule, // B9 — 다일차 코스 생성(이동수단 라우팅 + must-include 앵커 + 콜드스타트 안내)
+    RegionsModule, // COM-DATA-003 — 지역 코드 표준화(Region/RegionAlias, resolveRegion) — 컨트롤러 없음, 후속 모듈이 점진 이관 시 주입
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter }, // 표준 에러 응답
