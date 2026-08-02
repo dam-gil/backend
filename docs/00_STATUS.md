@@ -49,6 +49,7 @@
 | **COM-BE-005** 공통 오류응답 | ✅검증완료 | `AllExceptionsFilter` — 전 예외 `{error:{code,message,detail}}` 통일 |
 | **COM-DATA-001** 사용자 구조 | ✅검증완료 | id·닉네임·가입상태·생성일 O. **수정일 ✅해소(2026-08-02, `71950d8`/`20192a3`)** — `User.updatedAt`(`@updatedAt`) 추가 + `PATCH /users/me`로 닉네임 수정 시 갱신 확인 → [갭#12](#갭-후속-목록-우선순위별-2026-07-31-검증) |
 | **COM-DATA-002** 동의 데이터 | ✅검증완료 | 데이터 구조(docType: terms/privacy/age14/location/marketing/push/taste) 항목 커버 O. **조회 API ✅해소(2026-08-02, `20192a3`)** — COM-BE-003과 동일 API로 해소 → [갭#13](#갭-후속-목록-우선순위별-2026-07-31-검증) |
+| **COM-DATA-003** 지역 코드 표준화 | ✅검증완료(2026-08-03) | TourAPI `areaCode`/`sigunguCode` 는 그대로 두고(기존 추천/코스 로직 무변경, 점진 이관), 합성 canonical ID(`areaCode*100+sigunguCode`) 기반 `Region`/`RegionAlias`(둘 다 additive) 신설 + `RegionsService.resolveRegion()`(TourAPI코드\|자유텍스트 → 내부 ID). 행정 정식명은 시드 시 자동 alias 생성, 관광 비행정 지명(묵호·황리단길 등)은 수동 큐레이션. **검증**(`npm run regions:seed` → `regions:verify`, 6/6 통과): "강릉"/TourAPI(32,1)/"강릉시" 전부 동일 ID(3201) 확인, "묵호"→동해시(3203), "황리단길"→경주시(3502) 별칭 흡수 확인, 존재하지 않는 입력 → 404 `REGION_NOT_FOUND` 확인, 시군구→시도(강릉시→강원)·시도→시군구(강원→18개) 양방향 집계 확인. 시드는 시도 17개 전부 + 강원·경북 시군구만 우선(나머지 시군구는 후속 [갭#16](#갭-후속-목록-우선순위별-2026-07-31-검증)), 오타·유사표기 매칭은 범위 밖([갭#15](#갭-후속-목록-우선순위별-2026-07-31-검증)) |
 
 ---
 
@@ -89,6 +90,8 @@
 - **#7 AI-SRV-015-gap-recurring-restore**: 테스트 복구가 1회성(2026-07-28)일 뿐 정기 스케줄 없음.
 - **#8 AI-SRV-016-gap-anomaly-log**: 비정상접근 특화 로그 없음(IP 미기록, 반복실패 탐지·전용 알림 없음).
 - **#14 AI-SRV-003-gap-fk-purge-regression**: FK 도입 결정(#1) 후속 — DB 레벨 FK가 `prisma migrate` 전환 전까지 없는 동안의 안전판. 스키마의 실질적 참조관계(userId 등 스칼라 FK로 다른 테이블을 가리키는 컬럼 전체)와 `AccountService.deleteAccount()`의 purge 대상 테이블 목록을 대조하는 회귀 테스트 추가 필요 — 새 테이블에 참조 컬럼을 추가했는데 purge 목록엔 안 넣는 실수를 코드 리뷰가 아니라 테스트로 잡기 위함.
+- **#15 COM-DATA-003-gap-fuzzy-match(v2)**: `RegionsService.resolveRegion()`은 현재 규칙 기반 정규화(공백 제거)까지만 지원 — 오타·유사 표기(예: "강릉시" 대신 "강능시")까지 흡수하는 fuzzy 매칭은 범위 밖으로 명확히 미룸. 필요해지면 별도 유사도 알고리즘(편집거리 등) 도입 검토.
+- **#16 COM-DATA-003-gap-full-sigungu-seed**: 현재 시군구 시드는 강원·경북 두 지역만(검증 시나리오 커버 목적) — 미팅에서 "시군구 단위로 집계/추천한다"로 결정되면 전국 15개 시도의 나머지 시군구도 `region-seed-data.ts`에 채워서 `regions:seed` 재실행.
 
 ### 🔵 설계 판단 필요 — 단순 미구현이 아니라 방향 결정 필요
 - **#1 AI-SRV-003-gap-fk** — 🔵결정됨(2026-08-02): 외래키(`@relation`) 스키마 전체 0건 — B1 설계 당시 "스칼라 필드로 유지, 각 모듈 구현 시 점진 추가"로 명시됐으나(`schema.prisma:4`) 실제로 추가된 적 없음. **당장은 스칼라 FK 정책을 유지(앱 레벨 무결성)하고, DB 레벨 FK는 `prisma migrate` 전환 시점에 함께 도입한다.** 그 전까지의 안전판으로 "스키마 vs 계정삭제 purge" 대조 회귀 테스트를 후속 등록([갭#14](#갭-후속-목록-우선순위별-2026-07-31-검증)) — 새 테이블이 추가될 때 FK도 없고 purge 목록에도 안 들어가는 이중 누락을 막기 위함(과거 `Course`/`CourseEvent`/`BehaviorLog` purge 누락 사례, `COM-SRV-004` 참고). 코드 변경 없음(결정·문서화만).
