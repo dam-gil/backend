@@ -1,8 +1,8 @@
 # Triplog 백엔드 배포 (AWS EC2 단일 인스턴스)
 
-> 기준일: 2026-07-28 · 대상: `triplog/backend/` 운영 배포
-> 방식: **AWS EC2 1대에 앱+PostgreSQL을 Docker Compose로.** 관리형 RDS/ElastiCache 안 씀(최소요금).
-> 미디어(S3)·Redis·BullMQ 큐는 이번 배포 범위 아님 — 영상 기능 붙일 때 추가.
+> 기준일: 2026-08-03(AI-SRV-001 환경 분리 반영) · 대상: `triplog/backend/` 배포 전반
+> 방식: **AWS EC2 1대에 앱+PostgreSQL+Redis 를 Docker Compose로.** 관리형 RDS/ElastiCache 안 씀(최소요금).
+> 미디어(S3)는 여전히 이번 배포 범위 아님 — 영상 기능 붙일 때 추가.
 
 ---
 
@@ -63,7 +63,58 @@ EC2 (~/triplog-backend/)
 | `KAKAO_REST_KEY` | (비어있음) | **발급 대기 — 입력되면 카카오 Local/로그인 연동 착수 가능** |
 | `ADMIN_USER_IDS` | (비어있음) | 운영자 지정 필요해지면 채움(신고 상태변경 권한) |
 
-Redis/S3 관련 env는 **의도적으로 아예 안 넣음** — `redis.service.ts`(lazyConnect, 연결 실패해도 예외 안 던짐)와 `s3.service.ts`(빈 자격증명으로도 생성자가 안 죽음)가 이미 graceful하게 없는 상태를 견디도록 짜여 있어서, 그냥 없어도 앱이 정상 기동함(`/health`의 `redis: down`만 표시). 미디어 업로드(`POST /media/*`)만 실제 호출하면 실패함 — 이번 배포 범위 밖이라 의도된 상태.
+S3 관련 env는 **의도적으로 아예 안 넣음** — `s3.service.ts`(빈 자격증명으로도 생성자가 안 죽음)가 이미 graceful하게 없는 상태를 견디도록 짜여 있어서, 그냥 없어도 앱이 정상 기동함. 미디어 업로드(`POST /media/*`)만 실제 호출하면 실패함 — 이번 배포 범위 밖이라 의도된 상태. Redis 는 AI-SRV-005(2026-08-03)로 배포 완료(`docker-compose.prod.yml` 의 `redis` 서비스) — `/health` 의 `redis: up`.
+
+---
+
+## 2-1. 환경 프로파일 (AI-SRV-001)
+
+> 완료기준: "각 환경이 독립적으로 실행되고 데이터와 설정이 분리된다." 공모전 MVP 규모라 **상시로 떠
+> 있는 별도 스테이징 서버는 만들지 않는다** — 대신 설정(.env) 기반으로 3개 프로파일을 정의하고,
+> staging 은 "필요할 때 띄웠다 내리는 배포 타깃"으로만 존재한다(추가 인프라 비용 없음).
+
+| 프로파일 | `APP_ENV` | 용도 | 인프라 |
+| --- | --- | --- | --- |
+| **local** | `local`(기본값) | 개발자 로컬 머신 | PGlite(`npm run db:dev`) + s3rver, `.env` |
+| **staging** | `staging` | 배포 전 검증(필요할 때만 기동) | `docker-compose.staging.yml` + `.env.staging`, 별도 DB/컨테이너(운영과 이름 안 겹침) |
+| **production** | `production` | 실서비스(EC2 상시 기동) | `docker-compose.prod.yml` + `.env`(운영 서버의 기존 파일명 그대로 유지 — 아래 참고) |
+
+**① 환경 분리 메커니즘**: `src/config/app-env.ts`(`resolveAppEnv()`)가 `process.env.APP_ENV` 를 읽어
+3개 값 중 하나로 정규화(모르는 값/미설정은 안전하게 `local`). `src/config/load-env.ts` 가 부팅 최초
+시점에 `.env.{APP_ENV}` 를 먼저 읽고 기존 `.env` 로 폴백(하위호환) — `main.ts` 와 `scripts/*.ts` 전부
+이 모듈을 통해서만 env 를 로드한다. `/health` 응답에 `appEnv` 필드로 지금 뜬 프로세스가 어느
+프로파일인지 바로 확인 가능.
+
+**② DB·키 분리**: 프로파일마다 별도 `DATABASE_URL`(다른 DB 인스턴스 또는 최소 스키마), 별도
+`JWT_SECRET`, 가능하면 별도 외부 API 키를 쓴다 — `.env.example` 하나를 세 프로파일에 복사해서
+값만 바꿔 쓰는 구조(`.env.local`/`.env.staging`/`.env.production`). **단, 운영(EC2) 서버는 이미
+`.env` 라는 파일명으로 굳어져 있고, docker compose 자체의 `${POSTGRES_PASSWORD}` 치환도 그 이름을
+자동으로 찾기 때문에 지금 파일명을 그대로 유지**하고 안에 `APP_ENV=production` 한 줄만 추가했다
+(파일명을 `.env.production` 으로 바꾸면 compose 변수치환이 깨짐 — 실익 없는 위험이라 안 바꿈).
+staging 은 새로 만드는 것이라 처음부터 `.env.staging` + `--env-file` 명시 지정으로 운영과 헷갈릴
+여지를 없앴다(아래 "스테이징 실행" 참고).
+
+**③ 테스트 데이터 운영 유입 차단**: `scripts/lib/guard-not-production.ts`(`assertNotProduction()`)를
+시드(`regions:seed`)·QA 하네스(`course:*`)·검증(`*:verify`) 스크립트 전부가 시작 직후(DB 접근 전)
+호출 — `APP_ENV=production` 이면 즉시 `process.exit(1)`. 운영 컨테이너는 `docker-compose.prod.yml`
+이 `APP_ENV: production` 을 직접 고정하므로, `.env` 에 그 줄이 빠져 있어도 가드가 뚫리지 않는다
+(이중 안전장치).
+
+**④ 로그 레벨**: `src/config/app-env.ts` 의 `logLevelsFor()` — `production` 은 `error/warn/log` 만,
+`local`/`staging` 은 `debug` 까지 추가로 켠다(`main.ts` 가 `NestFactory.create` 의 `logger` 옵션으로
+바로 넘김). 배포 정책(운영은 이 문서 §2 rsync+compose 절차, staging 은 아래 절차)도 이 문서가
+단일 기준.
+
+**스테이징 실행** (필요할 때만, 상시 기동 아님):
+```bash
+# EC2 등 배포 대상에서(로컬에서도 가능) — .env.staging 을 미리 채워둔 뒤
+docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
+# 확인 후 정리(볼륨까지 지우려면 -v 추가)
+docker compose -f docker-compose.staging.yml down
+```
+운영과 같은 호스트에서 나란히 띄워도 컨테이너 이름(`triplog-staging-*`)·포트(3101)·볼륨이 전부
+분리돼 있어 충돌하지 않는다. **AI-SRV-017(CI/CD 배포 단계 분리)에서 이 프로파일을 "배포 파이프라인이
+먼저 올리고 검증한 뒤 production 으로 승격"하는 타깃으로 그대로 재사용할 계획.**
 
 ---
 
