@@ -2,7 +2,7 @@
 
 > 기준일: 2026-07-31 · 이 문서가 "지금까지 완료된 것 / 다음에 할 것"의 단일 기준이다.
 > 태스크를 새로 진행할 때는 **여기부터 갱신**한다. 세부 구현 이력은 [05_BUILD_PROGRESS.md](./05_BUILD_PROGRESS.md), 사람이 해야 할 액션은 [07_NEXT_STEPS.md](./07_NEXT_STEPS.md) 참고.
-> 동기화 상태: git(`origin/main`) = 로컬 = EC2(`43.201.230.238` / `dam-gil.duckdns.org`) — 코드 기준 완전 일치(2026-08-03 확인, AI-SRV-017 CI/CD 반영 — `prisma db push`→`migrate` 운영 DB 베이스라인 완료(`migrate deploy` pending 0 실측), 배포 스크립트(`scripts/deploy/deploy.sh`) 롤백까지 격리된 임시 환경에서 실측 검증. **GitHub Actions 파이프라인은 리포에 커밋됐지만 아직 `EC2_SSH_PRIVATE_KEY`/`EC2_HOST`/`EC2_USER`/`TOUR_API_KEY`/`KAKAO_REST_KEY` GitHub Secrets 등록 전이라 실제 자동배포는 미실행 상태** — 08_DEPLOYMENT.md §7-4 참고, 등록 후 첫 실행 확인 필요).
+> 동기화 상태: git(`origin/main`) = 로컬 = EC2(`43.201.230.238` / `dam-gil.duckdns.org`) — 코드 기준 완전 일치(2026-08-03 확인). AI-SRV-017 CI/CD 반영 — `prisma db push`→`migrate` 운영 DB 베이스라인 완료(`migrate deploy` pending 0 실측), 배포 스크립트(`scripts/deploy/deploy.sh`) 롤백까지 격리된 임시 환경에서 실측 검증 + **Swagger 보강분 배포로 실제 운영 첫 사용(수동 트리거, `manual-swagger-*` 태그) — 빌드→마이그레이션→교체→헬스체크 전부 정상 통과 실측**. **GitHub Actions 파이프라인은 리포에 커밋됐지만 아직 `EC2_SSH_PRIVATE_KEY`/`EC2_HOST`/`EC2_USER`/`TOUR_API_KEY`/`KAKAO_REST_KEY` GitHub Secrets 등록 전이라 실제 자동배포(push→CI 트리거)는 미실행 상태** — 08_DEPLOYMENT.md §7-4 참고, 등록 후 첫 자동실행 확인 필요.
 > **2026-07-31 Notion 완료기준 대조 검증** 수행 — 아래 각 태스크에 ✅검증완료/⚠️갭있음 반영, 하단 [갭 후속 목록](#갭-후속-목록-우선순위별-2026-07-31-검증) 참고. 코드 변경 없음(검증·문서화만).
 
 ---
@@ -27,6 +27,7 @@
 | **카카오 로그인·Local 연동** | `POST /auth/kakao`(에러 경로 검증 완료, 실토큰 e2e는 미완료 — 아래 참고) + 카카오 Local 카페·맛집 개인화 레인(`kakao-local.service.ts`), 2026-07-29 |
 | **QA Tier-1 버그픽스** | mustInclude/liked 오매칭(`5321564`) · 역사 랜드마크 오분류(`bfe796c`) · 다일차 레인 균형+유사상품군 dedup(`62ae7d9`) · 시나리오 스냅샷 갱신(`d50eee9`) — 4건 모두 EC2 라이브 스모크 검증 완료(2026-07-31: 첨성대→역사문화, 해운대해수욕장 mustInclude 정확 매칭 확인) |
 | **배포/백업/복원** | EC2 Docker Compose 배포 + 일일 PostgreSQL 백업(S3, IAM 역할) + 복원 리허설 완료 — [08_DEPLOYMENT.md](./08_DEPLOYMENT.md). **단, 복원 리허설은 1회성 — [갭#7](#갭-후속-목록-우선순위별-2026-07-31-검증) 참고** |
+| **프론트 핸드오프 준비**(2026-08-03) | **Swagger 완전성**: `/docs-json` 대조 결과 57개 엔드포인트 = 실제 매핑 라우트 57개(누락 0, logout/refresh/agreements/updateMe/jobStatus 등 최근 추가분 포함) — 이 부분은 이미 충족돼 있었음. 대신 응답 스키마가 39/57 완전 공백+18/57 빈 `{type:object}`(전 컨트롤러 @ApiOperation·@ApiResponse 0개)였던 걸 발견해서 핵심 제품 표면(auth/users/agreements/places/festivals/feed/social/recommend/courses/trips)에 응답 DTO 38개 신설+연결, media/moderation/meta 는 요약만 — `openapi-typescript` 로 실제 생성해 응답 타입이 채워짐을 확인(예: 코스 작업 상태의 `state` 가 실제 유니온 타입으로 나옴). Bearer 인증(Authorize 버튼)은 기존에 이미 정상 설정. 코드 동작 변경 없음(데코레이터·DTO 추가만), `scripts/deploy/deploy.sh` 로 실제 운영 배포까지 완료(EC2 `/docs-json` 실측 동일). **테스트 계정**: `POST /auth/signup`(운영 URL)으로 일반 계정 1개 발급, 로그인→`/users/me`→refresh e2e 성공 확인(신규 데이터 없이 빈 계정 — 프론트가 직접 채우도록). 계정 정보는 git 미커밋, 대화로 별도 전달. |
 
 ---
 
