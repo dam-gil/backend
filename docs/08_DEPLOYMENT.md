@@ -48,6 +48,17 @@ EC2 (~/triplog-backend/)
     'cd ~/triplog-backend && sudo bash scripts/deploy/deploy.sh manual-$(date +%s)'
   ```
   (`scripts/deploy/deploy.sh` 가 빌드→마이그레이션→교체→헬스체크→실패 시 자동 롤백까지 다 함 — CI 가 SSH 로 호출하는 것과 동일한 스크립트.)
+- **⚠️ `.env`만 바꾸고(코드 변경 없이) 컨테이너만 재기동하고 싶을 때, `DEPLOY_TAG` 없이 그냥
+  `docker compose up -d app` 를 실행하면 안 됨** — `image: triplog-backend-app:${DEPLOY_TAG:-latest}`
+  라 `latest` 로 조용히 폴백되는데, `latest` 는 AI-SRV-017 롤백 태깅 체계 도입 이후로 갱신된 적이 없어
+  옛날 이미지(2026-08-04 카카오 OAuth 라우트 도입 전, 실측: 전체 라우트 404)로 떨어짐. 반드시
+  `.last_good_tag` 값을 읽어서 명시:
+  ```bash
+  GOOD_TAG=$(ssh ... 'cat ~/triplog-backend/.last_good_tag')
+  ssh ... "cd ~/triplog-backend && sudo DEPLOY_TAG=$GOOD_TAG docker compose -f docker-compose.prod.yml up -d app"
+  ```
+  (이미지 재사용이라 재빌드 없이 수 초 내 재기동 — `.env` 는 `env_file:` 로 컨테이너 시작 시점에
+  다시 읽히므로 이걸로 충분, `deploy.sh` 를 다시 돌릴 필요 없음.)
 - 스키마 변경: **`prisma migrate deploy`**(AI-SRV-017 로 `db push` 에서 전환 완료, §7-2 참고) — 배포
   스크립트가 매번 자동 실행. 로컬에서 스키마를 바꾸면 `npx prisma migrate dev --name <설명>` 으로
   마이그레이션 파일을 만들어 커밋하면 됨(`migrate dev` 는 로컬 전용, 운영엔 `migrate deploy` 만 씀).
