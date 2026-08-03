@@ -1,9 +1,11 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { AddTripItemDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
 import { TripsService } from './trips.service';
+import { DeletedResponseDto } from '../../common/dto/deleted-response.dto';
+import { AddTripItemResponseDto, TripDto, TripTimelineResponseDto } from './dto/trip-response.dto';
 
 // 실제 경로: /api/v1/trips ...  (모두 인증 필요)
 @ApiTags('trips')
@@ -13,41 +15,58 @@ import { TripsService } from './trips.service';
 export class TripsController {
   constructor(private readonly trips: TripsService) {}
 
+  @ApiOperation({ summary: '여행 시작(visibility=public 이면 즉시 공개 피드에 노출)' })
+  @ApiResponse({ status: 201, type: TripDto })
   @Post()
   create(@CurrentUser() u: AuthUser, @Body() dto: CreateTripDto) {
     return this.trips.create(u.id, dto);
   }
 
+  @ApiOperation({ summary: '내 여행 목록(최근 시작순)' })
+  @ApiResponse({ status: 200, type: [TripDto] })
   @Get()
   list(@CurrentUser() u: AuthUser) {
     return this.trips.list(u.id);
   }
 
+  @ApiOperation({ summary: '여행 타임라인(여행 정보 + 기록 목록, 촬영시각순)' })
+  @ApiResponse({ status: 200, type: TripTimelineResponseDto })
+  @ApiResponse({ status: 404, description: '없는 여행이거나 다른 사용자의 여행' })
   @Get(':id')
   timeline(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.trips.timeline(u.id, BigInt(id));
   }
 
+  @ApiOperation({ summary: '여행 종료(endedAt 기록)' })
+  @ApiResponse({ status: 200, type: TripDto })
   @Patch(':id/end')
   end(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.trips.end(u.id, BigInt(id));
   }
 
+  @ApiOperation({ summary: '여행 정보 수정(제목·공개범위)' })
+  @ApiResponse({ status: 200, type: TripDto })
   @Put(':id')
   update(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateTripDto) {
     return this.trips.update(u.id, BigInt(id), dto);
   }
 
+  @ApiOperation({ summary: '여행 삭제(기록도 함께 삭제)' })
+  @ApiResponse({ status: 200, type: DeletedResponseDto })
   @Delete(':id')
   remove(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.trips.remove(u.id, BigInt(id));
   }
 
+  @ApiOperation({ summary: '여행 기록 추가(사진/영상 메타 — lat/lng 있으면 500m 내 장소 자동매칭)' })
+  @ApiResponse({ status: 201, type: AddTripItemResponseDto })
   @Post(':id/items')
   addItem(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: AddTripItemDto) {
     return this.trips.addItem(u.id, BigInt(id), dto);
   }
 
+  @ApiOperation({ summary: '여행 기록 삭제(위치정보 포함 삭제)' })
+  @ApiResponse({ status: 200, type: DeletedResponseDto })
   @Delete(':id/items/:itemId')
   removeItem(
     @CurrentUser() u: AuthUser,

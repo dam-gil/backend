@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { CreateUploadDto } from './dto/media.dto';
@@ -13,16 +13,19 @@ import { MediaService } from './media.service';
 export class MediaController {
   constructor(private readonly media: MediaService) {}
 
+  @ApiOperation({ summary: 'S3 presigned 업로드 URL 발급(직접 업로드용)' })
   @Post('upload-url')
   createUploadUrl(@CurrentUser() u: AuthUser, @Body() dto: CreateUploadDto) {
     return this.media.createUploadUrl(u.id, dto);
   }
 
+  @ApiOperation({ summary: '업로드 완료 통보 — 인코딩/썸네일 파이프라인 트리거' })
   @Post(':id/complete')
   complete(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.media.complete(u.id, BigInt(id));
   }
 
+  @ApiOperation({ summary: '미디어 상태/URL 조회(pending/encoding/ready/failed)' })
   @Get(':id')
   get(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.media.get(u.id, BigInt(id));

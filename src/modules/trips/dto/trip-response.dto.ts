@@ -1,0 +1,44 @@
+import { ApiProperty } from '@nestjs/swagger';
+
+export class TripDto {
+  @ApiProperty({ example: '1' }) id!: string;
+  @ApiProperty({ example: '1' }) userId!: string;
+  @ApiProperty({ nullable: true }) title!: string | null;
+  @ApiProperty() startedAt!: string;
+  @ApiProperty({ nullable: true }) endedAt!: string | null;
+  @ApiProperty({ example: 'private', description: 'private | public' }) visibility!: string;
+  @ApiProperty({ nullable: true }) areaCode!: number | null;
+  @ApiProperty({ nullable: true, example: null }) coverMediaId!: string | null;
+  @ApiProperty({ nullable: true }) publishedAt!: string | null;
+  @ApiProperty() likeCount!: number;
+  @ApiProperty() commentCount!: number;
+  @ApiProperty() createdAt!: string;
+}
+
+export class TripItemDto {
+  @ApiProperty({ example: '1' }) id!: string;
+  @ApiProperty({ example: '1' }) tripId!: string;
+  @ApiProperty({ example: 'photo', description: 'photo | video' }) kind!: string;
+  @ApiProperty() capturedAt!: string;
+  @ApiProperty({ nullable: true }) lat!: number | null;
+  @ApiProperty({ nullable: true }) lng!: number | null;
+  @ApiProperty({ nullable: true }) note!: string | null;
+  @ApiProperty({ nullable: true, description: '좌표 기반 자동 매칭된 TourAPI 장소 contentId' }) placeContentId!: string | null;
+  @ApiProperty() createdAt!: string;
+}
+
+export class TripTimelineResponseDto extends TripDto {
+  @ApiProperty({ type: [TripItemDto] })
+  items!: TripItemDto[];
+}
+
+export class MatchedPlaceDto {
+  @ApiProperty() contentId!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty({ description: '기록 좌표로부터의 거리(m)' }) dist!: string;
+}
+
+export class AddTripItemResponseDto extends TripItemDto {
+  @ApiProperty({ type: MatchedPlaceDto, nullable: true, description: 'lat/lng 로 500m 내 자동 매칭된 장소(없으면 null)' })
+  matchedPlace!: MatchedPlaceDto | null;
+}
