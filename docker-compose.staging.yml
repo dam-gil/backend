@@ -1,0 +1,59 @@
+# AI-SRV-001 — staging 은 "상시 서버"가 아니라 "배포 가능한 프로파일". 이 파일은 그 자체로는 아무
+# 비용도 안 든다(그냥 파일) — 필요할 때만 임시로 띄웠다가 확인 후 내리는 용도(AI-SRV-017 CI/CD 배포
+# 단계 분리에서 이 프로파일을 배포 타깃으로 그대로 재사용할 예정).
+#
+# docker-compose.prod.yml 과 이미지/구조는 동일(같은 Dockerfile) — 운영과 최대한 같은 조건으로
+# 검증하기 위해서다. 다른 점: 별도 DB/컨테이너 이름(운영과 같은 호스트에서 나란히 띄워도 절대
+# 안 겹치게) + .env.staging(운영과 분리된 DB·키) + APP_ENV=staging.
+#
+# 실행: docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
+#   (운영과 달리 --env-file 을 명시 지정 — docker compose 는 기본으로 .env 만 자동으로 읽어서,
+#    실수로 운영 .env 를 집어먹는 사고를 막으려면 매번 명시하는 쪽이 안전함)
+# 종료: docker compose -f docker-compose.staging.yml down        (컨테이너만 정리, 볼륨은 남음)
+#      docker compose -f docker-compose.staging.yml down -v      (DB 볼륨까지 완전 정리 — 다음 실행은 새 DB)
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: triplog-staging-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: triplog
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: triplog
+    volumes:
+      - staging_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U triplog"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: triplog-staging-redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    container_name: triplog-staging-app
+    restart: unless-stopped
+    env_file: .env.staging
+    environment:
+      NODE_ENV: production # 운영과 동일 성능 특성으로 검증하려는 의도(APP_ENV 로 프로파일만 구분)
+      APP_ENV: staging
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "127.0.0.1:3101:3100" # 운영(3100)과 안 겹치게 — 같은 호스트에서 나란히 띄워도 충돌 없음
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  staging_pgdata:

@@ -38,9 +38,14 @@ services:
   app:
     build: .
     restart: unless-stopped
-    env_file: .env
+    env_file: .env # 이 서버(EC2)에서 운영 시크릿 파일명은 그대로 .env 유지(docker compose 자체의
+    # ${POSTGRES_PASSWORD} 치환도 같은 이름의 .env 를 자동으로 읽어서 씀 — 여기서 파일명을
+    # .env.production 으로 바꾸면 그 치환이 깨짐). 대신 안에 APP_ENV=production 한 줄을 추가해서
+    # "이 .env 가 어느 프로파일인지"를 명시(AI-SRV-001) — docker-compose.staging.yml 은 반대로
+    # .env.staging 을 쓰는 게(운영과 안 헷갈리게) 더 중요해서 --env-file 플래그로 명시 지정한다.
     environment:
       NODE_ENV: production
+      APP_ENV: production # AI-SRV-001 — .env 에도 넣어두지만 여기서 한 번 더 고정(가드가 절대 안 새게)
       REDIS_URL: redis://redis:6379
     ports:
       - "127.0.0.1:3100:3100" # 호스트 루프백에만 바인딩 — Caddy 가 프록시, 외부에 직접 노출 안 함
