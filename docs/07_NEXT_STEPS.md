@@ -22,12 +22,13 @@
 
 ### A-3. 결정이 필요한 것 (내가 방향 정해야 함)
 - [x] **배포 방식** — ✅ 완료(2026-07-28): AWS EC2 단일 인스턴스(Docker Compose, 앱+PostgreSQL) 배포. 공용 URL `http://43.201.230.238`, 상세는 [08_DEPLOYMENT.md](./08_DEPLOYMENT.md).
-- [ ] **카카오 로그인 실토큰 e2e — 🚦 출시 전 필수 검증 게이트(2026-08-04 구현 완료, 실브라우저 검증 대기)**: 프론트 없이도 끝까지 검증할 수 있게 서버 OAuth(authorization code) 흐름 추가 — `GET /auth/kakao/login` → 카카오 로그인·동의 → `GET /auth/kakao/callback` 이 code 를 토큰으로 교환해 JWT 발급(기존 `POST /auth/kakao` 토큰 방식과 find-or-create 로직 공유, 상세는 [08_DEPLOYMENT.md §3-1](./08_DEPLOYMENT.md)). **남은 건 사용자의 카카오 콘솔 설정 + 실제 브라우저 로그인 1회뿐**:
-  1. developers.kakao.com → 내 애플리케이션 → 기존 앱 선택 → "카카오 로그인" 활성화 확인.
-  2. 같은 화면 "Redirect URI 등록" → `https://dam-gil.duckdns.org/api/v1/auth/kakao/callback` 추가.
-  3. "카카오 로그인 > 보안" → Client Secret 코드 생성 → 값을 알려주면 서버 `.env`(`KAKAO_CLIENT_SECRET`)에 반영(git 미포함, "사용함" 활성화 여부는 아무거나 무방 — 코드가 둘 다 처리).
-  4. "동의항목"에서 닉네임(profile_nickname) 항목이 켜져 있는지 확인.
-  5. 위 설정 후 `https://dam-gil.duckdns.org/api/v1/auth/kakao/login?terms=true&privacy=true&age14=true` 를 브라우저로 직접 방문 → 카카오 로그인·동의 → JWT 확인, 그걸로 Swagger Authorize→`/users/me` 확인, 같은 URL 재방문(파라미터 없이)으로 재로그인 매칭 확인, 로그아웃/계정삭제까지 정상인지 확인. **이 항목을 건너뛰고 출시하지 말 것.**
+- [x] **카카오 로그인 실토큰 e2e — ✅ 완료(2026-08-04)**: 서버 OAuth(authorization code) 흐름(`GET /auth/kakao/login`→`callback`, [08_DEPLOYMENT.md §3-1](./08_DEPLOYMENT.md))으로 프론트 없이 실제 브라우저 로그인까지 전부 검증:
+  - 실 브라우저 로그인 성공 → JWT 발급(user id 10, 카카오 providerId 5021850434, 닉네임 실제 카카오 프로필 반영).
+  - **재로그인 매칭**: 같은 계정으로 재방문해도 DB에 duplicate row 없이 동일 user id 10 로 정확히 매칭됨(실측 확인).
+  - **로그아웃**: `tokenVersion` 증가 확인, 로그아웃 전 발급된 refresh 토큰으로 재발급 시도 시 `401 TOKEN_REVOKED` 확인.
+  - **계정삭제 purge**: `DELETE /users/me` → user row 는 tombstone(email/nickname 비식별화, `status=deleted`, `provider`/`providerId` 는 보존 — 이후 같은 카카오 계정 재로그인 시도 시 `ACCOUNT_DELETED` 로 정확히 거부되게 하기 위함), `user_agreements`/`user_profiles` 완전 purge(0건) 확인 — 이메일 가입 계정과 동일한 삭제 경로.
+  - **agreements 이력**: 신규가입 시 `terms`/`privacy`/`age14` 전부 `agreed=true` 로 기록됨을 실측 확인.
+  - 요청 로그 사각지대 의심(콜백이 로그에 안 잡히는 것처럼 보였던 건)도 실제로는 없음 — 사용자가 카카오 로그인·동의 화면을 넘어가는 데 걸린 시간(로그 확인 시점보다 카카오 완료가 늦었을 뿐) 때문이었음을 타임스탬프로 확인, `RequestLoggerMiddleware`(전역, 예외 없음)가 콜백 요청도 다른 라우트와 동일하게 정상 기록함.
 - [ ] **프론트엔드** — 별도 담당/프레임워크. 백엔드 API 계약은 Swagger `/docs` 로 그대로 넘기면 됨.
 
 ---
@@ -94,6 +95,6 @@ API 옆 **자물쇠 🔒** 아이콘 = 로그인 필요. 아래로 열 수 있�
 ---
 
 ## D. 한 줄 정리
-1. **카카오 키 입력·제품 활성화(A-1)** — ✅ 완료, 남은 필수 액션은 A-3 게이트(카카오 로그인 실토큰 e2e, 프론트 연동 시점)뿐.
+1. **카카오 키 입력·제품 활성화(A-1)** — ✅ 완료. **A-3 게이트(카카오 로그인 실토큰 e2e)도 2026-08-04 ✅ 완료** — 남은 A-3 항목은 프론트엔드 자체 연동뿐.
 2. 그 다음 원하는 개발은 Claude에게 요청(B).
 3. 확인·시연은 **Swagger `/docs`** 에서 login→Authorize→Execute.
