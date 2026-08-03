@@ -12,6 +12,9 @@ WORKDIR /app
 RUN apt-get update -y && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json ./
+# redis-memory-server(로컬 검증 스크립트 전용 devDependency)의 postinstall 이 이미지 빌드 때마다
+# redis-server 바이너리를 새로 받으려 드는 걸 방지 — 프로덕션 컨테이너에선 안 쓰임(AI-SRV-005).
+ENV REDISMS_DISABLE_POSTINSTALL=1
 RUN npm ci
 
 COPY . .
