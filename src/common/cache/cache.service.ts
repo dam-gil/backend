@@ -46,6 +46,20 @@ export class CacheService {
   }
 
   /**
+   * 1회용 토큰(예: OAuth state) 조회+즉시삭제(GETDEL, 원자적) — 재전송/재사용 방지.
+   * Redis 미기동 시 null(그 요청은 "만료/무효"로 처리 — state 검증이 필수인 흐름에서만 쓸 것).
+   */
+  async takeOnce<T>(key: string): Promise<T | null> {
+    try {
+      if (!(await this.ready())) return null;
+      const v = await this.redis.client.getdel(key);
+      return v ? (JSON.parse(v) as T) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * 실호출 1건 소비를 기록하고 한도 초과 여부 반환.
    * Redis 미기동 시엔 항상 허용(가드 비활성) — 개발 편의.
    */
