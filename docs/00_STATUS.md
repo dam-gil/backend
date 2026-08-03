@@ -2,7 +2,7 @@
 
 > 기준일: 2026-07-31 · 이 문서가 "지금까지 완료된 것 / 다음에 할 것"의 단일 기준이다.
 > 태스크를 새로 진행할 때는 **여기부터 갱신**한다. 세부 구현 이력은 [05_BUILD_PROGRESS.md](./05_BUILD_PROGRESS.md), 사람이 해야 할 액션은 [07_NEXT_STEPS.md](./07_NEXT_STEPS.md) 참고.
-> 동기화 상태: git(`origin/main`) = 로컬 = EC2(`43.201.230.238` / `dam-gil.duckdns.org`) — 코드 기준 완전 일치(2026-08-03 확인). AI-SRV-017 CI/CD 반영 — `prisma db push`→`migrate` 운영 DB 베이스라인 완료(`migrate deploy` pending 0 실측), 배포 스크립트(`scripts/deploy/deploy.sh`) 롤백까지 격리된 임시 환경에서 실측 검증 + **Swagger 보강분 배포로 실제 운영 첫 사용(수동 트리거, `manual-swagger-*` 태그) — 빌드→마이그레이션→교체→헬스체크 전부 정상 통과 실측**. **GitHub Actions 파이프라인은 리포에 커밋됐지만 아직 `EC2_SSH_PRIVATE_KEY`/`EC2_HOST`/`EC2_USER`/`TOUR_API_KEY`/`KAKAO_REST_KEY` GitHub Secrets 등록 전이라 실제 자동배포(push→CI 트리거)는 미실행 상태** — 08_DEPLOYMENT.md §7-4 참고, 등록 후 첫 자동실행 확인 필요.
+> 동기화 상태: git(`origin/main`) = 로컬 = EC2(`43.201.230.238` / `dam-gil.duckdns.org`) — 코드 기준 완전 일치(2026-08-04 확인). 카카오 서버 OAuth 흐름(`GET /auth/kakao/login`·`callback`) 배포 완료(`manual-kakao-oauth-*` 태그, deploy.sh 로 정상 통과) — `KAKAO_CLIENT_SECRET`/`KAKAO_REDIRECT_URI` 는 아직 운영 `.env` 에 없어서 `/auth/kakao/login` 이 지금은 400 CONFIG 를 반환(의도된 graceful 상태, 기존 기능 무영향) — 사용자가 카카오 콘솔 설정 후 값을 주면 `.env` 반영+재기동 예정(07_NEXT_STEPS A-3). AI-SRV-017 CI/CD: `prisma db push`→`migrate` 운영 DB 베이스라인 완료, 배포 스크립트 롤백까지 격리 환경에서 실측 검증. **GitHub Actions 파이프라인은 리포에 커밋됐지만 아직 `EC2_SSH_PRIVATE_KEY`/`EC2_HOST`/`EC2_USER`/`TOUR_API_KEY`/`KAKAO_REST_KEY` GitHub Secrets 등록 전이라 실제 자동배포(push→CI 트리거)는 미실행 상태** — 08_DEPLOYMENT.md §7-4 참고.
 > **2026-07-31 Notion 완료기준 대조 검증** 수행 — 아래 각 태스크에 ✅검증완료/⚠️갭있음 반영, 하단 [갭 후속 목록](#갭-후속-목록-우선순위별-2026-07-31-검증) 참고. 코드 변경 없음(검증·문서화만).
 
 ---
