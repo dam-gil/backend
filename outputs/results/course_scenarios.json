@@ -1,6 +1,6 @@
 {
   "_comment": "생성 산출물(자동 재생성됨)이지만 코드 없이 검수 가능하도록 커밋하는 스냅샷 — npm run course:scenarios 로 갱신. course = 실제 조립된 코스(day/order/lane/category/moods/reason 포함, Stage0~5 전체 실행), ranking = 후보 전체 평탄 점수 목록(회귀·세부비교용).",
-  "generatedAt": "2026-07-29T12:40:58.218Z",
+  "generatedAt": "2026-08-03T05:27:42.087Z",
   "results": [
     {
       "id": "gyeongbuk-nature-history",
@@ -167,7 +167,8 @@
             "reason": "취향(자연)과 잘 맞아요, 선호 분위기(조용한·자연친화)와 비슷해요"
           }
         ],
-        "days": 1
+        "days": 1,
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -916,8 +917,8 @@
       },
       "likedInfo": null,
       "kakaoAnchorUsed": {
-        "lat": 33.37927685748612,
-        "lng": 126.52381889436111
+        "lat": 33.37916450233334,
+        "lng": 126.51753981172224
       },
       "kakaoCandidateCount": 30,
       "candidateCount": 66,
@@ -1047,7 +1048,8 @@
           }
         ],
         "days": 1,
-        "notice": "이 지역은 아직 여행 기록이 적어요. 성격이 비슷한 지역(areaCode=6, 유사도 0.92) 코스를 참고해보세요."
+        "notice": "이 지역은 아직 여행 기록이 적어요. 성격이 비슷한 지역(areaCode=6, 유사도 0.92) 코스를 참고해보세요.",
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -1186,12 +1188,42 @@
           "lane": "food*",
           "category": "힐링",
           "moods": [],
+          "title": "신비식당",
+          "contentId": "kakao_26841855",
+          "source": "kakao"
+        },
+        {
+          "rank": 15,
+          "score": 0.69,
+          "lane": "food*",
+          "category": "힐링",
+          "moods": [],
+          "title": "도깨비갈비찜",
+          "contentId": "kakao_1547677493",
+          "source": "kakao"
+        },
+        {
+          "rank": 16,
+          "score": 0.69,
+          "lane": "food*",
+          "category": "힐링",
+          "moods": [],
           "title": "516점빵",
           "contentId": "kakao_89823638",
           "source": "kakao"
         },
         {
-          "rank": 15,
+          "rank": 17,
+          "score": 0.69,
+          "lane": "food*",
+          "category": "힐링",
+          "moods": [],
+          "title": "라산샤퀴테리",
+          "contentId": "kakao_1351448095",
+          "source": "kakao"
+        },
+        {
+          "rank": 18,
           "score": 0.69,
           "lane": "food*",
           "category": "힐링",
@@ -1201,7 +1233,37 @@
           "source": "kakao"
         },
         {
-          "rank": 16,
+          "rank": 19,
+          "score": 0.69,
+          "lane": "food*",
+          "category": "힐링",
+          "moods": [],
+          "title": "말이랑흑도새기랑 본점",
+          "contentId": "kakao_8305425",
+          "source": "kakao"
+        },
+        {
+          "rank": 20,
+          "score": 0.69,
+          "lane": "food*",
+          "category": "힐링",
+          "moods": [],
+          "title": "고씨네고기연구소",
+          "contentId": "kakao_1461136392",
+          "source": "kakao"
+        },
+        {
+          "rank": 21,
+          "score": 0.69,
+          "lane": "food*",
+          "category": "힐링",
+          "moods": [],
+          "title": "황금손가락",
+          "contentId": "kakao_20315151",
+          "source": "kakao"
+        },
+        {
+          "rank": 22,
           "score": 0.69,
           "lane": "food*",
           "category": "힐링",
@@ -1211,7 +1273,7 @@
           "source": "kakao"
         },
         {
-          "rank": 17,
+          "rank": 23,
           "score": 0.69,
           "lane": "food*",
           "category": "힐링",
@@ -1221,73 +1283,13 @@
           "source": "kakao"
         },
         {
-          "rank": 18,
+          "rank": 24,
           "score": 0.69,
           "lane": "food*",
           "category": "힐링",
           "moods": [],
           "title": "봉수아피자 제주아라점",
           "contentId": "kakao_525832872",
-          "source": "kakao"
-        },
-        {
-          "rank": 19,
-          "score": 0.69,
-          "lane": "food*",
-          "category": "힐링",
-          "moods": [],
-          "title": "와랑와랑",
-          "contentId": "kakao_26460917",
-          "source": "kakao"
-        },
-        {
-          "rank": 20,
-          "score": 0.69,
-          "lane": "food*",
-          "category": "힐링",
-          "moods": [],
-          "title": "우향 2호점",
-          "contentId": "kakao_917821836",
-          "source": "kakao"
-        },
-        {
-          "rank": 21,
-          "score": 0.69,
-          "lane": "food*",
-          "category": "힐링",
-          "moods": [],
-          "title": "푸라닭치킨 제주대점",
-          "contentId": "kakao_1502959810",
-          "source": "kakao"
-        },
-        {
-          "rank": 22,
-          "score": 0.69,
-          "lane": "food*",
-          "category": "힐링",
-          "moods": [],
-          "title": "얌샘김밥 제주대점",
-          "contentId": "kakao_589459381",
-          "source": "kakao"
-        },
-        {
-          "rank": 23,
-          "score": 0.69,
-          "lane": "food*",
-          "category": "힐링",
-          "moods": [],
-          "title": "아라주는엄마치킨",
-          "contentId": "kakao_20171821",
-          "source": "kakao"
-        },
-        {
-          "rank": 24,
-          "score": 0.69,
-          "lane": "food*",
-          "category": "힐링",
-          "moods": [],
-          "title": "맛을품은삼계탕",
-          "contentId": "kakao_160312386",
           "source": "kakao"
         },
         {
@@ -1406,24 +1408,12 @@
           "moods": [
             "조용한"
           ],
-          "title": "에이바우트 제대후문점",
-          "contentId": "kakao_2047740749",
-          "source": "kakao"
-        },
-        {
-          "rank": 35,
-          "score": 0.58,
-          "lane": "cafe*",
-          "category": "힐링",
-          "moods": [
-            "조용한"
-          ],
           "title": "카페사분의일",
           "contentId": "kakao_125680862",
           "source": "kakao"
         },
         {
-          "rank": 36,
+          "rank": 35,
           "score": 0.58,
           "lane": "cafe*",
           "category": "힐링",
@@ -1435,19 +1425,7 @@
           "source": "kakao"
         },
         {
-          "rank": 37,
-          "score": 0.58,
-          "lane": "cafe*",
-          "category": "힐링",
-          "moods": [
-            "조용한"
-          ],
-          "title": "카페봄봄 제주대후문점",
-          "contentId": "kakao_1919150917",
-          "source": "kakao"
-        },
-        {
-          "rank": 38,
+          "rank": 36,
           "score": 0.58,
           "lane": "cafe*",
           "category": "힐링",
@@ -1459,7 +1437,7 @@
           "source": "kakao"
         },
         {
-          "rank": 39,
+          "rank": 37,
           "score": 0.58,
           "lane": "cafe*",
           "category": "힐링",
@@ -1471,7 +1449,7 @@
           "source": "kakao"
         },
         {
-          "rank": 40,
+          "rank": 38,
           "score": 0.58,
           "lane": "cafe*",
           "category": "힐링",
@@ -1480,6 +1458,30 @@
           ],
           "title": "신드롬카페",
           "contentId": "kakao_703784003",
+          "source": "kakao"
+        },
+        {
+          "rank": 39,
+          "score": 0.58,
+          "lane": "cafe*",
+          "category": "힐링",
+          "moods": [
+            "조용한"
+          ],
+          "title": "담화헌",
+          "contentId": "kakao_26976153",
+          "source": "kakao"
+        },
+        {
+          "rank": 40,
+          "score": 0.58,
+          "lane": "cafe*",
+          "category": "힐링",
+          "moods": [
+            "조용한"
+          ],
+          "title": "바사그미",
+          "contentId": "kakao_1792241116",
           "source": "kakao"
         },
         {
@@ -1502,8 +1504,8 @@
           "moods": [
             "조용한"
           ],
-          "title": "바사그미",
-          "contentId": "kakao_1792241116",
+          "title": "델문도 제주도립미술관점",
+          "contentId": "kakao_2078031244",
           "source": "kakao"
         },
         {
@@ -1514,8 +1516,8 @@
           "moods": [
             "조용한"
           ],
-          "title": "델문도 제주도립미술관점",
-          "contentId": "kakao_2078031244",
+          "title": "팥팥",
+          "contentId": "kakao_1241822515",
           "source": "kakao"
         },
         {
@@ -1718,15 +1720,15 @@
         },
         {
           "rank": 62,
-          "score": 0.414,
+          "score": 0.47,
           "lane": "sight*",
           "category": "자연",
           "moods": [
             "조용한",
             "자연친화"
           ],
-          "title": "천지연폭포",
-          "contentId": "126438",
+          "title": "화순금모래해수욕장",
+          "contentId": "126443",
           "source": "tour"
         },
         {
@@ -1948,7 +1950,8 @@
             "reason": "취향(힐링)과 잘 맞아요, 목표 지역 안에 있어요"
           }
         ],
-        "days": 1
+        "days": 1,
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -2742,12 +2745,12 @@
             "reason": "목표 지역 안에 있어요"
           },
           {
-            "contentId": "kakao_119766406",
-            "title": "제이커피 경주첨성대점",
-            "addr1": "경북 경주시 첨성로 167",
+            "contentId": "kakao_127113175",
+            "title": "메가MGC커피 경주첨성대점",
+            "addr1": "경북 경주시 첨성로 161",
             "image": "",
-            "lat": 35.8358327239077,
-            "lng": 129.219161898713,
+            "lat": 35.8358408940525,
+            "lng": 129.218670821913,
             "day": 1,
             "order": 3,
             "pinned": false,
@@ -2819,7 +2822,8 @@
             "reason": "취향(액티비티)과 잘 맞아요, 목표 지역 안에 있어요"
           }
         ],
-        "days": 1
+        "days": 1,
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -3272,12 +3276,24 @@
           "moods": [
             "조용한"
           ],
+          "title": "메가MGC커피 경주첨성대점",
+          "contentId": "kakao_127113175",
+          "source": "kakao"
+        },
+        {
+          "rank": 43,
+          "score": 0.41,
+          "lane": "cafe*",
+          "category": "힐링",
+          "moods": [
+            "조용한"
+          ],
           "title": "제이커피 경주첨성대점",
           "contentId": "kakao_119766406",
           "source": "kakao"
         },
         {
-          "rank": 43,
+          "rank": 44,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3289,7 +3305,7 @@
           "source": "kakao"
         },
         {
-          "rank": 44,
+          "rank": 45,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3301,7 +3317,7 @@
           "source": "kakao"
         },
         {
-          "rank": 45,
+          "rank": 46,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3313,7 +3329,7 @@
           "source": "kakao"
         },
         {
-          "rank": 46,
+          "rank": 47,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3325,7 +3341,7 @@
           "source": "kakao"
         },
         {
-          "rank": 47,
+          "rank": 48,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3337,7 +3353,7 @@
           "source": "kakao"
         },
         {
-          "rank": 48,
+          "rank": 49,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3349,7 +3365,7 @@
           "source": "kakao"
         },
         {
-          "rank": 49,
+          "rank": 50,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3361,7 +3377,7 @@
           "source": "kakao"
         },
         {
-          "rank": 50,
+          "rank": 51,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3373,7 +3389,7 @@
           "source": "kakao"
         },
         {
-          "rank": 51,
+          "rank": 52,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3385,7 +3401,7 @@
           "source": "kakao"
         },
         {
-          "rank": 52,
+          "rank": 53,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3397,7 +3413,7 @@
           "source": "kakao"
         },
         {
-          "rank": 53,
+          "rank": 54,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3409,7 +3425,7 @@
           "source": "kakao"
         },
         {
-          "rank": 54,
+          "rank": 55,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3421,7 +3437,7 @@
           "source": "kakao"
         },
         {
-          "rank": 55,
+          "rank": 56,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -3430,18 +3446,6 @@
           ],
           "title": "카페솔",
           "contentId": "kakao_1447693948",
-          "source": "kakao"
-        },
-        {
-          "rank": 56,
-          "score": 0.41,
-          "lane": "cafe*",
-          "category": "힐링",
-          "moods": [
-            "조용한"
-          ],
-          "title": "비채보게트",
-          "contentId": "kakao_858171108",
           "source": "kakao"
         },
         {
@@ -3744,12 +3748,12 @@
             "reason": "목표 지역 안에 있어요"
           },
           {
-            "contentId": "kakao_119766406",
-            "title": "제이커피 경주첨성대점",
-            "addr1": "경북 경주시 첨성로 167",
+            "contentId": "kakao_127113175",
+            "title": "메가MGC커피 경주첨성대점",
+            "addr1": "경북 경주시 첨성로 161",
             "image": "",
-            "lat": 35.8358327239077,
-            "lng": 129.219161898713,
+            "lat": 35.8358408940525,
+            "lng": 129.218670821913,
             "day": 1,
             "order": 4,
             "pinned": false,
@@ -3770,12 +3774,12 @@
             "reason": "목표 지역 안에 있어요"
           },
           {
-            "contentId": "kakao_12458690",
-            "title": "마리오델모나코",
-            "addr1": "경북 경주시 첨성로 173",
+            "contentId": "kakao_119766406",
+            "title": "제이커피 경주첨성대점",
+            "addr1": "경북 경주시 첨성로 167",
             "image": "",
-            "lat": 35.835833804132,
-            "lng": 129.219688642456,
+            "lat": 35.8358327239077,
+            "lng": 129.219161898713,
             "day": 1,
             "order": 5,
             "pinned": false,
@@ -3796,7 +3800,8 @@
             "reason": "목표 지역 안에 있어요"
           }
         ],
-        "days": 1
+        "days": 1,
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -4249,12 +4254,24 @@
           "moods": [
             "조용한"
           ],
+          "title": "메가MGC커피 경주첨성대점",
+          "contentId": "kakao_127113175",
+          "source": "kakao"
+        },
+        {
+          "rank": 43,
+          "score": 0.41,
+          "lane": "cafe*",
+          "category": "힐링",
+          "moods": [
+            "조용한"
+          ],
           "title": "제이커피 경주첨성대점",
           "contentId": "kakao_119766406",
           "source": "kakao"
         },
         {
-          "rank": 43,
+          "rank": 44,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4266,7 +4283,7 @@
           "source": "kakao"
         },
         {
-          "rank": 44,
+          "rank": 45,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4278,7 +4295,7 @@
           "source": "kakao"
         },
         {
-          "rank": 45,
+          "rank": 46,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4290,7 +4307,7 @@
           "source": "kakao"
         },
         {
-          "rank": 46,
+          "rank": 47,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4302,7 +4319,7 @@
           "source": "kakao"
         },
         {
-          "rank": 47,
+          "rank": 48,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4314,7 +4331,7 @@
           "source": "kakao"
         },
         {
-          "rank": 48,
+          "rank": 49,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4326,7 +4343,7 @@
           "source": "kakao"
         },
         {
-          "rank": 49,
+          "rank": 50,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4338,7 +4355,7 @@
           "source": "kakao"
         },
         {
-          "rank": 50,
+          "rank": 51,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4350,7 +4367,7 @@
           "source": "kakao"
         },
         {
-          "rank": 51,
+          "rank": 52,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4362,7 +4379,7 @@
           "source": "kakao"
         },
         {
-          "rank": 52,
+          "rank": 53,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4374,7 +4391,7 @@
           "source": "kakao"
         },
         {
-          "rank": 53,
+          "rank": 54,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4386,7 +4403,7 @@
           "source": "kakao"
         },
         {
-          "rank": 54,
+          "rank": 55,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4398,7 +4415,7 @@
           "source": "kakao"
         },
         {
-          "rank": 55,
+          "rank": 56,
           "score": 0.41,
           "lane": "cafe*",
           "category": "힐링",
@@ -4407,18 +4424,6 @@
           ],
           "title": "카페솔",
           "contentId": "kakao_1447693948",
-          "source": "kakao"
-        },
-        {
-          "rank": 56,
-          "score": 0.41,
-          "lane": "cafe*",
-          "category": "힐링",
-          "moods": [
-            "조용한"
-          ],
-          "title": "비채보게트",
-          "contentId": "kakao_858171108",
           "source": "kakao"
         },
         {
@@ -4777,7 +4782,7 @@
           }
         ],
         "days": 1,
-        "notice": "이 지역은 아직 여행 기록이 적어요. 성격이 비슷한 지역(areaCode=39, 유사도 0.93) 코스를 참고해보세요."
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -5174,22 +5179,12 @@
           "lane": "food*",
           "category": "힐링",
           "moods": [],
-          "title": "테타라운지바",
-          "contentId": "kakao_2118473347",
+          "title": "신사 꽃게당 해운대점",
+          "contentId": "kakao_1160812911",
           "source": "kakao"
         },
         {
           "rank": 39,
-          "score": 0.41,
-          "lane": "food*",
-          "category": "힐링",
-          "moods": [],
-          "title": "파복스 해운대점",
-          "contentId": "kakao_27234197",
-          "source": "kakao"
-        },
-        {
-          "rank": 40,
           "score": 0.41,
           "lane": "food*",
           "category": "힐링",
@@ -5199,7 +5194,7 @@
           "source": "kakao"
         },
         {
-          "rank": 41,
+          "rank": 40,
           "score": 0.41,
           "lane": "food*",
           "category": "힐링",
@@ -5209,13 +5204,23 @@
           "source": "kakao"
         },
         {
+          "rank": 41,
+          "score": 0.41,
+          "lane": "food*",
+          "category": "힐링",
+          "moods": [],
+          "title": "테타라운지바",
+          "contentId": "kakao_2118473347",
+          "source": "kakao"
+        },
+        {
           "rank": 42,
           "score": 0.41,
           "lane": "food*",
           "category": "힐링",
           "moods": [],
-          "title": "신사 꽃게당 해운대점",
-          "contentId": "kakao_1160812911",
+          "title": "파복스 해운대점",
+          "contentId": "kakao_27234197",
           "source": "kakao"
         },
         {
@@ -5656,7 +5661,8 @@
           }
         ],
         "days": 1,
-        "notice": "이 지역은 아직 여행 기록이 적어요. 성격이 비슷한 지역(areaCode=39, 유사도 0.99) 코스를 참고해보세요."
+        "notice": "이 지역은 아직 여행 기록이 적어요. 성격이 비슷한 지역(areaCode=39, 유사도 0.99) 코스를 참고해보세요.",
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -6798,7 +6804,8 @@
           }
         ],
         "days": 3,
-        "notice": "이 지역은 아직 여행 기록이 적어요. 성격이 비슷한 지역(areaCode=1, 유사도 0.80) 코스를 참고해보세요."
+        "notice": "이 지역은 아직 여행 기록이 적어요. 성격이 비슷한 지역(areaCode=1, 유사도 0.80) 코스를 참고해보세요.",
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -7774,7 +7781,8 @@
             "reason": "목표 지역 안에 있어요, 지금 계절에 가기 좋아요"
           }
         ],
-        "days": 1
+        "days": 1,
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -8653,7 +8661,8 @@
             "reason": "목표 지역 안에 있어요, 지금 계절에 가기 좋아요"
           }
         ],
-        "days": 1
+        "days": 1,
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -8942,8 +8951,8 @@
           "lane": "food*",
           "category": "힐링",
           "moods": [],
-          "title": "스시산원 궁",
-          "contentId": "kakao_1889128027",
+          "title": "스윗샐러드 광화문점",
+          "contentId": "kakao_1031613278",
           "source": "kakao"
         },
         {
@@ -8952,8 +8961,8 @@
           "lane": "food*",
           "category": "힐링",
           "moods": [],
-          "title": "스윗샐러드 광화문점",
-          "contentId": "kakao_1031613278",
+          "title": "진가와 광화문점",
+          "contentId": "kakao_1467044387",
           "source": "kakao"
         },
         {
@@ -8962,8 +8971,8 @@
           "lane": "food*",
           "category": "힐링",
           "moods": [],
-          "title": "진가와 광화문점",
-          "contentId": "kakao_1467044387",
+          "title": "스시산원 궁",
+          "contentId": "kakao_1889128027",
           "source": "kakao"
         },
         {
@@ -9649,7 +9658,8 @@
           }
         ],
         "days": 2,
-        "notice": "이 지역은 아직 여행 기록이 적어요. 성격이 비슷한 지역(areaCode=6, 유사도 0.90) 코스를 참고해보세요."
+        "notice": "이 지역은 아직 여행 기록이 적어요. 성격이 비슷한 지역(areaCode=6, 유사도 0.90) 코스를 참고해보세요.",
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -9781,25 +9791,12 @@
             "조용한",
             "자연친화"
           ],
-          "title": "천지연폭포",
-          "contentId": "126438",
-          "source": "tour"
-        },
-        {
-          "rank": 14,
-          "score": 0.61,
-          "lane": "sight*",
-          "category": "자연",
-          "moods": [
-            "조용한",
-            "자연친화"
-          ],
           "title": "천제연폭포",
           "contentId": "126439",
           "source": "tour"
         },
         {
-          "rank": 15,
+          "rank": 14,
           "score": 0.61,
           "lane": "sight*",
           "category": "자연",
@@ -9812,7 +9809,7 @@
           "source": "tour"
         },
         {
-          "rank": 16,
+          "rank": 15,
           "score": 0.61,
           "lane": "sight*",
           "category": "자연",
@@ -9822,6 +9819,19 @@
           ],
           "title": "신양섭지해수욕장",
           "contentId": "126447",
+          "source": "tour"
+        },
+        {
+          "rank": 16,
+          "score": 0.61,
+          "lane": "sight*",
+          "category": "자연",
+          "moods": [
+            "조용한",
+            "자연친화"
+          ],
+          "title": "이호테우해변",
+          "contentId": "126448",
           "source": "tour"
         },
         {
@@ -10552,24 +10562,22 @@
             "reason": "꼭 가고 싶다고 하신 곳이에요, 취향(역사문화)과 잘 맞아요"
           },
           {
-            "contentId": "kakao_88932339",
-            "title": "빽다방 경주대릉원점",
-            "addr1": "경북 경주시 포석로1092번길 72",
+            "contentId": "kakao_2068966961",
+            "title": "다인매운등갈비찜",
+            "addr1": "경북 경주시 원화로181번길 25",
             "image": "",
-            "lat": 35.83468328080053,
-            "lng": 129.21543629112128,
+            "lat": 35.836208802411534,
+            "lng": 129.2172403463257,
             "day": 1,
             "order": 2,
             "pinned": false,
-            "lane": "cafe",
+            "lane": "food",
             "category": "힐링",
-            "moods": [
-              "조용한"
-            ],
-            "score": 0.384,
+            "moods": [],
+            "score": 0.494,
             "parts": {
               "theme": 0.3,
-              "mood": 0,
+              "mood": 0.5,
               "region": 1,
               "pop": 0,
               "time": 0.5,
@@ -10602,12 +10610,12 @@
             "reason": "목표 지역 안에 있어요"
           },
           {
-            "contentId": "kakao_2068966961",
-            "title": "다인매운등갈비찜",
-            "addr1": "경북 경주시 원화로181번길 25",
+            "contentId": "kakao_8208934",
+            "title": "이풍녀구로쌈밥",
+            "addr1": "경북 경주시 첨성로 155",
             "image": "",
-            "lat": 35.836208802411534,
-            "lng": 129.2172403463257,
+            "lat": 35.8359515487654,
+            "lng": 129.217801948245,
             "day": 1,
             "order": 4,
             "pinned": false,
@@ -10626,22 +10634,24 @@
             "reason": "목표 지역 안에 있어요"
           },
           {
-            "contentId": "kakao_8208934",
-            "title": "이풍녀구로쌈밥",
-            "addr1": "경북 경주시 첨성로 155",
+            "contentId": "kakao_1835131936",
+            "title": "일상차반사",
+            "addr1": "경북 경주시 쪽샘길 8-1",
             "image": "",
-            "lat": 35.8359515487654,
-            "lng": 129.217801948245,
+            "lat": 35.8363962848508,
+            "lng": 129.218115313382,
             "day": 1,
             "order": 5,
             "pinned": false,
-            "lane": "food",
+            "lane": "cafe",
             "category": "힐링",
-            "moods": [],
-            "score": 0.494,
+            "moods": [
+              "조용한"
+            ],
+            "score": 0.384,
             "parts": {
               "theme": 0.3,
-              "mood": 0.5,
+              "mood": 0,
               "region": 1,
               "pop": 0,
               "time": 0.5,
@@ -10674,32 +10684,6 @@
             "reason": "목표 지역 안에 있어요, 지금 계절에 가기 좋아요"
           },
           {
-            "contentId": "kakao_1835131936",
-            "title": "일상차반사",
-            "addr1": "경북 경주시 쪽샘길 8-1",
-            "image": "",
-            "lat": 35.8363962848508,
-            "lng": 129.218115313382,
-            "day": 2,
-            "order": 2,
-            "pinned": false,
-            "lane": "cafe",
-            "category": "힐링",
-            "moods": [
-              "조용한"
-            ],
-            "score": 0.384,
-            "parts": {
-              "theme": 0.3,
-              "mood": 0,
-              "region": 1,
-              "pop": 0,
-              "time": 0.5,
-              "season": 0.7
-            },
-            "reason": "목표 지역 안에 있어요"
-          },
-          {
             "contentId": "kakao_1168366916",
             "title": "첨성당",
             "addr1": "경북 경주시 첨성로 159",
@@ -10707,7 +10691,7 @@
             "lat": 35.835780193074,
             "lng": 129.218298439904,
             "day": 2,
-            "order": 3,
+            "order": 2,
             "pinned": false,
             "lane": "food",
             "category": "힐링",
@@ -10731,7 +10715,7 @@
             "lat": 35.8357699395116,
             "lng": 129.21831696553747,
             "day": 2,
-            "order": 4,
+            "order": 3,
             "pinned": false,
             "lane": "food",
             "category": "힐링",
@@ -10740,6 +10724,32 @@
             "parts": {
               "theme": 0.3,
               "mood": 0.5,
+              "region": 1,
+              "pop": 0,
+              "time": 0.5,
+              "season": 0.7
+            },
+            "reason": "목표 지역 안에 있어요"
+          },
+          {
+            "contentId": "kakao_127113175",
+            "title": "메가MGC커피 경주첨성대점",
+            "addr1": "경북 경주시 첨성로 161",
+            "image": "",
+            "lat": 35.8358408940525,
+            "lng": 129.218670821913,
+            "day": 2,
+            "order": 4,
+            "pinned": false,
+            "lane": "cafe",
+            "category": "힐링",
+            "moods": [
+              "조용한"
+            ],
+            "score": 0.384,
+            "parts": {
+              "theme": 0.3,
+              "mood": 0,
               "region": 1,
               "pop": 0,
               "time": 0.5,
@@ -10903,7 +10913,8 @@
             "reason": "취향(액티비티)과 잘 맞아요, 목표 지역 안에 있어요"
           }
         ],
-        "days": 3
+        "days": 3,
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {
@@ -11554,12 +11565,24 @@
           "moods": [
             "조용한"
           ],
+          "title": "메가MGC커피 경주첨성대점",
+          "contentId": "kakao_127113175",
+          "source": "kakao"
+        },
+        {
+          "rank": 62,
+          "score": 0.384,
+          "lane": "cafe*",
+          "category": "힐링",
+          "moods": [
+            "조용한"
+          ],
           "title": "제이커피 경주첨성대점",
           "contentId": "kakao_119766406",
           "source": "kakao"
         },
         {
-          "rank": 62,
+          "rank": 63,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11571,7 +11594,7 @@
           "source": "kakao"
         },
         {
-          "rank": 63,
+          "rank": 64,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11583,7 +11606,7 @@
           "source": "kakao"
         },
         {
-          "rank": 64,
+          "rank": 65,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11595,7 +11618,7 @@
           "source": "kakao"
         },
         {
-          "rank": 65,
+          "rank": 66,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11607,7 +11630,7 @@
           "source": "kakao"
         },
         {
-          "rank": 66,
+          "rank": 67,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11619,7 +11642,7 @@
           "source": "kakao"
         },
         {
-          "rank": 67,
+          "rank": 68,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11631,7 +11654,7 @@
           "source": "kakao"
         },
         {
-          "rank": 68,
+          "rank": 69,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11643,7 +11666,7 @@
           "source": "kakao"
         },
         {
-          "rank": 69,
+          "rank": 70,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11655,7 +11678,7 @@
           "source": "kakao"
         },
         {
-          "rank": 70,
+          "rank": 71,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11667,7 +11690,7 @@
           "source": "kakao"
         },
         {
-          "rank": 71,
+          "rank": 72,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11679,7 +11702,7 @@
           "source": "kakao"
         },
         {
-          "rank": 72,
+          "rank": 73,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11691,7 +11714,7 @@
           "source": "kakao"
         },
         {
-          "rank": 73,
+          "rank": 74,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11703,7 +11726,7 @@
           "source": "kakao"
         },
         {
-          "rank": 74,
+          "rank": 75,
           "score": 0.384,
           "lane": "cafe*",
           "category": "힐링",
@@ -11712,18 +11735,6 @@
           ],
           "title": "카페솔",
           "contentId": "kakao_1447693948",
-          "source": "kakao"
-        },
-        {
-          "rank": 75,
-          "score": 0.384,
-          "lane": "cafe*",
-          "category": "힐링",
-          "moods": [
-            "조용한"
-          ],
-          "title": "비채보게트",
-          "contentId": "kakao_858171108",
           "source": "kakao"
         }
       ]
@@ -11872,7 +11883,8 @@
             "reason": "취향(자연)과 잘 맞아요, 선호 분위기(조용한·자연친화)와 비슷해요"
           }
         ],
-        "days": 1
+        "days": 1,
+        "algoVersion": "v1-nn-2opt"
       },
       "ranking": [
         {

@@ -159,14 +159,15 @@ model PlaceCache {
 
 // ── B9 여행 코스 생성 ────────────────────────────────────
 model Course {
-  id         BigInt   @id @default(autoincrement())
-  userId     BigInt
-  targetArea Int
-  transport  String // car|transit
-  days       Int      @default(1)
-  items      Json // [{contentId, day, order, pinned, reason}]
-  notice     String? // 콜드스타트 시 유사지역 안내문구
-  createdAt  DateTime @default(now())
+  id          BigInt   @id @default(autoincrement())
+  userId      BigInt
+  targetArea  Int
+  transport   String // car|transit
+  days        Int      @default(1)
+  items       Json // [{contentId, day, order, pinned, reason}]
+  notice      String? // 콜드스타트 시 유사지역 안내문구
+  algoVersion String? // AI-SRV-004 — 이 코스를 만든 알고리즘 버전(ALGO_VERSION env, A/B·디버깅·재현용)
+  createdAt   DateTime @default(now())
 
   @@index([userId, createdAt])
   @@map("courses")

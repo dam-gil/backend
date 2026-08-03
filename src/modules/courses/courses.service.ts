@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlacesService } from '../places/places.service';
 import { buildDegradedNotice } from '../../common/resilience/degraded-notice';
@@ -6,7 +7,7 @@ import { classifyPlace, deriveAxesFromCategory, isExcludedCandidate, seasonOf } 
 import { CourseCandidate, laneOf, scoreCourseCandidate, targetMoodVector } from '../recommend/course-score';
 import { ScoredCandidate, assembleCourse } from '../recommend/course-assembly';
 import { computeCategoryDist, dataScore, findSimilarRegion, isColdStart } from '../recommend/region-similarity';
-import { Transport } from '../recommend/course.config';
+import { DEFAULT_ALGO_VERSION, Transport } from '../recommend/course.config';
 import { CreateCourseDto, CreateCourseEventDto } from './dto/course.dto';
 
 const CANDIDATE_TYPES = ['12', '14', '28']; // 관광지·문화·레포츠 (TourAPI 음식점·카페·숙박은 여전히 범위 밖 — 결정 S-3/S-1)
@@ -14,7 +15,10 @@ const KEYWORD_PLACE_TYPES = new Set(['12', '14', '28', '38']); // liked/mustIncl
 const KEYWORD_SEARCH_ROWS = '10'; // mustInclude 등 매칭 후보 폭(QA 버그1 — 첫 결과만 보면 유형이 안 맞는 지점이 걸릴 수 있어 스코어링할 여지를 둠)
 // 유형 적합도 가점 — 관광지/문화시설 우선, 쇼핑(38)은 매장·지점명이 원 지명을 그대로 삼키는 경우가 많아 낮게(QA 버그1)
 const KEYWORD_TYPE_FIT: Record<string, number> = { '12': 20, '14': 15, '28': 10, '38': -10 };
-const CANDIDATE_ROWS = '12'; // 유형별 후보 수집 개수(쿼터 방어 — API 클라이언트가 조절 못 하게 고정)
+// AI-SRV-004 — 유형별 후보 수집 개수를 DTO/클라이언트가 전혀 못 건드리는 고정 상수로 둬서 후보풀
+// 크기를 로직 레벨에서 bound(메모리·쿼터 방어). days/mustInclude/liked 상한(course.dto.ts)과 합쳐
+// routeOrder()/2-opt 에 들어가는 최종 집합도 항상 작게 유지됨(course.config.ts TWO_OPT_TIME_BUDGET_MS 주석 참고).
+const CANDIDATE_ROWS = '12'; // 유형별 후보 수집 개수
 const REFERENCE_ROWS = '8'; // 콜드스타트 비교용 참고 지역은 가볍게만 수집
 const REFERENCE_AREAS = [1, 6, 39]; // 서울·부산·제주 — 전국 사전계산 배치는 이번 범위 아님(쿼터 절약, try-course-full.ts 와 동일)
 
@@ -24,7 +28,7 @@ const REFERENCE_AREAS = [1, 6, 39]; // 서울·부산·제주 — 전국 사전�
 // (B9 잔여 항목①)과 정확히 같은 문제·같은 해법이라 이 김에 함께 해결.
 const KAKAO_CATEGORY = { cafe: 'CE7', food: 'FD6' } as const;
 const KAKAO_RADIUS_M = 20000; // 카카오 category 검색 최대 반경
-const KAKAO_SIZE = 15; // 카카오 category 검색 페이지당 최대 개수
+const KAKAO_SIZE = 15; // 카카오 category 검색 페이지당 최대 개수 — 이것도 고정 상수(AI-SRV-004, 후보풀 상한)
 // TourAPI 축 파생 규칙(tag-rules.ts TYPE_RULES/CAT2_RULES/CAT3_REFINE)을 재사용하기 위해 카카오 후보에도
 // 같은 contenttypeid/cat2/cat3 코드를 부여한다 — 새 태깅 규칙표를 또 만들지 않기 위함(cat3 만 카페/음식 구분).
 const KAKAO_AXES_HINT = {
@@ -39,6 +43,7 @@ export class CoursesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly places: PlacesService,
+    private readonly config: ConfigService,
   ) {}
 
   private toCourseCandidate(item: Record<string, any>, overview?: string | null, laneOverride?: string): CourseCandidate {
@@ -229,6 +234,9 @@ export class CoursesService {
     const transport: Transport = dto.transport ?? 'car';
     const days = dto.days ?? 1;
     const degraded = new Set<string>(); // AI-SRV-012 — 부분 실패 격리: 이번 요청에서 저하된 외부 소스 추적
+    // AI-SRV-004 — .env 의 ALGO_VERSION 이 있으면 그걸, 없으면 기본값. 재배포 없이 값만 바꿔도 다음
+    // 생성부터 반영됨(A/B·디버깅·재현용으로 Course 에 그대로 기록).
+    const algoVersion = this.config.get<string>('ALGO_VERSION') ?? DEFAULT_ALGO_VERSION;
 
     const candidates = await this.collectAreaCandidates(dto.area, CANDIDATE_ROWS, degraded);
     // 콜드스타트 지역 프로필(Stage0)은 TourAPI 4유형 분포로 설계된 비교라 카카오 카페·맛집은 넣지 않는다(원 후보만).
@@ -270,21 +278,37 @@ export class CoursesService {
     const pinned = mustIncludeCandidates.map((c) => this.toScoredCandidate(c, scoreCourseCandidate(c, scoreCtx), true));
     const startPlace = startCandidate ? this.toScoredCandidate(startCandidate, scoreCourseCandidate(startCandidate, scoreCtx), true) : undefined;
 
-    const course = assembleCourse({ pinned, pool, startPlace, days, transport, notice });
+    const course = assembleCourse({ pinned, pool, startPlace, days, transport, notice, algoVersion });
 
     const saved = await this.prisma.course.create({
-      data: { userId, targetArea: dto.area, transport, days: course.days, items: course.items as any, notice: course.notice },
+      data: {
+        userId,
+        targetArea: dto.area,
+        transport,
+        days: course.days,
+        items: course.items as any,
+        notice: course.notice,
+        algoVersion: course.algoVersion,
+      },
     });
     await this.prisma.courseEvent.create({ data: { courseId: saved.id, userId, type: 'shown', payload: { count: course.items.length } } });
 
-    return { id: saved.id.toString(), targetArea: dto.area, transport, days: course.days, items: course.items, notice: course.notice };
+    return {
+      id: saved.id.toString(),
+      targetArea: dto.area,
+      transport,
+      days: course.days,
+      items: course.items,
+      notice: course.notice,
+      algoVersion: course.algoVersion,
+    };
   }
 
   async list(userId: bigint) {
     const rows = await this.prisma.course.findMany({
       where: { userId },
       orderBy: { createdAt: 'desc' },
-      select: { id: true, targetArea: true, transport: true, days: true, notice: true, createdAt: true },
+      select: { id: true, targetArea: true, transport: true, days: true, notice: true, algoVersion: true, createdAt: true },
     });
     return rows.map((r) => ({ ...r, id: r.id.toString() }));
   }

@@ -24,7 +24,7 @@ import { classifyPlace, deriveAxesFromCategory, isExcludedCandidate, seasonOf, C
 import { CourseCandidate, laneOf, scoreCourseCandidate, targetMoodVector } from '../src/modules/recommend/course-score';
 import { ScoredCandidate, assembleCourse } from '../src/modules/recommend/course-assembly';
 import { computeCategoryDist, dataScore, findSimilarRegion, isColdStart } from '../src/modules/recommend/region-similarity';
-import { Transport } from '../src/modules/recommend/course.config';
+import { DEFAULT_ALGO_VERSION, Transport } from '../src/modules/recommend/course.config';
 
 const KEY = process.env.TOUR_API_KEY!;
 const BASE = 'https://apis.data.go.kr/B551011/KorService2';
@@ -179,7 +179,7 @@ async function main() {
   const startPlace = startCandidate ? toScoredCandidate(startCandidate, scoreCourseCandidate(startCandidate, scoreCtx), true) : undefined;
 
   console.log(`\n=== Stage 4+5: 동선 + 코스 조립 (transport=${transport}, days=${days}) ===`);
-  const course = assembleCourse({ pinned, pool, startPlace, days, transport, notice });
+  const course = assembleCourse({ pinned, pool, startPlace, days, transport, notice, algoVersion: DEFAULT_ALGO_VERSION });
 
   console.log(`\n최종 코스 (${course.days}일, 총 ${course.items.length}곳):`);
   for (let d = 1; d <= course.days; d++) {

@@ -14,7 +14,7 @@ import { classifyPlace, deriveAxesFromCategory, isExcludedCandidate, seasonOf, C
 import { CourseCandidate, laneOf, scoreCourseCandidate, targetMoodVector } from '../src/modules/recommend/course-score';
 import { ScoredCandidate, assembleCourse } from '../src/modules/recommend/course-assembly';
 import { computeCategoryDist, dataScore, findSimilarRegion, isColdStart } from '../src/modules/recommend/region-similarity';
-import { Transport } from '../src/modules/recommend/course.config';
+import { DEFAULT_ALGO_VERSION, Transport } from '../src/modules/recommend/course.config';
 
 const KEY = process.env.TOUR_API_KEY ?? '';
 const TOUR_BASE = 'https://apis.data.go.kr/B551011/KorService2';
@@ -170,7 +170,7 @@ async function runFullPipeline(q: URLSearchParams) {
   const pinned = mustIncludeCandidates.map((c) => toScoredCandidate(c, scoreCourseCandidate(c, scoreCtx), true));
   const startPlace = startCandidate ? toScoredCandidate(startCandidate, scoreCourseCandidate(startCandidate, scoreCtx), true) : undefined;
 
-  const course = assembleCourse({ pinned, pool, startPlace, days, transport, notice });
+  const course = assembleCourse({ pinned, pool, startPlace, days, transport, notice, algoVersion: DEFAULT_ALGO_VERSION });
 
   const saved = await prisma.course.create({
     data: { userId, targetArea: areaCode, transport, days: course.days, items: course.items as any, notice: course.notice },

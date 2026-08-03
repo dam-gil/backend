@@ -40,6 +40,7 @@ export interface AssembledCourse {
   items: CourseItem[];
   days: number;
   notice?: string;
+  algoVersion: string; // AI-SRV-004 — 호출부(courses.service.ts)가 ALGO_VERSION env(없으면 기본값)를 넘겨줌
 }
 
 /** 추천 이유 — 매칭된 축에서 규칙으로 조립(환각 방지, LLM 미사용) */
@@ -182,8 +183,9 @@ export function assembleCourse(opts: {
   days: number;
   transport: Transport;
   notice?: string; // Stage 0 콜드스타트 시 유사 지역 안내문구
+  algoVersion: string; // AI-SRV-004 — 호출부가 ALGO_VERSION env(없으면 기본값)를 넘겨줌
 }): AssembledCourse {
-  const { pinned, pool, startPlace, days, transport, notice } = opts;
+  const { pinned, pool, startPlace, days, transport, notice, algoVersion } = opts;
 
   const targetCount = Math.max(days * PLACES_PER_DAY, pinned.length + (startPlace ? 1 : 0));
   const fillCount = Math.max(0, targetCount - pinned.length - (startPlace ? 1 : 0));
@@ -224,5 +226,5 @@ export function assembleCourse(opts: {
     });
   });
 
-  return { items, days: dayGroups.length, notice };
+  return { items, days: dayGroups.length, notice, algoVersion };
 }
