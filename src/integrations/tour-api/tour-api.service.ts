@@ -1,15 +1,19 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { logStructured, maskSensitiveParams, summarizeErrorDetail } from '../../common/logging/log-format';
+import { RetryableError, withRetry } from '../../common/resilience/retry';
+import { ExternalApiStatsService } from '../../common/external-stats/external-api-stats.service';
 
 const BASE = 'https://apis.data.go.kr/B551011/KorService2';
 const COMMON = { MobileOS: 'ETC', MobileApp: 'Triplog', _type: 'json' };
+const TIMEOUT_MS = 5000; // AI-SRV-012 — 8s→5s(재시도 예산 확보)
 
 /** 외부 관광 API 오류 (클라이언트로 원문이 새지 않게 내부 예외로 변환) */
-export class TourApiError extends Error {
+export class TourApiError extends Error implements RetryableError {
   constructor(
     message: string,
     readonly code: string = 'TOUR_UPSTREAM',
+    readonly retryable: boolean = false, // AI-SRV-012 — 네트워크/타임아웃/5xx 만 true, 4xx·설정·API자체오류는 false
   ) {
     super(message);
     this.name = 'TourApiError';
@@ -19,25 +23,34 @@ export class TourApiError extends Error {
 export interface TourApiResult {
   totalCount: number;
   items: Record<string, any>[];
+  degraded?: boolean; // AI-SRV-012 — place_cache 폴백으로 대체된 결과면 true(PlacesService 가 채움)
 }
 
 /**
  * TourAPI(KorService2) 저수준 클라이언트.
  * 프로토타입 prototype/server.js 의 callTourApi 를 이식(검증된 계약).
  * 모든 관광 데이터는 이 레이어만 통과한다.
+ * AI-SRV-012: 타임아웃(5s) + 제한 재시도(최대 2회, 지수 백오프) — retryable 로 표시된 에러만.
  */
 @Injectable()
 export class TourApiService {
   private readonly logger = new Logger(TourApiService.name);
   private readonly key: string;
 
-  constructor(config: ConfigService) {
+  constructor(
+    config: ConfigService,
+    private readonly stats: ExternalApiStatsService,
+  ) {
     this.key = config.get<string>('TOUR_API_KEY') ?? '';
     if (!this.key) this.logger.warn('TOUR_API_KEY 미설정 — /places·/festivals 호출이 실패한다');
   }
 
   async call(op: string, params: Record<string, string | number | undefined>): Promise<TourApiResult> {
-    if (!this.key) throw new TourApiError('TOUR_API_KEY 미설정', 'CONFIG');
+    return withRetry((attempt) => this.callOnce(op, params, attempt));
+  }
+
+  private async callOnce(op: string, params: Record<string, string | number | undefined>, attempt: number): Promise<TourApiResult> {
+    if (!this.key) throw new TourApiError('TOUR_API_KEY 미설정', 'CONFIG', false);
 
     const qs = new URLSearchParams({ serviceKey: this.key, ...COMMON });
     for (const [k, v] of Object.entries(params)) {
@@ -58,16 +71,24 @@ export class TourApiService {
         params: maskedParams,
         durationMs,
         success,
+        attempt, // AI-SRV-012 — 재시도 발생 여부를 기존 구조화 로그만으로 추적 가능하게
         ...extra,
       });
+      void this.stats.record('tour', success); // AI-SRV-012 경량 일일 카운터(실패해도 응답을 막지 않음)
     };
 
     let res: Response;
     try {
-      res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
     } catch (e) {
       logResult(false, { error: summarizeErrorDetail((e as Error).message) });
-      throw new TourApiError(`요청 실패: ${(e as Error).message}`);
+      throw new TourApiError(`요청 실패: ${(e as Error).message}`, 'TOUR_UPSTREAM', true); // 네트워크/타임아웃 → 재시도 대상
+    }
+
+    if (res.status >= 500) {
+      const text = await res.text().catch(() => '');
+      logResult(false, { httpStatus: res.status, error: summarizeErrorDetail(text) });
+      throw new TourApiError(`서버 오류 ${res.status}`, 'TOUR_UPSTREAM', true); // 5xx → 재시도 대상
     }
 
     const text = await res.text();
@@ -75,19 +96,20 @@ export class TourApiService {
     try {
       json = JSON.parse(text);
     } catch {
-      // 키 오류 시 XML/HTML 이 올 수 있음
+      // 키 오류 시 XML/HTML 이 올 수 있음 — 재시도해도 안 바뀔 문제
       logResult(false, { httpStatus: res.status, error: summarizeErrorDetail(text) });
-      throw new TourApiError('JSON 파싱 실패(키 오류 가능): ' + summarizeErrorDetail(text));
+      throw new TourApiError('JSON 파싱 실패(키 오류 가능): ' + summarizeErrorDetail(text), 'TOUR_UPSTREAM', false);
     }
 
     const header = json?.response?.header;
     if (!header) {
       logResult(false, { httpStatus: res.status, error: summarizeErrorDetail(text) });
-      throw new TourApiError('비정상 응답: ' + summarizeErrorDetail(text));
+      throw new TourApiError('비정상 응답: ' + summarizeErrorDetail(text), 'TOUR_UPSTREAM', false);
     }
     if (header.resultCode !== '0000') {
       logResult(false, { httpStatus: res.status, resultCode: header.resultCode, error: header.resultMsg });
-      throw new TourApiError(`API ${header.resultCode}: ${header.resultMsg}`);
+      // API 자체 에러코드(키/파라미터/쿼터 문제가 대부분) → 재시도해도 안 바뀜
+      throw new TourApiError(`API ${header.resultCode}: ${header.resultMsg}`, 'TOUR_UPSTREAM', false);
     }
 
     const body = json.response.body;

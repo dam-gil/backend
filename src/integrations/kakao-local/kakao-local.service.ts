@@ -1,14 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { logStructured, maskSensitiveParams, summarizeErrorDetail } from '../../common/logging/log-format';
+import { RetryableError, withRetry } from '../../common/resilience/retry';
+import { ExternalApiStatsService } from '../../common/external-stats/external-api-stats.service';
 
 const BASE = 'https://dapi.kakao.com/v2/local';
+const TIMEOUT_MS = 5000; // AI-SRV-012 — 8s→5s(재시도 예산 확보)
 
 /** 외부 카카오 Local API 오류 (클라이언트로 원문이 새지 않게 내부 예외로 변환) */
-export class KakaoApiError extends Error {
+export class KakaoApiError extends Error implements RetryableError {
   constructor(
     message: string,
     readonly code: string = 'KAKAO_UPSTREAM',
+    readonly retryable: boolean = false, // AI-SRV-012 — 네트워크/타임아웃/5xx 만 true, 4xx·설정오류는 false
   ) {
     super(message);
     this.name = 'KakaoApiError';
@@ -30,11 +34,12 @@ export interface KakaoPlace {
 export interface KakaoSearchResult {
   totalCount: number;
   items: KakaoPlace[];
+  degraded?: boolean; // AI-SRV-012 — 필요 시 확장 여지(현재 카카오는 캐시 폴백 대상 아님, 격리로만 처리)
 }
 
 /**
  * 카카오 Local 저수준 클라이언트(카테고리 검색). TourApiService(tour-api.service.ts)와 동일한
- * 모양(순수 fetch, 8초 타임아웃, 내부 에러 타입 변환, COM-SRV-005 로깅) — 이 프로젝트엔
+ * 모양(순수 fetch, 5초 타임아웃+재시도, 내부 에러 타입 변환, COM-SRV-005 로깅) — 이 프로젝트엔
  * passport/카카오 SDK 의존성이 없다.
  */
 @Injectable()
@@ -42,14 +47,28 @@ export class KakaoLocalService {
   private readonly logger = new Logger(KakaoLocalService.name);
   private readonly key: string;
 
-  constructor(config: ConfigService) {
+  constructor(
+    config: ConfigService,
+    private readonly stats: ExternalApiStatsService,
+  ) {
     this.key = config.get<string>('KAKAO_REST_KEY') ?? '';
     if (!this.key) this.logger.warn('KAKAO_REST_KEY 미설정 — 카카오 Local 호출이 실패한다');
   }
 
   /** 카테고리 기반 좌표 주변 검색(카페=CE7, 음식점=FD6). x=lng, y=lat, radius 미터(최대 20000, 카카오 제약). */
   async searchByCategory(categoryGroupCode: string, x: string, y: string, radius: number, size = 15): Promise<KakaoSearchResult> {
-    if (!this.key) throw new KakaoApiError('KAKAO_REST_KEY 미설정', 'CONFIG');
+    return withRetry((attempt) => this.searchByCategoryOnce(categoryGroupCode, x, y, radius, size, attempt));
+  }
+
+  private async searchByCategoryOnce(
+    categoryGroupCode: string,
+    x: string,
+    y: string,
+    radius: number,
+    size: number,
+    attempt: number,
+  ): Promise<KakaoSearchResult> {
+    if (!this.key) throw new KakaoApiError('KAKAO_REST_KEY 미설정', 'CONFIG', false);
 
     const qs = new URLSearchParams({
       category_group_code: categoryGroupCode,
@@ -73,19 +92,21 @@ export class KakaoLocalService {
         params: maskedParams,
         durationMs,
         success,
+        attempt, // AI-SRV-012 — 재시도 발생 여부를 기존 구조화 로그만으로 추적 가능하게
         ...extra,
       });
+      void this.stats.record('kakao', success); // AI-SRV-012 경량 일일 카운터(실패해도 응답을 막지 않음)
     };
 
     let res: Response;
     try {
       res = await fetch(url, {
         headers: { Authorization: `KakaoAK ${this.key}` },
-        signal: AbortSignal.timeout(8000),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch (e) {
       logResult(false, { error: summarizeErrorDetail((e as Error).message) });
-      throw new KakaoApiError(`요청 실패: ${(e as Error).message}`);
+      throw new KakaoApiError(`요청 실패: ${(e as Error).message}`, 'KAKAO_UPSTREAM', true); // 네트워크/타임아웃 → 재시도 대상
     }
 
     const text = await res.text();
@@ -94,12 +115,12 @@ export class KakaoLocalService {
       json = JSON.parse(text);
     } catch {
       logResult(false, { httpStatus: res.status, error: summarizeErrorDetail(text) });
-      throw new KakaoApiError('JSON 파싱 실패: ' + summarizeErrorDetail(text));
+      throw new KakaoApiError('JSON 파싱 실패: ' + summarizeErrorDetail(text), 'KAKAO_UPSTREAM', false);
     }
     if (!res.ok) {
       const message = json?.message ?? summarizeErrorDetail(text);
       logResult(false, { httpStatus: res.status, error: message });
-      throw new KakaoApiError(`API ${res.status}: ${message}`, String(res.status));
+      throw new KakaoApiError(`API ${res.status}: ${message}`, String(res.status), res.status >= 500); // 5xx만 재시도, 4xx는 안 함
     }
 
     const items = json?.documents ?? [];
