@@ -64,10 +64,23 @@ EC2 (~/triplog-backend/)
 | `DATABASE_URL` | `postgresql://triplog:<위 값>@db:5432/triplog` | 컴포즈 내부 네트워크의 `db` 호스트명 사용 |
 | `JWT_SECRET` | 랜덤 96byte hex | 로컬 dev의 `change-me-in-prod` 아님, 서버 전용 신규 생성 |
 | `TOUR_API_KEY` | 로컬 dev와 동일 실키 | data.go.kr 서비스키 |
-| `KAKAO_REST_KEY` | (비어있음) | **발급 대기 — 입력되면 카카오 Local/로그인 연동 착수 가능** |
+| `KAKAO_REST_KEY` | 실키 발급 완료 | 카카오 Local 검색 + 카카오 로그인(토큰 방식·서버 OAuth 둘 다) client_id 로 겸용 |
+| `KAKAO_CLIENT_SECRET` | 실키(카카오 콘솔에서 발급) | 서버 OAuth(`GET /auth/kakao/callback`) 토큰 교환용. 07_NEXT_STEPS A-3 |
+| `KAKAO_REDIRECT_URI` | `https://dam-gil.duckdns.org/api/v1/auth/kakao/callback` | 카카오 콘솔 Redirect URI 와 문자 그대로 일치해야 함 |
 | `ADMIN_USER_IDS` | (비어있음) | 운영자 지정 필요해지면 채움(신고 상태변경 권한) |
 
 S3 관련 env는 **의도적으로 아예 안 넣음** — `s3.service.ts`(빈 자격증명으로도 생성자가 안 죽음)가 이미 graceful하게 없는 상태를 견디도록 짜여 있어서, 그냥 없어도 앱이 정상 기동함. 미디어 업로드(`POST /media/*`)만 실제 호출하면 실패함 — 이번 배포 범위 밖이라 의도된 상태. Redis 는 AI-SRV-005(2026-08-03)로 배포 완료(`docker-compose.prod.yml` 의 `redis` 서비스) — `/health` 의 `redis: up`.
+
+### 3-1. 카카오 로그인 — 두 경로(2026-08-04, 07_NEXT_STEPS A-3 해소)
+
+| 경로 | 엔드포인트 | 대상 | 흐름 |
+| --- | --- | --- | --- |
+| **토큰 방식**(기존) | `POST /auth/kakao` | 모바일 앱(카카오 SDK 로 이미 액세스 토큰을 들고 있음) | 클라이언트가 토큰을 body 로 전달 → `kapi.kakao.com/v2/user/me` 조회 → find-or-create |
+| **서버 OAuth**(신규) | `GET /auth/kakao/login` → `GET /auth/kakao/callback` | 브라우저(프론트 없이도 검증 가능) | `/login` 이 카카오 인가 화면으로 302 → 로그인·동의 후 `/callback` 으로 `code` 전달 → 서버가 `kauth.kakao.com/oauth/token` 으로 code→토큰 교환 → 이후 토큰 방식과 동일 코드 경로(`fetchKakaoProfile`/find-or-create) 재사용 |
+
+두 경로 모두 `provider='kakao'`+`providerId` 로 같은 사용자 정체성을 쓴다(어느 경로로 가입했든 재로그인은 다른 경로로 해도 같은 계정으로 매칭). 신규가입 시 필수 약관(terms/privacy/age14) 동의가 없으면 이메일 가입과 동일하게 거부 — 서버 OAuth 는 GET 리다이렉트라 body 가 없으므로 `/auth/kakao/login?terms=true&privacy=true&age14=true` 처럼 쿼리파라미터로 받아 Redis 에 10분간 보관(`state` 토큰으로 연결, 콜백에서 1회용으로 소비) 후 넘긴다. 이미 가입된 사용자는 파라미터 없이 `/auth/kakao/login` 만 방문하면 됨.
+
+**브라우저로 검증하는 법**: `https://dam-gil.duckdns.org/api/v1/auth/kakao/login?terms=true&privacy=true&age14=true` 를 직접 주소창에 입력 → 카카오 로그인·동의 화면 → 완료되면 콜백 페이지에 JWT(`{access, refresh}`)가 JSON 으로 그대로 표시됨(프론트 없음 — 프론트 생기면 그쪽 페이지로 리다이렉트하도록 바꿀 예정). 그 `access` 토큰으로 Swagger `/docs` 의 Authorize 버튼에 넣으면 `/users/me` 등 인증 API 확인 가능.
 
 ---
 
@@ -262,7 +275,7 @@ sudo /opt/triplog/restore-postgres.sh /var/backups/triplog/triplog-XXXX.sql.gz
 - **단일 인스턴스 — 가용성 한계**: 인스턴스가 죽으면(하드웨어 장애·수동 재부팅 등) 서비스가 중단됨. Auto Scaling/다중 AZ 없음. 지금은 상시가동 1대로 데모·MVP 목적엔 허용하기로 한 트레이드오프.
 - **RDS 자동백업 없음** — 위 §4의 수동(cron) 백업이 유일한 보호장치. 백업 스크립트/cron이 죽으면 무방비 상태가 되니 `/var/log/triplog-backup.log`를 가끔 확인할 것.
 - **S3/미디어 없음** — 미디어 업로드(`POST /media/*`) 기능은 호출 시 에러(graceful degrade 라 앱 자체는 안 죽음). Redis/BullMQ 는 AI-SRV-005(2026-08-03)로 이미 배포됨(§3 참고) — 더 이상 한계 아님.
-- **`KAKAO_REST_KEY`, `ADMIN_USER_IDS` 비어있음** — 카카오 키 입력 전까지 로그인/Local 연동 불가, 운영자 지정 전까지 신고 상태변경 API 사용 불가(기능 자체는 정상 배포됨).
+- **`ADMIN_USER_IDS` 비어있음** — 운영자 지정 전까지 신고 상태변경 API 사용 불가(기능 자체는 정상 배포됨). 카카오 키(`KAKAO_REST_KEY`/`KAKAO_CLIENT_SECRET`/`KAKAO_REDIRECT_URI`)는 전부 발급·설정 완료(07_NEXT_STEPS A-3 참고).
 
 ---
 

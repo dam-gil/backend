@@ -22,7 +22,12 @@
 
 ### A-3. 결정이 필요한 것 (내가 방향 정해야 함)
 - [x] **배포 방식** — ✅ 완료(2026-07-28): AWS EC2 단일 인스턴스(Docker Compose, 앱+PostgreSQL) 배포. 공용 URL `http://43.201.230.238`, 상세는 [08_DEPLOYMENT.md](./08_DEPLOYMENT.md).
-- [ ] **카카오 로그인 실토큰 e2e — 🚦 출시 전 필수 검증 게이트**: `POST /auth/kakao`는 에러 경로(무효 토큰 → 401)까지만 검증됨(2026-07-29). 가입→로그인→`/users/me`까지 끝까지 확인하려면 ① 카카오 콘솔에 Redirect URI 등록 ② 실제 카카오 계정으로 로그인 동의가 필요 — 프론트엔드 카카오 로그인 연동 시점에 실제 흐름으로 검증할 것. **이 항목을 건너뛰고 출시하지 말 것.**
+- [ ] **카카오 로그인 실토큰 e2e — 🚦 출시 전 필수 검증 게이트(2026-08-04 구현 완료, 실브라우저 검증 대기)**: 프론트 없이도 끝까지 검증할 수 있게 서버 OAuth(authorization code) 흐름 추가 — `GET /auth/kakao/login` → 카카오 로그인·동의 → `GET /auth/kakao/callback` 이 code 를 토큰으로 교환해 JWT 발급(기존 `POST /auth/kakao` 토큰 방식과 find-or-create 로직 공유, 상세는 [08_DEPLOYMENT.md §3-1](./08_DEPLOYMENT.md)). **남은 건 사용자의 카카오 콘솔 설정 + 실제 브라우저 로그인 1회뿐**:
+  1. developers.kakao.com → 내 애플리케이션 → 기존 앱 선택 → "카카오 로그인" 활성화 확인.
+  2. 같은 화면 "Redirect URI 등록" → `https://dam-gil.duckdns.org/api/v1/auth/kakao/callback` 추가.
+  3. "카카오 로그인 > 보안" → Client Secret 코드 생성 → 값을 알려주면 서버 `.env`(`KAKAO_CLIENT_SECRET`)에 반영(git 미포함, "사용함" 활성화 여부는 아무거나 무방 — 코드가 둘 다 처리).
+  4. "동의항목"에서 닉네임(profile_nickname) 항목이 켜져 있는지 확인.
+  5. 위 설정 후 `https://dam-gil.duckdns.org/api/v1/auth/kakao/login?terms=true&privacy=true&age14=true` 를 브라우저로 직접 방문 → 카카오 로그인·동의 → JWT 확인, 그걸로 Swagger Authorize→`/users/me` 확인, 같은 URL 재방문(파라미터 없이)으로 재로그인 매칭 확인, 로그아웃/계정삭제까지 정상인지 확인. **이 항목을 건너뛰고 출시하지 말 것.**
 - [ ] **프론트엔드** — 별도 담당/프레임워크. 백엔드 API 계약은 Swagger `/docs` 로 그대로 넘기면 됨.
 
 ---
