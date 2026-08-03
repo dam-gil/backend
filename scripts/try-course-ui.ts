@@ -6,7 +6,9 @@
  *
  * 사용법: npm run course:ui  →  http://localhost:4321 브라우저로 열기
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('course:ui');
 import * as http from 'http';
 import { URL } from 'url';
 import { PrismaClient } from '@prisma/client';

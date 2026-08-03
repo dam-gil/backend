@@ -10,7 +10,9 @@
  * 재시도 로직 자체는 전부 실제 코드로 실행됨).
  * 사용법: npm run queue:verify (dev-db 가 떠 있어야 함)
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('queue:verify');
 process.env.DATABASE_URL = `${process.env.DATABASE_URL}&pgbouncer=true`;
 
 import * as jwt from 'jsonwebtoken';

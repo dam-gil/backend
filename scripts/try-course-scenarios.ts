@@ -18,7 +18,9 @@
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있어야 함):
  *   npm run course:scenarios
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('course:scenarios');
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { PrismaClient } from '@prisma/client';

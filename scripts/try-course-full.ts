@@ -18,7 +18,9 @@
  *   --userId       DB 저장 시 사용할 userId (기본 1 — users 테이블에 실제 존재해야 FK 없이도 무방, Course 는 FK 미설정)
  *   --rows         유형별 후보 수집 개수 (기본 10)
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('course:full');
 import { PrismaClient } from '@prisma/client';
 import { classifyPlace, deriveAxesFromCategory, isExcludedCandidate, seasonOf, Category, Mood } from '../src/modules/recommend/tag-rules';
 import { CourseCandidate, laneOf, scoreCourseCandidate, targetMoodVector } from '../src/modules/recommend/course-score';

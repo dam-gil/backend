@@ -4,7 +4,9 @@
  * 검증한다(재구현 아님 — 실제 write-through 훅이 도는지 그대로 확인).
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있어야 함): npm run places:verify
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('places:verify');
 // 별도 Nest 애플리케이션 컨텍스트가 PGlite 공유 연결에 붙을 때 prepared-statement 오염 방지(세션 메모리 참고) —
 // PrismaService 는 이 값을 인스턴스화 시점에 읽으므로 NestFactory 호출 전에 먼저 바꿔둔다.
 process.env.DATABASE_URL = `${process.env.DATABASE_URL}&pgbouncer=true`;

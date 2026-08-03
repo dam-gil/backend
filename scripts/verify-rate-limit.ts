@@ -3,7 +3,9 @@
  * 실제 Nest HTTP 서버를 테스트 포트로 띄우고(main.ts 와 동일한 trust proxy/글로벌 pr리픽스 설정) 진짜
  * HTTP 요청으로 검증한다 — 재구현 아님. 사용법: npm run ratelimit:verify (dev-db 가 떠 있어야 함)
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('ratelimit:verify');
 process.env.DATABASE_URL = `${process.env.DATABASE_URL}&pgbouncer=true`;
 
 import * as jwt from 'jsonwebtoken';

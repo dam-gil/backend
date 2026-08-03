@@ -6,7 +6,9 @@
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있고 npm run places:verify 로 place_cache 에 area=35
  * 데이터가 어느 정도 쌓여있어야 함 — 이미 이전 세션에서 실 HTTP 트래픽으로 채워짐): npm run resilience:verify
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('resilience:verify');
 process.env.DATABASE_URL = `${process.env.DATABASE_URL}&pgbouncer=true`;
 
 import { NestFactory } from '@nestjs/core';

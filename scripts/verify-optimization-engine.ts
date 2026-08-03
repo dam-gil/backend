@@ -8,7 +8,9 @@
  * 순수하게 Redis 만 뜨우려고 redis-memory-server 로 로컬 임시 인스턴스를 띄운다(devDependency).
  * 사용법: npm run engine:verify (dev-db 가 떠 있어야 함)
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('engine:verify');
 process.env.DATABASE_URL = `${process.env.DATABASE_URL}&pgbouncer=true`;
 
 import * as jwt from 'jsonwebtoken';

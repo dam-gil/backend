@@ -3,7 +3,9 @@
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있고 npm run regions:seed 를 먼저 실행해야 함):
  *   npm run regions:verify
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('regions:verify');
 import { PrismaClient } from '@prisma/client';
 import { RegionsService } from '../src/modules/regions/regions.service';
 

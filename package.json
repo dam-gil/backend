@@ -23,7 +23,8 @@
     "resilience:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-resilience.ts",
     "ratelimit:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-rate-limit.ts",
     "engine:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-optimization-engine.ts",
-    "queue:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-async-queue.ts"
+    "queue:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-async-queue.ts",
+    "env:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-env-profiles.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",

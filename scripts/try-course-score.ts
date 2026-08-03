@@ -14,7 +14,9 @@
  *   --types   후보 수집 contentTypeId, 콤마구분 (기본 12,14,28 — 음식점·카페(39)·숙박(32)는 AI 추천 범위 밖이라 기본 제외)
  *   --rows    유형별 수집 개수 (기본 12)
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('course:try');
 import { classifyPlace, deriveAxesFromCategory, isExcludedCandidate, seasonOf, Category, Mood } from '../src/modules/recommend/tag-rules';
 import { laneOf, scoreCourseCandidate, targetMoodVector, CourseCandidate } from '../src/modules/recommend/course-score';
 

@@ -2,7 +2,9 @@
  * COM-DATA-003 지역 코드 표준화 — Region/RegionAlias 시드(멱등, 재실행 안전).
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있어야 함): npm run regions:seed
  */
-import 'dotenv/config';
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('regions:seed');
 import { PrismaClient } from '@prisma/client';
 import { RegionsService } from '../src/modules/regions/regions.service';
 
