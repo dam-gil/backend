@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlacesService } from '../places/places.service';
 import { TourApiResult } from '../../integrations/tour-api/tour-api.service';
+import { buildDegradedNotice } from '../../common/resilience/degraded-notice';
 import {
   Axes,
   Season,
@@ -198,16 +199,26 @@ export class RecommendService {
 
     // 후보 수집 (유형 혼합, 음식점·카페는 AI 추천 범위 밖이라 수집하지 않음)
     // blank 유저는 진행 중 축제(15)도 후보에 포함(결정 3 — "대표 관광지+진행 축제+계절 매칭" 폴백)
+    // AI-SRV-012: degraded — 이번 요청에서 TourAPI 가 저하됐는지(캐치 또는 place_cache 폴백) 추적.
+    const degraded = new Set<string>();
+    const markTourResult = (r: TourApiResult) => {
+      if (r.degraded) degraded.add('tour');
+      return r;
+    };
+    const markTourFail = (): TourApiResult => {
+      degraded.add('tour');
+      return { totalCount: 0, items: [] };
+    };
     const collected: Record<string, any>[] = [];
     for (const area of areasToUse) {
       const calls = [
-        this.places.areaBased(area, '12', '20').catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
-        this.places.areaBased(area, '14', '8').catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
+        this.places.areaBased(area, '12', '20').then(markTourResult).catch(markTourFail),
+        this.places.areaBased(area, '14', '8').then(markTourResult).catch(markTourFail),
       ];
       const [spots, culture] = await Promise.all(calls);
       collected.push(...spots.items, ...culture.items);
       if (isBlank) {
-        const fest = await this.places.festivals(undefined, area, '6').catch(() => ({ totalCount: 0, items: [] }) as TourApiResult);
+        const fest = await this.places.festivals(undefined, area, '6').catch(markTourFail);
         collected.push(...fest.items);
       }
     }
@@ -217,7 +228,12 @@ export class RecommendService {
     for (const it of collected) if (it.contentid && !byId.has(it.contentid)) byId.set(it.contentid, it);
     const items = [...byId.values()];
     if (!items.length) {
-      return { context: { season, targetAreas: areasToUse.map(Number) }, count: 0, items: [], note: '후보를 찾지 못했습니다' };
+      return {
+        context: { season, targetAreas: areasToUse.map(Number) },
+        count: 0,
+        items: [],
+        note: buildDegradedNotice(degraded) ?? '후보를 찾지 못했습니다',
+      };
     }
 
     // 인기(찜) — blank 유저는 신규 앱 특성상 거의 0이라 신뢰 못 함(결정 3) → TourAPI 원 순서 기반 대표성 점수로 대체
@@ -254,10 +270,12 @@ export class RecommendService {
     const picked = this.interleave(scored, limit);
     const cards = picked.map((s) => this.toCard(s, this.buildReason(s, profile, season, userThemes.size > 0, timeOfDayOf(now.getHours()))));
 
+    const notice = buildDegradedNotice(degraded);
     return {
       context: { season, targetAreas: areasToUse.map(Number), profileUsed: userThemes.size > 0, blankFallback: isBlank },
       count: cards.length,
       items: cards,
+      ...(notice ? { notice } : {}),
     };
   }
 
@@ -271,13 +289,22 @@ export class RecommendService {
     const ctxTime = timeOfDayOf(now.getHours());
     const userThemes = expandStyles(profile.travelStyles);
 
-    const near = await this.places
-      .nearby(String(lat), String(lng), String(radius), undefined, '25')
-      .catch(() => ({ totalCount: 0, items: [] }) as TourApiResult);
+    // AI-SRV-012: degraded — 이번 요청에서 TourAPI 가 저하됐는지(캐치 또는 place_cache 폴백) 추적.
+    const degraded = new Set<string>();
+    const near = await this.places.nearby(String(lat), String(lng), String(radius), undefined, '25').catch(() => {
+      degraded.add('tour');
+      return { totalCount: 0, items: [] } as TourApiResult;
+    });
+    if (near.degraded) degraded.add('tour');
     // nearby 는 유형 미필터라 여기서 제외(음식점·카페·숙박 — course-score.ts 의 단일 기준 재사용)
     const items = near.items.filter((it) => it.contentid && !isExcludedCandidate(it));
     if (!items.length) {
-      return { context: { season, timeOfDay: ctxTime }, count: 0, items: [], note: '주변에서 후보를 찾지 못했습니다' };
+      return {
+        context: { season, timeOfDay: ctxTime },
+        count: 0,
+        items: [],
+        note: buildDegradedNotice(degraded) ?? '주변에서 후보를 찾지 못했습니다',
+      };
     }
 
     const pop = await this.popularity(items.map((i) => i.contentid));
@@ -318,7 +345,10 @@ export class RecommendService {
 
     // 근처 축제 (오늘 기준)
     const areaCode = items[0]?.areacode ? String(items[0].areacode) : undefined;
-    const fest = await this.places.festivals(undefined, areaCode, '5').catch(() => ({ totalCount: 0, items: [] }) as TourApiResult);
+    const fest = await this.places.festivals(undefined, areaCode, '5').catch(() => {
+      degraded.add('tour');
+      return { totalCount: 0, items: [] } as TourApiResult;
+    });
     const festivals = fest.items.slice(0, 3).map((f) => ({
       contentId: f.contentid,
       title: f.title,
@@ -328,7 +358,14 @@ export class RecommendService {
       eventEndDate: f.eventenddate,
     }));
 
-    return { context: { season, timeOfDay: ctxTime, radius }, count: cards.length, items: cards, festivals };
+    const notice = buildDegradedNotice(degraded);
+    return {
+      context: { season, timeOfDay: ctxTime, radius },
+      count: cards.length,
+      items: cards,
+      festivals,
+      ...(notice ? { notice } : {}),
+    };
   }
 
   /** 행동 로그 적재 (추천 2단계용 — 지금은 수집만) */

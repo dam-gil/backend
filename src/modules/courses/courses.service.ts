@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlacesService } from '../places/places.service';
+import { buildDegradedNotice } from '../../common/resilience/degraded-notice';
 import { classifyPlace, deriveAxesFromCategory, isExcludedCandidate, seasonOf } from '../recommend/tag-rules';
 import { CourseCandidate, laneOf, scoreCourseCandidate, targetMoodVector } from '../recommend/course-score';
 import { ScoredCandidate, assembleCourse } from '../recommend/course-assembly';
@@ -76,9 +77,21 @@ export class CoursesService {
     return score;
   }
 
-  /** 키워드로 실제 장소 하나 찾아서 CourseCandidate 로(liked/mustInclude/start 공용). 좌표 없으면 스킵. */
-  private async resolveKeyword(keyword: string): Promise<CourseCandidate | null> {
-    const found = await this.places.search(keyword, undefined, KEYWORD_SEARCH_ROWS);
+  /**
+   * 키워드로 실제 장소 하나 찾아서 CourseCandidate 로(liked/mustInclude/start 공용). 좌표 없으면 스킵.
+   * AI-SRV-012: 이전엔 places.search() 실패가 안 캐치돼서 TourAPI 장애 시 mustInclude/liked/start
+   * 있는 코스 생성이 통째로 크래시났음 — 캐치해서 "그 키워드는 못 찾음" 취급(degraded 로만 표시).
+   */
+  private async resolveKeyword(keyword: string, degraded?: Set<string>): Promise<CourseCandidate | null> {
+    let found;
+    try {
+      found = await this.places.search(keyword, undefined, KEYWORD_SEARCH_ROWS);
+    } catch (e) {
+      this.logger.warn(`resolveKeyword("${keyword}") 검색 실패(degraded 처리): ${(e as Error).message}`);
+      degraded?.add('tour');
+      return null;
+    }
+    if (found.degraded) degraded?.add('tour'); // place_cache 폴백으로 얻은 결과(AI-SRV-012)
     const candidates = found.items.filter((p) => KEYWORD_PLACE_TYPES.has(String(p.contenttypeid)) && !isExcludedCandidate(p) && p.mapx && p.mapy);
     if (!candidates.length) return null;
     const place = candidates.reduce((best, cur) =>
@@ -88,9 +101,20 @@ export class CoursesService {
     return this.toCourseCandidate(place, detail?.common?.overview);
   }
 
-  private async collectAreaCandidates(areaCode: number, rows: string): Promise<CourseCandidate[]> {
+  private async collectAreaCandidates(areaCode: number, rows: string, degraded?: Set<string>): Promise<CourseCandidate[]> {
     const lists = await Promise.all(
-      CANDIDATE_TYPES.map((t) => this.places.areaBased(String(areaCode), t, rows).catch(() => ({ totalCount: 0, items: [] }))),
+      CANDIDATE_TYPES.map((t) =>
+        this.places
+          .areaBased(String(areaCode), t, rows)
+          .then((r) => {
+            if (r.degraded) degraded?.add('tour'); // place_cache 폴백으로 얻은 결과(AI-SRV-012)
+            return r;
+          })
+          .catch(() => {
+            degraded?.add('tour');
+            return { totalCount: 0, items: [] };
+          }),
+      ),
     );
     const byId = new Map<string, Record<string, any>>();
     for (const list of lists) {
@@ -123,13 +147,23 @@ export class CoursesService {
     };
   }
 
-  /** 카카오 Local 카페(CE7)·음식점(FD6) 후보 수집 → cafe/food lane 으로 채움(결정 S-2/S-3/S-5). */
-  private async collectKakaoCandidates(anchor: { lat: number; lng: number }, areaCode: number): Promise<CourseCandidate[]> {
+  /**
+   * 카카오 Local 카페(CE7)·음식점(FD6) 후보 수집 → cafe/food lane 으로 채움(결정 S-2/S-3/S-5).
+   * AI-SRV-012: 카카오는 place_cache 로 대체 서빙하지 않음(정책) — 죽으면 그냥 "카페 없이" 완성되고
+   * degraded 로만 표시.
+   */
+  private async collectKakaoCandidates(anchor: { lat: number; lng: number }, areaCode: number, degraded?: Set<string>): Promise<CourseCandidate[]> {
     const x = String(anchor.lng);
     const y = String(anchor.lat);
     const [cafeRes, foodRes] = await Promise.all([
-      this.places.kakaoNearby(KAKAO_CATEGORY.cafe, x, y, KAKAO_RADIUS_M, KAKAO_SIZE).catch(() => ({ totalCount: 0, items: [] })),
-      this.places.kakaoNearby(KAKAO_CATEGORY.food, x, y, KAKAO_RADIUS_M, KAKAO_SIZE).catch(() => ({ totalCount: 0, items: [] })),
+      this.places.kakaoNearby(KAKAO_CATEGORY.cafe, x, y, KAKAO_RADIUS_M, KAKAO_SIZE).catch(() => {
+        degraded?.add('kakao');
+        return { totalCount: 0, items: [] };
+      }),
+      this.places.kakaoNearby(KAKAO_CATEGORY.food, x, y, KAKAO_RADIUS_M, KAKAO_SIZE).catch(() => {
+        degraded?.add('kakao');
+        return { totalCount: 0, items: [] };
+      }),
     ]);
 
     const lanes: { lane: 'cafe' | 'food'; items: typeof cafeRes.items }[] = [
@@ -194,20 +228,27 @@ export class CoursesService {
   async generate(userId: bigint, dto: CreateCourseDto) {
     const transport: Transport = dto.transport ?? 'car';
     const days = dto.days ?? 1;
+    const degraded = new Set<string>(); // AI-SRV-012 — 부분 실패 격리: 이번 요청에서 저하된 외부 소스 추적
 
-    const candidates = await this.collectAreaCandidates(dto.area, CANDIDATE_ROWS);
+    const candidates = await this.collectAreaCandidates(dto.area, CANDIDATE_ROWS, degraded);
     // 콜드스타트 지역 프로필(Stage0)은 TourAPI 4유형 분포로 설계된 비교라 카카오 카페·맛집은 넣지 않는다(원 후보만).
-    const notice = await this.coldStartNotice(dto.area, candidates);
+    const coldStart = await this.coldStartNotice(dto.area, candidates);
 
     const [likedCandidates, mustIncludeCandidates, startCandidate] = await Promise.all([
-      Promise.all((dto.liked ?? []).map((k) => this.resolveKeyword(k))).then((r) => r.filter((c): c is CourseCandidate => !!c)),
-      Promise.all((dto.mustInclude ?? []).map((k) => this.resolveKeyword(k))).then((r) => r.filter((c): c is CourseCandidate => !!c)),
-      dto.start ? this.resolveKeyword(dto.start) : Promise.resolve(null),
+      Promise.all((dto.liked ?? []).map((k) => this.resolveKeyword(k, degraded))).then((r) => r.filter((c): c is CourseCandidate => !!c)),
+      Promise.all((dto.mustInclude ?? []).map((k) => this.resolveKeyword(k, degraded))).then((r) => r.filter((c): c is CourseCandidate => !!c)),
+      dto.start ? this.resolveKeyword(dto.start, degraded) : Promise.resolve(null),
     ]);
 
     const kakaoAnchor = this.pickKakaoAnchor(startCandidate, mustIncludeCandidates, candidates);
-    const kakaoCandidates = kakaoAnchor ? await this.collectKakaoCandidates(kakaoAnchor, dto.area).catch(() => []) : [];
+    const kakaoCandidates = kakaoAnchor
+      ? await this.collectKakaoCandidates(kakaoAnchor, dto.area, degraded).catch(() => {
+          degraded.add('kakao');
+          return [];
+        })
+      : [];
     const allCandidates = [...candidates, ...kakaoCandidates];
+    const notice = [coldStart, buildDegradedNotice(degraded)].filter(Boolean).join(' ') || undefined;
 
     const targetMood = targetMoodVector(dto.mood, likedCandidates.map((c) => c.moods));
     const season = seasonOf(new Date().getMonth() + 1);
