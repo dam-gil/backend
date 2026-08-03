@@ -3,7 +3,7 @@
  * 거리는 Haversine 직선거리(실이동시간 라우팅은 이번 범위 아님).
  */
 
-import { RADIUS_KM, Transport } from './course.config';
+import { RADIUS_KM, Transport, TWO_OPT_TIME_BUDGET_MS } from './course.config';
 
 export interface RoutePoint {
   contentId: string;
@@ -66,13 +66,22 @@ export function nnGreedyOrder(points: RoutePoint[], startIdx = 0): number[] {
 /**
  * 2-opt 1회 패스 — 교차 구간을 뒤집어 개선되면 즉시 반영하며 전체를 한 바퀴만 훑는다(완전 수렴 X, 결정 O).
  * 시작 노드(index 0, 앵커)는 고정.
+ *
+ * AI-SRV-004: O(n³)(중첩 반복 + tourLength 재계산) 라 입력 상한(CreateCourseDto, n≤25 실측)으로 이미
+ * 안전하지만, 나중에 그 캡이 느슨해져도 무한정 안 돌게 경과시간 안전망을 둔다 — 동기 루프라 외부에서
+ * 못 끊으므로(워커스레드 등은 이 규모엔 과설계) 루프 안에서 직접 예산을 재고, 초과 시 그 시점까지의
+ * best-so-far(cur)를 그대로 반환한다. 매 반복마다 Date.now() 를 부르면 정상 규모(n≤25)에서도 낭비라
+ * 200회에 한 번만 확인.
  */
-export function twoOptOnce(order: number[], points: RoutePoint[]): number[] {
+export function twoOptOnce(order: number[], points: RoutePoint[], budgetMs: number = TWO_OPT_TIME_BUDGET_MS): number[] {
   const d = distMatrix(points);
   let cur = order.slice();
   const n = cur.length;
-  for (let i = 1; i < n - 1; i++) {
+  const deadline = Date.now() + budgetMs;
+  let checks = 0;
+  outer: for (let i = 1; i < n - 1; i++) {
     for (let j = i + 1; j < n; j++) {
+      if (++checks % 200 === 0 && Date.now() > deadline) break outer;
       const candidate = [...cur.slice(0, i), ...cur.slice(i, j + 1).reverse(), ...cur.slice(j + 1)];
       if (tourLength(candidate, d) < tourLength(cur, d)) cur = candidate;
     }
