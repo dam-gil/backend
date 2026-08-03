@@ -2,13 +2,17 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { Category, Mood } from '../../recommend/tag-rules';
 import { Transport } from '../../recommend/course.config';
+import { SIDO_SEED } from '../../regions/region-seed-data';
 
 const MOODS: Mood[] = ['조용한', '북적이는', '로컬', '핫플', '인스타감성', '전통적', '자연친화'];
 const CATEGORIES: Category[] = ['자연', '역사문화', '액티비티', '힐링'];
 const TRANSPORTS: Transport[] = ['car', 'transit'];
+// AI-SRV-004 — 존재하지 않는 areaCode 가 엔진까지 들어가서 조용히 빈 결과로 새지 않게 검증. 새 목록을
+// 또 만들지 않고 COM-DATA-003 이 이미 시드해둔 실제 TourAPI 시도 코드(17개)를 그대로 재사용.
+const VALID_AREA_CODES: number[] = SIDO_SEED.map((s) => s.areaCode);
 
 export class CreateCourseDto {
-  @Type(() => Number) @IsInt() area!: number; // TourAPI areaCode
+  @Type(() => Number) @IsInt() @IsIn(VALID_AREA_CODES) area!: number; // TourAPI areaCode(존재하는 시도만)
 
   @IsOptional() @IsArray() @ArrayMaxSize(5) @IsString({ each: true }) @MaxLength(20, { each: true }) theme?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(5) @IsIn(MOODS, { each: true }) mood?: Mood[];
