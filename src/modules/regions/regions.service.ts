@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Region } from '@prisma/client';
+import { haversineKm } from '../recommend/course-router';
 import { SIDO_SEED, SIGUNGU_SEED_BY_AREA, TOURIST_ALIAS_SEED } from './region-seed-data';
 
 export type RegionQuery = { type: 'tourapi'; areaCode: number; sigunguCode?: number } | { type: 'text'; value: string };
@@ -60,6 +61,25 @@ export class RegionsService {
   /** 시도 → 소속 시군구 목록(광역 집계 반대 방향). */
   async listSigungu(sidoId: number): Promise<Region[]> {
     return this.prisma.region.findMany({ where: { parentId: sidoId }, orderBy: { id: 'asc' } });
+  }
+
+  /**
+   * 좌표로 가장 가까운 Region 조회(중심좌표 기준 최근접, 정밀 GIS 아님) — COM-DATA-004 에서
+   * TourAPI area/sigungu 코드가 비어있는 장소(예: 데이터 결손)의 폴백 경로로 사용.
+   * 시드된 Region 이 57개뿐이라 전수 스캔으로 충분(인덱스/PostGIS 불필요).
+   */
+  async resolveRegionByCoords(lat: number, lng: number): Promise<Region | null> {
+    const candidates = await this.prisma.region.findMany({ where: { lat: { not: null }, lng: { not: null } } });
+    let best: Region | null = null;
+    let bestDist = Infinity;
+    for (const r of candidates) {
+      const d = haversineKm({ lat, lng }, { lat: r.lat!, lng: r.lng! });
+      if (d < bestDist) {
+        bestDist = d;
+        best = r;
+      }
+    }
+    return best;
   }
 
   /**

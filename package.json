@@ -18,7 +18,8 @@
     "course:full": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/try-course-full.ts",
     "course:scenarios": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/try-course-scenarios.ts",
     "regions:seed": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/seed-regions.ts",
-    "regions:verify": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-regions.ts"
+    "regions:verify": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-regions.ts",
+    "places:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-place-cache.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",

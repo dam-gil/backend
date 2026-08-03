@@ -2,6 +2,7 @@ import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { CacheService } from '../../common/cache/cache.service';
 import { TourApiResult, TourApiService } from '../../integrations/tour-api/tour-api.service';
 import { KakaoLocalService, KakaoSearchResult } from '../../integrations/kakao-local/kakao-local.service';
+import { PlaceCacheService } from './place-cache.service';
 
 // 캐시 TTL(초) — docs/04_BACKEND_DESIGN §6.1
 const TTL = {
@@ -41,6 +42,7 @@ export class PlacesService {
     private readonly tour: TourApiService,
     private readonly kakao: KakaoLocalService,
     private readonly cache: CacheService,
+    private readonly placeCache: PlaceCacheService,
   ) {}
 
   /** 실호출 래퍼: 쿼터 소비 → 초과 시 503 */
@@ -70,7 +72,11 @@ export class PlacesService {
   /** 카카오 Local 카테고리 검색(캐시 경유) — 카페(CE7)/음식점(FD6) 후보 수집용(결정 S-2/S-3). x=lng, y=lat. */
   async kakaoNearby(categoryGroupCode: string, x: string, y: string, radius: number, size = 15): Promise<KakaoSearchResult> {
     const key = `kakao:cat:${categoryGroupCode}:${x}:${y}:${radius}:${size}`;
-    return this.cache.wrap(key, TTL.kakao, () => this.callKakaoGuarded(categoryGroupCode, x, y, radius, size));
+    return this.cache.wrap(key, TTL.kakao, async () => {
+      const result = await this.callKakaoGuarded(categoryGroupCode, x, y, radius, size);
+      await this.placeCache.upsertKakaoItems(result.items, categoryGroupCode); // COM-DATA-004 write-through(캐시 미스일 때만)
+      return result;
+    });
   }
 
   /** 좌표 기반 주변 관광지 (mapX=경도/lng, mapY=위도/lat) */
@@ -79,8 +85,8 @@ export class PlacesService {
       throw new HttpException({ code: 'VALIDATION', message: 'lat, lng 는 필수' }, HttpStatus.BAD_REQUEST);
     }
     const key = `tour:nearby:${lng}:${lat}:${radius}:${type ?? 'all'}:${rows}`;
-    return this.cache.wrap(key, TTL.list, () =>
-      this.callGuarded('locationBasedList2', {
+    return this.cache.wrap(key, TTL.list, async () => {
+      const result = await this.callGuarded('locationBasedList2', {
         numOfRows: rows,
         pageNo: '1',
         arrange: 'E', // 거리순
@@ -88,23 +94,27 @@ export class PlacesService {
         mapY: lat,
         radius,
         contentTypeId: type,
-      }),
-    );
+      });
+      await this.placeCache.upsertTourItems(result.items); // COM-DATA-004 write-through — 여행기록(B4)이 타는 경로
+      return result;
+    });
   }
 
   /** 키워드 검색 */
   async search(q: string, type?: string, rows = '12'): Promise<TourApiResult> {
     if (!q) throw new HttpException({ code: 'VALIDATION', message: 'q 는 필수' }, HttpStatus.BAD_REQUEST);
     const key = `tour:search:${q}:${type ?? 'all'}:${rows}`;
-    return this.cache.wrap(key, TTL.list, () =>
-      this.callGuarded('searchKeyword2', {
+    return this.cache.wrap(key, TTL.list, async () => {
+      const result = await this.callGuarded('searchKeyword2', {
         numOfRows: rows,
         pageNo: '1',
         arrange: 'A',
         keyword: q,
         contentTypeId: type,
-      }),
-    );
+      });
+      await this.placeCache.upsertTourItems(result.items); // COM-DATA-004 write-through — mustInclude/liked 등 AI 경로가 타는 경로
+      return result;
+    });
   }
 
   /** 상세 (개요+운영정보+이미지 병합 + 연관 장소 + 코스 경유지) */
@@ -124,6 +134,7 @@ export class PlacesService {
       ]);
 
       const c = common.items[0] ?? null;
+      if (c) await this.placeCache.upsertTourItems([c]); // COM-DATA-004 write-through(캐시 미스일 때만)
 
       // 연관 장소: 같은 좌표 주변 + 같은 타입에서 자기 자신 제외 4곳 (유료 연관데이터셋 대체)
       let related: PlaceDetail['related'] = [];
@@ -200,15 +211,17 @@ export class PlacesService {
       throw new HttpException({ code: 'VALIDATION', message: 'areaCode 는 필수' }, HttpStatus.BAD_REQUEST);
     }
     const key = `tour:area:${areaCode}:${contentTypeId ?? 'all'}:${rows}`;
-    return this.cache.wrap(key, TTL.list, () =>
-      this.callGuarded('areaBasedList2', {
+    return this.cache.wrap(key, TTL.list, async () => {
+      const result = await this.callGuarded('areaBasedList2', {
         numOfRows: rows,
         pageNo: '1',
         arrange: 'P', // 인기(대표이미지 우선) 정렬
         areaCode,
         contentTypeId,
-      }),
-    );
+      });
+      await this.placeCache.upsertTourItems(result.items); // COM-DATA-004 write-through — AI 코스생성(B9)이 타는 경로
+      return result;
+    });
   }
 
   /** 여행코스 (contentTypeId=25) */

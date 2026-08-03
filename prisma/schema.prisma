@@ -130,6 +130,9 @@ model Media {
 }
 
 // ── 장소 캐시 (TourAPI/Kakao 부분 미러) ─────────────────
+// COM-DATA-004: contentId 가 곧 공용 place_id — TourAPI 는 원본 숫자 contentid 그대로(기존 TripItem.
+// placeContentId/Course.items/SavedPlace.contentId 에 이미 이 값이 그대로 저장돼 있어 안 건드림),
+// 카카오는 courses.service.ts 에서 이미 쓰던 `kakao_{id}` 접두를 그대로 표준화(새 포맷 도입 아님).
 model PlaceCache {
   contentId     String      @id
   source        PlaceSource @default(tour) // 결정 B
@@ -145,9 +148,12 @@ model PlaceCache {
   overview      String?
   intro         Json?
   images        Json?
+  regionId      Int? // COM-DATA-003 Region 연결(취향 category/moods 와는 무관 — 원시 지역/유형만)
+  placeType     String? // 정규화된 원시 유형: attraction/culture/activity/shopping/food/cafe/lodging/event
   fetchedAt     DateTime    @default(now())
 
   @@index([contentTypeId, cat2])
+  @@index([regionId])
   @@map("place_cache")
 }
 
