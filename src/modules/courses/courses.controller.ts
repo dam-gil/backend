@@ -1,7 +1,9 @@
 import { Body, Controller, Get, Param, ParseIntPipe, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
+import { EXPENSIVE_BURST_LIMIT, EXPENSIVE_BURST_TTL_MS, EXPENSIVE_LIMIT, EXPENSIVE_TTL_MS } from '../../common/throttling/throttle.config';
 import { CoursesService } from './courses.service';
 import { CreateCourseDto, CreateCourseEventDto } from './dto/course.dto';
 
@@ -14,6 +16,11 @@ import { CreateCourseDto, CreateCourseEventDto } from './dto/course.dto';
 export class CoursesController {
   constructor(private readonly courses: CoursesService) {}
 
+  // AI-SRV-013 — 코스 생성은 TourAPI+카카오 여러 콜을 유발하는 비용 유발 엔드포인트라 일반보다 빡빡하게.
+  @Throttle({
+    default: { limit: EXPENSIVE_LIMIT, ttl: EXPENSIVE_TTL_MS },
+    burst: { limit: EXPENSIVE_BURST_LIMIT, ttl: EXPENSIVE_BURST_TTL_MS },
+  })
   @Post()
   generate(@CurrentUser() u: AuthUser, @Body() dto: CreateCourseDto) {
     return this.courses.generate(u.id, dto);
