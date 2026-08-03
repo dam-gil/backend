@@ -18,9 +18,9 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import { RedisMemoryServer } from 'redis-memory-server';
 import { AppModule } from '../src/app.module';
 import { CoursesService } from '../src/modules/courses/courses.service';
+import { ensureRedisUrl } from './lib/optional-redis';
 
 const PORT = 3197; // engine(3198)·ratelimit(3199) 과 안 겹치는 전용 포트
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -68,8 +68,7 @@ async function waitForJob(token: string, jobId: string, timeoutMs = 25000): Prom
 }
 
 async function main() {
-  const redisServer = new RedisMemoryServer();
-  process.env.REDIS_URL = `redis://${await redisServer.getHost()}:${await redisServer.getPort()}`;
+  const stopRedis = await ensureRedisUrl();
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn'] });
   app.set('trust proxy', 1);
@@ -184,7 +183,7 @@ async function main() {
   console.log(`\n${pass}/${pass + fail} 통과`);
   await prisma.$disconnect();
   await app.close();
-  await redisServer.stop();
+  await stopRedis();
   if (fail > 0) process.exitCode = 1;
 }
 

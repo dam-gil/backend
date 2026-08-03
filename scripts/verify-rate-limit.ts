@@ -10,13 +10,13 @@ import * as jwt from 'jsonwebtoken';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
-import { RedisMemoryServer } from 'redis-memory-server';
 import { AppModule } from '../src/app.module';
 import {
   BURST_LIMIT,
   EXPENSIVE_BURST_LIMIT,
   EXPENSIVE_BURST_TTL_MS,
 } from '../src/common/throttling/throttle.config';
+import { ensureRedisUrl } from './lib/optional-redis';
 
 const PORT = 3199; // 실제 dev 서버(3100)와 안 겹치는 전용 테스트 포트
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -54,9 +54,8 @@ async function hit(path: string, opts: { token?: string; xff?: string; method?: 
 }
 
 async function main() {
-  // AI-SRV-005: POST /courses 가 이제 BullMQ 큐를 거쳐야 해서 Redis 가 필요함 — 로컬 검증용 임시 인스턴스.
-  const redisServer = new RedisMemoryServer();
-  process.env.REDIS_URL = `redis://${await redisServer.getHost()}:${await redisServer.getPort()}`;
+  // AI-SRV-005: POST /courses 가 이제 BullMQ 큐를 거쳐야 해서 Redis 가 필요함.
+  const stopRedis = await ensureRedisUrl();
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn'] });
   app.set('trust proxy', 1); // main.ts 와 동일 — 검증도 실제 부트스트랩 설정을 그대로 재현
@@ -156,7 +155,7 @@ async function main() {
 
   console.log(`\n${pass}/${pass + fail} 통과`);
   await app.close();
-  await redisServer.stop();
+  await stopRedis();
   if (fail > 0) process.exitCode = 1;
 }
 

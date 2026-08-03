@@ -16,10 +16,10 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import { RedisMemoryServer } from 'redis-memory-server';
 import { AppModule } from '../src/app.module';
 import { nnGreedyOrder, twoOptOnce, RoutePoint } from '../src/modules/recommend/course-router';
 import { DEFAULT_ALGO_VERSION } from '../src/modules/recommend/course.config';
+import { ensureRedisUrl } from './lib/optional-redis';
 
 const PORT = 3198; // dev(3100)·rate-limit 검증(3199)·async-queue 검증(3197) 과 안 겹치는 전용 포트
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -83,8 +83,7 @@ function syntheticPoints(n: number): RoutePoint[] {
 }
 
 async function main() {
-  const redisServer = new RedisMemoryServer();
-  process.env.REDIS_URL = `redis://${await redisServer.getHost()}:${await redisServer.getPort()}`;
+  const stopRedis = await ensureRedisUrl();
 
   const token = tokenFor(1);
 
@@ -141,7 +140,7 @@ async function main() {
 
   console.log(`\n${pass}/${pass + fail} 통과`);
   await prisma.$disconnect();
-  await redisServer.stop();
+  await stopRedis();
   if (fail > 0) process.exitCode = 1;
 }
 
