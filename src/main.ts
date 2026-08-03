@@ -45,13 +45,14 @@ async function bootstrap() {
 
   // Swagger — 인터랙티브 API 문서 + 실행 콘솔 (/docs). 인증 API 는 우측 상단 Authorize 에 access 토큰 입력.
   const swaggerDoc = new DocumentBuilder()
-    .setTitle('Triplog API')
+    .setTitle('담길(DamGil) API')
     .setDescription('여행기록·숏폼 소셜·규칙기반 추천 백엔드 (B1~B8). 전역 프리픽스 `/api/v1`.')
     .setVersion('0.1.0')
     .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'JWT' }, 'access-token')
     .build();
   SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, swaggerDoc), {
     swaggerOptions: { persistAuthorization: true },
+    customSiteTitle: '담길(DamGil) API 문서',
   });
 
   const port = Number(config.get('PORT')) || 3000;
