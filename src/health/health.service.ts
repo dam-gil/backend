@@ -2,13 +2,15 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { ExternalApiStatsService } from '../common/external-stats/external-api-stats.service';
+import { AppEnv, resolveAppEnv } from '../config/app-env';
 
 export interface HealthReport {
   status: 'ok' | 'degraded';
+  appEnv: AppEnv; // AI-SRV-001 — 지금 이 프로세스가 어느 프로파일로 떠 있는지 외부에서 바로 확인 가능하게
   uptimeSec: number;
   checks: {
     db: 'up' | 'down';
-    redis: 'up' | 'down'; // Redis 미배포 상태라 항상 down→status degraded — Phase 3 Redis 배포 시 해소 예정, 이번 태스크 범위 아님
+    redis: 'up' | 'down';
     tourApiKey: 'set' | 'missing';
   };
   externalApis: { service: string; date: string; callCount: number; errorCount: number; errorRate: number }[]; // AI-SRV-012
@@ -28,6 +30,7 @@ export class HealthService {
     const allUp = db && redis;
     return {
       status: allUp ? 'ok' : 'degraded',
+      appEnv: resolveAppEnv(),
       uptimeSec: Math.round(process.uptime()),
       checks: {
         db: db ? 'up' : 'down',

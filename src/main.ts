@@ -1,3 +1,4 @@
+import './config/load-env'; // AI-SRV-001 — 다른 어떤 import 보다도 먼저: 프로파일별 .env 로드
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Logger, ValidationPipe } from '@nestjs/common';
@@ -5,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { resolveAppEnv, logLevelsFor } from './config/app-env';
 
 // Prisma BigInt PK 를 JSON 직렬화 가능하게 (기본 JSON.stringify 는 BigInt 예외)
 (BigInt.prototype as unknown as { toJSON: () => string }).toJSON = function () {
@@ -12,7 +14,8 @@ import { AppModule } from './app.module';
 };
 
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: false });
+  const appEnv = resolveAppEnv();
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: false, logger: logLevelsFor(appEnv) });
   const config = app.get(ConfigService);
 
   // AI-SRV-013: Caddy(리버스 프록시)가 EC2 안에서 앱과 같은 호스트로 딱 한 홉만 앞에 있음
@@ -53,6 +56,6 @@ async function bootstrap() {
 
   const port = Number(config.get('PORT')) || 3000;
   await app.listen(port);
-  new Logger('Bootstrap').log(`Triplog API up on http://localhost:${port}  (health: /health · docs: /docs)`);
+  new Logger('Bootstrap').log(`Triplog API up on http://localhost:${port} [APP_ENV=${appEnv}]  (health: /health · docs: /docs)`);
 }
 bootstrap();
