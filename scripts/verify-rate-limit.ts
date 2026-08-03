@@ -10,6 +10,7 @@ import * as jwt from 'jsonwebtoken';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
+import { RedisMemoryServer } from 'redis-memory-server';
 import { AppModule } from '../src/app.module';
 import {
   BURST_LIMIT,
@@ -53,6 +54,10 @@ async function hit(path: string, opts: { token?: string; xff?: string; method?: 
 }
 
 async function main() {
+  // AI-SRV-005: POST /courses 가 이제 BullMQ 큐를 거쳐야 해서 Redis 가 필요함 — 로컬 검증용 임시 인스턴스.
+  const redisServer = new RedisMemoryServer();
+  process.env.REDIS_URL = `redis://${await redisServer.getHost()}:${await redisServer.getPort()}`;
+
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn'] });
   app.set('trust proxy', 1); // main.ts 와 동일 — 검증도 실제 부트스트랩 설정을 그대로 재현
   app.setGlobalPrefix('api/v1', { exclude: ['health'] });
@@ -77,6 +82,9 @@ async function main() {
   await new Promise((r) => setTimeout(r, 2200));
 
   // ── 2) 코스 생성 "정상 사용" 빈도 → 안 막힘 (① 확인) ──────────────────────────────
+  // AI-SRV-005: POST /courses 가 동기 201(코스 본문)에서 비동기 202(jobId, 큐 enqueue)로 바뀜.
+  // 같은 body 를 반복해도 큐 dedup(진행중 중복 차단)은 jobId 만 재사용할 뿐 응답은 그대로 202 라
+  // 이 테스트(요청 자체가 막히는지)엔 영향 없음.
   const normalUsageResults: number[] = [];
   for (let i = 0; i < EXPENSIVE_BURST_LIMIT; i++) {
     const r = await hit('/api/v1/courses', { token: userA, method: 'POST', body: { area: 35, days: 1, transport: 'car' } });
@@ -84,8 +92,8 @@ async function main() {
     await new Promise((res) => setTimeout(res, 700)); // 한 번 계획하며 다시 생성해보는 정도의 클릭 간격
   }
   check(
-    `코스 생성 정상 빈도(${EXPENSIVE_BURST_LIMIT}회, 700ms 간격) 전부 통과(무회귀)`,
-    normalUsageResults.every((s) => s === 201),
+    `코스 생성 정상 빈도(${EXPENSIVE_BURST_LIMIT}회, 700ms 간격) 전부 통과(무회귀, 202 enqueue)`,
+    normalUsageResults.every((s) => s === 202),
     `statuses=${normalUsageResults.join(',')}`,
   );
 
@@ -148,6 +156,7 @@ async function main() {
 
   console.log(`\n${pass}/${pass + fail} 통과`);
   await app.close();
+  await redisServer.stop();
   if (fail > 0) process.exitCode = 1;
 }
 

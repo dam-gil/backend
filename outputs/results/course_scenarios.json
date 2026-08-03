@@ -1,6 +1,6 @@
 {
   "_comment": "생성 산출물(자동 재생성됨)이지만 코드 없이 검수 가능하도록 커밋하는 스냅샷 — npm run course:scenarios 로 갱신. course = 실제 조립된 코스(day/order/lane/category/moods/reason 포함, Stage0~5 전체 실행), ranking = 후보 전체 평탄 점수 목록(회귀·세부비교용).",
-  "generatedAt": "2026-08-03T05:27:42.087Z",
+  "generatedAt": "2026-08-03T06:28:49.760Z",
   "results": [
     {
       "id": "gyeongbuk-nature-history",
@@ -5189,8 +5189,8 @@
           "lane": "food*",
           "category": "힐링",
           "moods": [],
-          "title": "뱅뱅 BANGBANG",
-          "contentId": "kakao_318601823",
+          "title": "테타라운지바",
+          "contentId": "kakao_2118473347",
           "source": "kakao"
         },
         {
@@ -5199,8 +5199,8 @@
           "lane": "food*",
           "category": "힐링",
           "moods": [],
-          "title": "어센틱",
-          "contentId": "kakao_1064506149",
+          "title": "뱅뱅 BANGBANG",
+          "contentId": "kakao_318601823",
           "source": "kakao"
         },
         {
@@ -5209,8 +5209,8 @@
           "lane": "food*",
           "category": "힐링",
           "moods": [],
-          "title": "테타라운지바",
-          "contentId": "kakao_2118473347",
+          "title": "어센틱",
+          "contentId": "kakao_1064506149",
           "source": "kakao"
         },
         {
