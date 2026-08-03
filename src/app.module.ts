@@ -9,6 +9,7 @@ import { AppThrottlerGuard } from './common/throttling/app-throttler.guard';
 import { BURST_LIMIT, BURST_TTL_MS, DEFAULT_LIMIT, DEFAULT_TTL_MS } from './common/throttling/throttle.config';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
+import { parseRedisConnection } from './redis/redis-connection';
 import { CacheModule } from './common/cache/cache.module';
 import { ExternalApiStatsModule } from './common/external-stats/external-api-stats.module';
 import { S3Module } from './integrations/s3/s3.module';
@@ -39,18 +40,12 @@ import { BlockFilterModule } from './common/moderation/block-filter.module';
     // RedisService(캐시/쿼터용, maxRetriesPerRequest:1 로 짧게 실패)와는 별개 커넥션 — BullMQ 는
     // 블로킹 커맨드를 쓰므로 maxRetriesPerRequest:null 이 필수라 요구사항이 서로 안 맞음.
     BullModule.forRootAsync({
-      useFactory: (config: ConfigService) => {
-        const url = new URL(config.get<string>('REDIS_URL') ?? 'redis://localhost:6379');
-        return {
-          connection: {
-            host: url.hostname,
-            port: Number(url.port || 6379),
-            username: url.username || undefined,
-            password: url.password || undefined,
-            maxRetriesPerRequest: null, // BullMQ 요구사항(블로킹 커맨드 무한 대기 허용)
-          },
-        };
-      },
+      useFactory: (config: ConfigService) => ({
+        connection: {
+          ...parseRedisConnection(config.get<string>('REDIS_URL') ?? 'redis://localhost:6379'),
+          maxRetriesPerRequest: null, // BullMQ 요구사항(블로킹 커맨드 무한 대기 허용)
+        },
+      }),
       inject: [ConfigService],
     }),
     PrismaModule,

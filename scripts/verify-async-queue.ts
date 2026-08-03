@@ -14,12 +14,15 @@ import 'dotenv/config';
 process.env.DATABASE_URL = `${process.env.DATABASE_URL}&pgbouncer=true`;
 
 import * as jwt from 'jsonwebtoken';
+import { Queue, Worker } from 'bullmq';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../src/app.module';
 import { CoursesService } from '../src/modules/courses/courses.service';
+import { CourseGenerationProcessor } from '../src/modules/courses/course-generation.processor';
+import { parseRedisConnection } from '../src/redis/redis-connection';
 import { ensureRedisUrl } from './lib/optional-redis';
 
 const PORT = 3197; // engine(3198)·ratelimit(3199) 과 안 겹치는 전용 포트
@@ -91,55 +94,94 @@ async function main() {
   const jobResult = await waitForJob(tokenFor(userQueued), enqueued.json.jobId);
   check('작업 상태가 완료로 전이됨(폴링으로 관찰)', jobResult.json.state === 'completed', `states=${jobResult.states.join('→')}`);
 
-  // 같은 파이프라인을 큐 없이 직접 호출(별도 사용자) — 두 결과의 "형태"가 같은지 비교해서
-  // 큐가 기존 로직을 감싸기만 했을 뿐 결과를 바꾸지 않았음을 확인(실제 장소 선정은 실시간 TourAPI라
-  // 완전히 같은 값은 아닐 수 있어 구조/불변식으로 비교).
+  // 같은 파이프라인을 큐 없이 직접 호출(별도 사용자)해서 큐 결과와 나란히 비교 — 단, 실 TourAPI/카카오
+  // 호출 결과는 그 순간의 상태(콜드스타트·부분장애 notice 등)에 따라 두 번의 독립적인 실호출이 서로
+  // 다른 notice 유무를 가질 수 있어(운영 환경 실측 중 실제로 관찰됨) "선택적 필드까지 완전히 똑같음"을
+  // 요구하면 자연 드리프트를 버그로 오판함 — 항상 있어야 하는 필드(필수)만 불변식으로 확인.
   const directResultRaw = await originalGenerate(11n, { area: 35, days: 1, transport: 'car' } as any);
-  // BullMQ 는 job 결과를 Redis 에 JSON 으로 저장해서 notice:undefined 같은 키는 사라짐(JSON.stringify
-  // 표준 동작) — HTTP 응답으로 나갈 때도 어차피 같은 직렬화를 거치므로, 공정한 비교를 위해 직접호출
-  // 결과도 같은 JSON 왕복을 시켜서 비교(원본 in-memory 객체 vs 이미 직렬화된 값 비교는 불공평함).
-  const directResult = JSON.parse(JSON.stringify(directResultRaw));
+  const directResult = JSON.parse(JSON.stringify(directResultRaw)); // notice:undefined 등 JSON 직렬화 동작까지 맞춰 공정 비교
   const queuedResult = jobResult.json.result;
+  const REQUIRED_FIELDS = ['id', 'targetArea', 'transport', 'days', 'items', 'algoVersion'];
+  const missingInQueued = REQUIRED_FIELDS.filter((k) => !(k in queuedResult));
+  const missingInDirect = REQUIRED_FIELDS.filter((k) => !(k in directResult));
   check(
-    '큐 결과 구조가 동기 직접호출 결과와 동일(필드셋, JSON 직렬화 기준)',
-    Object.keys(queuedResult).sort().join(',') === Object.keys(directResult).sort().join(','),
-    `queued=${Object.keys(queuedResult).sort()}, direct=${Object.keys(directResult).sort()}`,
+    '큐 결과·직접호출 결과 둘 다 필수 필드(id/targetArea/transport/days/items/algoVersion) 전부 보유',
+    missingInQueued.length === 0 && missingInDirect.length === 0,
+    `queued 누락=${missingInQueued}, direct 누락=${missingInDirect}`,
   );
   check('큐 결과 items 개수 동일 로직(5곳)', queuedResult.items.length === 5 && directResult.items.length === 5, `queued=${queuedResult.items.length}, direct=${directResult.items.length}`);
   check('큐 결과에도 algoVersion 기록됨', typeof queuedResult.algoVersion === 'string' && queuedResult.algoVersion.length > 0, `algoVersion=${queuedResult.algoVersion}`);
 
-  // ── (B)③ 재시도 — 일시 장애(retryable) 는 attempts+backoff 로 재시도 후 성공 ──────────────
+  // ── (B)③ 재시도 — retryable 분기가 실제로 attempts+backoff/UnrecoverableError 로 이어지는지 ──
+  // 운영(EC2)에서는 이미 떠 있는 프로덕션 워커가 'course-generation' 큐를 같이 구독하고 있어서, 거기에
+  // job 을 넣으면 이 스크립트가 patch 한 인스턴스가 아니라 프로덕션의 (patch 안 된) 워커가 먼저 job 을
+  // 채갈 수도 있음(둘 다 정상 워커라 어느 쪽이 처리해도 "성공"하긴 하지만, 그러면 이 스크립트의
+  // monkeypatch 가 실제로 관찰되지 못함 — 검증 자체가 무의미해짐). 그래서 재시도 분기 검증만은 실제
+  // CourseGenerationProcessor.process()(재구현 아님, 같은 코드)를 별도 이름의 격리 큐에 붙여서 이
+  // 프로세스만의 워커로 돌린다 — 프로덕션 큐와 충돌 없이 진짜 재시도 로직을 확실히 관찰하기 위함.
   {
-    let calls = 0;
-    coursesService.generate = (async (...args: Parameters<typeof originalGenerate>) => {
-      calls++;
-      if (calls < 3) throw Object.assign(new Error('simulated transient failure'), { retryable: true });
-      return originalGenerate(...args);
-    }) as typeof originalGenerate;
+    const processor = app.get(CourseGenerationProcessor);
+    const verifyQueueName = `course-generation-verify-${Date.now()}`;
+    const connection = parseRedisConnection(process.env.REDIS_URL!);
+    const verifyQueue = new Queue(verifyQueueName, { connection: { ...connection, maxRetriesPerRequest: null } });
+    const verifyWorker = new Worker(verifyQueueName, (job) => processor.process(job), {
+      connection: { ...connection, maxRetriesPerRequest: null },
+      concurrency: 1,
+    });
+    await verifyWorker.waitUntilReady();
+    // 최종 실패 사유는 재조회한 Job 이 아니라 Worker 의 'failed' 이벤트에서 직접 받는다 — job.failedReason
+    // 은 attempts 를 모두 소진한 "최종" 실패에서만 채워지는 게 아니라 재시도 사이 중간 실패에도 매번
+    // 갱신되는 필드라, 이 짧은 검증 스크립트에서 폴링 타이밍에 따라 값이 비어보일 수 있어 신뢰 못 함.
+    const failedReasons = new Map<string, string>();
+    verifyWorker.on('failed', (job, err) => {
+      if (job) failedReasons.set(job.id!, err.message);
+    });
 
-    const retryUser = 12;
-    const r = await postCourse(tokenFor(retryUser), { area: 35, days: 1, transport: 'car' });
-    const done = await waitForJob(tokenFor(retryUser), r.json.jobId);
-    check('일시 장애 2회 후 재시도로 결국 완료됨', done.json.state === 'completed' && calls === 3, `state=${done.json.state}, calls=${calls}`);
+    async function waitForIsolatedJob(jobId: string, timeoutMs = 20000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const job = await verifyQueue.getJob(jobId);
+        const state = await job?.getState();
+        if (state === 'completed' || state === 'failed') return { state, job: job!, failedReason: failedReasons.get(jobId) };
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      throw new Error(`격리 큐 job ${jobId} 타임아웃`);
+    }
 
-    coursesService.generate = originalGenerate;
-  }
+    // ③-a 일시 장애(retryable) 는 attempts+backoff 로 재시도 후 성공
+    {
+      let calls = 0;
+      coursesService.generate = (async (...args: Parameters<typeof originalGenerate>) => {
+        calls++;
+        if (calls < 3) throw Object.assign(new Error('simulated transient failure'), { retryable: true });
+        return originalGenerate(...args);
+      }) as typeof originalGenerate;
 
-  // ── (B)③ 재시도 안 함 — 재시도 가치 없는 실패(retryable:false)는 즉시 종결(attempts 낭비 없음) ──
-  {
-    let calls = 0;
-    coursesService.generate = (async () => {
-      calls++;
-      throw Object.assign(new Error('simulated permanent failure'), { retryable: false });
-    }) as typeof originalGenerate;
+      await verifyQueue.add('generate', { userId: '12', dto: { area: 35, days: 1, transport: 'car' } }, { jobId: 'retry-success', attempts: 3, backoff: { type: 'exponential', delay: 1000 } });
+      const done = await waitForIsolatedJob('retry-success');
+      check('일시 장애 2회 후 재시도로 결국 완료됨', done.state === 'completed' && calls === 3, `state=${done.state}, calls=${calls}`);
 
-    const failUser = 13;
-    const r = await postCourse(tokenFor(failUser), { area: 35, days: 1, transport: 'car' });
-    const done = await waitForJob(tokenFor(failUser), r.json.jobId);
-    check('재시도 가치 없는 실패는 1회만 시도하고 즉시 실패 처리(UnrecoverableError)', done.json.state === 'failed' && calls === 1, `state=${done.json.state}, calls=${calls}`);
-    check('실패 사유가 응답에 노출됨', typeof done.json.error === 'string' && done.json.error.includes('simulated permanent failure'), `error=${done.json.error}`);
+      coursesService.generate = originalGenerate;
+    }
 
-    coursesService.generate = originalGenerate;
+    // ③-b 재시도 가치 없는 실패(retryable:false)는 즉시 종결(attempts 낭비 없음)
+    {
+      let calls = 0;
+      coursesService.generate = (async () => {
+        calls++;
+        throw Object.assign(new Error('simulated permanent failure'), { retryable: false });
+      }) as typeof originalGenerate;
+
+      await verifyQueue.add('generate', { userId: '13', dto: { area: 35, days: 1, transport: 'car' } }, { jobId: 'retry-permanent', attempts: 3, backoff: { type: 'exponential', delay: 1000 } });
+      const done = await waitForIsolatedJob('retry-permanent');
+      check('재시도 가치 없는 실패는 1회만 시도하고 즉시 실패 처리(UnrecoverableError)', done.state === 'failed' && calls === 1, `state=${done.state}, calls=${calls}`);
+      check('실패 사유가 노출됨', typeof done.failedReason === 'string' && done.failedReason.includes('simulated permanent failure'), `error=${done.failedReason}`);
+
+      coursesService.generate = originalGenerate;
+    }
+
+    await verifyWorker.close();
+    await verifyQueue.obliterate({ force: true }); // 격리 큐는 검증 전용이라 흔적도 안 남김
   }
 
   // ── (B)④ 중복 작업 차단 — 진행 중엔 dedup, 완료 후엔 재생성 허용 ──────────────────────
