@@ -1,7 +1,11 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { APP_FILTER } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
+import { JwtModule } from '@nestjs/jwt';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { RequestLoggerMiddleware } from './common/logging/request-logger.middleware';
+import { AppThrottlerGuard } from './common/throttling/app-throttler.guard';
+import { BURST_LIMIT, BURST_TTL_MS, DEFAULT_LIMIT, DEFAULT_TTL_MS } from './common/throttling/throttle.config';
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { CacheModule } from './common/cache/cache.module';
@@ -25,6 +29,11 @@ import { BlockFilterModule } from './common/moderation/block-filter.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }), // .env 전역 로드
+    JwtModule.register({}), // AppThrottlerGuard 가 Authorization 헤더의 JWT sub 를 읽어 tracker 키로 씀(검증 없이 decode 만)
+    ThrottlerModule.forRoot([
+      { name: 'burst', ttl: BURST_TTL_MS, limit: BURST_LIMIT }, // AI-SRV-013 — 짧은 창 버스트 차단
+      { name: 'default', ttl: DEFAULT_TTL_MS, limit: DEFAULT_LIMIT }, // AI-SRV-013 — 엔드포인트별 분당 기본 한도
+    ]),
     PrismaModule,
     RedisModule,
     CacheModule,
@@ -46,6 +55,7 @@ import { BlockFilterModule } from './common/moderation/block-filter.module';
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter }, // 표준 에러 응답
+    { provide: APP_GUARD, useClass: AppThrottlerGuard }, // AI-SRV-013 — 요청 제한(전역, 라우트별 @Throttle/@SkipThrottle 로 오버라이드)
   ],
 })
 export class AppModule implements NestModule {

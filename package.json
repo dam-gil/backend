@@ -20,7 +20,8 @@
     "regions:seed": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/seed-regions.ts",
     "regions:verify": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-regions.ts",
     "places:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-place-cache.ts",
-    "resilience:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-resilience.ts"
+    "resilience:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-resilience.ts",
+    "ratelimit:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-rate-limit.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",
@@ -31,6 +32,7 @@
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11.0.0",
     "@nestjs/swagger": "^11.4.5",
+    "@nestjs/throttler": "^6.5.0",
     "@prisma/client": "^6.2.0",
     "bcryptjs": "^2.4.3",
     "class-transformer": "^0.5.1",
