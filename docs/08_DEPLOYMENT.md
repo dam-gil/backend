@@ -38,15 +38,19 @@ EC2 (~/triplog-backend/)
 
 - `db` 컨테이너는 named volume(`triplog-backend_pgdata`)로 영속화, 외부 미노출(호스트 포트 매핑 없음).
 - `app` 컨테이너는 `127.0.0.1:3100`에만 바인딩 — 외부에서 3100 직접 접근 불가, Caddy가 80/443에서 리버스 프록시.
-- 코드는 GitHub 리포가 비공개라 `rsync`로 로컬→서버 전달(CI 없음). 재배포 시:
+- **배포는 AI-SRV-017(2026-08-03)부터 GitHub Actions 자동화**(§7 참고) — `main` 에 push 되고 테스트·
+  staging 검증을 통과하면 자동 배포. 수동 배포가 필요할 때(CI 없이 급하게)만 아래 절차:
   ```bash
   rsync -az -e "ssh -i ~/.ssh/triplog-key.pem" \
     --exclude node_modules --exclude .git --exclude dist --exclude .env \
     ./ ubuntu@43.201.230.238:~/triplog-backend/
   ssh -i ~/.ssh/triplog-key.pem ubuntu@43.201.230.238 \
-    'cd ~/triplog-backend && sudo docker compose -f docker-compose.prod.yml up -d --build'
+    'cd ~/triplog-backend && sudo bash scripts/deploy/deploy.sh manual-$(date +%s)'
   ```
-- 스키마 변경 시: `sudo docker compose -f docker-compose.prod.yml exec app npx prisma db push` (마이그레이션 파일이 생기면 `migrate deploy`로 전환).
+  (`scripts/deploy/deploy.sh` 가 빌드→마이그레이션→교체→헬스체크→실패 시 자동 롤백까지 다 함 — CI 가 SSH 로 호출하는 것과 동일한 스크립트.)
+- 스키마 변경: **`prisma migrate deploy`**(AI-SRV-017 로 `db push` 에서 전환 완료, §7-2 참고) — 배포
+  스크립트가 매번 자동 실행. 로컬에서 스키마를 바꾸면 `npx prisma migrate dev --name <설명>` 으로
+  마이그레이션 파일을 만들어 커밋하면 됨(`migrate dev` 는 로컬 전용, 운영엔 `migrate deploy` 만 씀).
 
 ---
 
@@ -113,8 +117,111 @@ docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --bui
 docker compose -f docker-compose.staging.yml down
 ```
 운영과 같은 호스트에서 나란히 띄워도 컨테이너 이름(`triplog-staging-*`)·포트(3101)·볼륨이 전부
-분리돼 있어 충돌하지 않는다. **AI-SRV-017(CI/CD 배포 단계 분리)에서 이 프로파일을 "배포 파이프라인이
-먼저 올리고 검증한 뒤 production 으로 승격"하는 타깃으로 그대로 재사용할 계획.**
+분리돼 있어 충돌하지 않는다. **AI-SRV-017(2026-08-03)로 이 프로파일이 실제 CI/CD 파이프라인의
+"배포 전 검증" 단계로 편입됨** — 단, 실제로는 EC2 가 아니라 GitHub Actions 러너 자체 안에서
+뜨고 검증된 뒤 사라진다(§7-1 참고, EC2 리소스 전혀 안 씀).
+
+---
+
+## 7. CI/CD (AI-SRV-017)
+
+> 완료기준: "검증된 코드만 운영 환경에 배포되고 실패 시 롤백할 수 있다." 워크플로:
+> `.github/workflows/deploy.yml`. 단일 EC2 라 k8s/레지스트리 없이 GitHub Actions + SSH 배포 +
+> 로컬 이미지 태그 롤백 수준으로(과설계 금지).
+
+### 7-1. 파이프라인 구조 (3단계)
+
+```
+push/PR ──▶ test(①) ──▶ staging-verify(②) ──▶ deploy-production(③)
+            모든 push/PR      main/staging push       main push 이고
+            외부API 안 씀      또는 수동 트리거          위 두 단계 통과 시만
+            (쿼터 0)          (GH 러너 내부, EC2 안 건드림)
+```
+
+1. **`test`**(모든 push/PR) — `tsc`/`nest build` + `docker build`(Dockerfile 자체 검증) + 빈 DB에
+   `prisma migrate deploy`(마이그레이션이 실제로 깨끗이 적용되는지) + `env:verify`/`regions:seed`/
+   `regions:verify`(전부 DB 전용, TourAPI/카카오 안 씀 — push/PR 마다 돌아도 쿼터 소모 0). **여기서
+   실패하면 뒤 단계가 아예 안 돎**(GitHub Actions `needs:` 의존성 — 배포 차단).
+2. **`staging-verify`**(main/staging push 또는 `workflow_dispatch` 수동 트리거) — 운영 배포 전
+   게이트. TourAPI/카카오 실호출이 필요한 무거운 검증(`places`/`resilience`/`ratelimit`/`engine`/
+   `queue:verify`, `course:full`/`scenarios`)을 전부 여기서 실행 + `docker-compose.staging.yml`
+   자체(배포 아티팩트)가 실제로 빌드·기동되는지 스모크 확인. **전부 GitHub Actions 러너 내부의
+   임시 컨테이너에서만 돎** — EC2 를 전혀 안 건드리고, 잡이 끝나면 아무 흔적도 안 남음(상시
+   스테이징 서버 없음, AI-SRV-001 결정 그대로). TourAPI 는 일일 호출 한도가 낮아서(00_STATUS.md
+   AI-SRV-003 참고) 이 단계를 push/PR 마다가 아니라 "운영에 실제로 올라가기 직전"에만 돌리는 게
+   핵심 설계 판단.
+3. **`deploy-production`**(main 에 실제 push 되고 위 두 단계를 통과했을 때만) — SSH 로 EC2 에
+   코드 rsync 후 `scripts/deploy/deploy.sh <git-sha>` 실행(§7-3).
+
+### 7-2. `prisma db push` → `migrate` 전환 (③, 2026-08-03 완료)
+
+운영 DB 는 지금까지 `db push`(마이그레이션 이력 없음)로 만들어져 왔고 **실 데이터가 있어서** 전환이
+가장 위험한 작업이었음 — 아래 순서로 전부 실측 확인하며 진행(코드 변경 아니라 1회성 운영 작업, 자동화
+안 함):
+
+1. **백업 + 복원 리허설**: `backup-postgres.sh` 로 신선한 백업(S3) 뜨고, `restore-postgres.sh` 로
+   격리된 임시 컨테이너에 실제 복원해서 21개 테이블·전체 데이터가 정상 복원됨을 확인(문제 생기면
+   여기서 복구할 수 있는 안전망 확보 후 진행).
+2. **드리프트 확인**: `prisma migrate diff --from-url <운영 DB> --to-schema-datamodel schema.prisma`
+   → **빈 마이그레이션(드리프트 0)** 확인 — `db push` 가 그동안 정확히 동기화해왔다는 뜻.
+3. **초기 마이그레이션 생성+검사**: `migrate diff --from-empty` 로 `prisma/migrations/
+   20260803101430_init/migration.sql` 생성 → 육안으로 `CREATE SCHEMA/ENUM/TABLE/INDEX` 뿐이고
+   `DROP`/`ALTER`/`DELETE` 전혀 없음을 확인 → 별도 임시 DB에 실제 적용해서 클린 적용 + 결과
+   스키마가 schema.prisma 와 diff 0 임을 먼저 검증(운영 건드리기 전 dry-run).
+4. **베이스라인 기록**: 운영 DB 에 `prisma migrate resolve --applied 20260803101430_init` —
+   테이블을 재생성하지 않고 "이미 적용됨"만 `_prisma_migrations` 테이블에 기록
+   (`applied_steps_count=0` 로 재실행이 아니라 마킹임을 확인).
+5. **검증**: `migrate deploy` 실행 → **"No pending migrations to apply"** 확인 — 베이스라인 정확함.
+
+베이스라인 전 과정에서 앱 컨테이너는 한 번도 재시작되지 않음(이미지만 새로 빌드, 기존 컨테이너는
+그대로 서빙 계속) — `/health` 무중단, 데이터 행수 전부 무변경 확인. **이후 배포 파이프라인은
+`migrate deploy` 만 사용**(멱등 — pending 없으면 아무것도 안 함, 자동화에 안전).
+
+### 7-3. 배포 스크립트 + 자동 롤백 (④)
+
+`scripts/deploy/deploy.sh <git-sha>` (EC2 에서 실행, CI 가 SSH 로 호출):
+
+1. git SHA 로 새 이미지 빌드(`triplog-backend-app:<sha>`) — **현재 운영 컨테이너는 안 건드림**.
+2. 그 새 이미지로 `prisma migrate deploy` 1회성 실행 — **실패하면 여기서 즉시 중단**(운영은 구버전
+   그대로 서빙 중이라 안전, 컨테이너 교체 자체를 안 함).
+3. 마이그레이션 성공 시에만 `app` 컨테이너를 새 이미지로 교체(`docker compose up -d app`).
+4. `/health` 헬스체크 재시도(최대 15회, 3초 간격).
+5. **통과하면**: 그 태그를 `.last_good_tag` 에 기록, 오래된 이미지 정리(현재+직전 태그만 보존).
+6. **실패하면**: `.last_good_tag` 에 기록된 **직전 정상 태그로 재빌드 없이 즉시 `up -d`**(이미지가
+   이미 로컬에 있어서 몇 초 안에 복구) → 다시 헬스체크로 롤백 성공까지 확인 → 그래도 워크플로
+   자체는 **실패로 종료**(롤백은 됐지만 새 코드에 문제가 있었다는 걸 사람이 알아야 하므로).
+
+레지스트리 없이 EC2 로컬 Docker 이미지 캐시만으로 롤백(단일 인스턴스라 이걸로 충분, 과설계 금지) —
+git 이 서버에 없어도(rsync 전용) 태그만 바꿔서 즉시 복구 가능한 게 핵심.
+
+**실측 검증(2026-08-03)**: 운영 EC2 위에 `docker-compose.staging.yml` 을 완전히 격리된 임시
+디렉터리(`~/triplog-rollback-test`, 별도 포트 3101·별도 이미지 이름·별도 컨테이너/볼륨 — 운영
+`~/triplog-backend`/컨테이너/DB 는 전혀 안 건드림)로 띄워서 `deploy.sh` 로직을 그대로 재현:
+- 정상 버전(`v1-good`) 배포 → 헬스체크 통과 → 정상 태그로 기록됨.
+- `/health` 가 항상 예외를 던지도록 **일부러 깨뜨린 버전**(`v2-broken`)을 배포 → 빌드·마이그레이션은
+  성공, 컨테이너 교체 후 헬스체크 15회 전부 실패 → **자동으로 `v1-good` 로 롤백** → 롤백 후 헬스체크
+  통과 확인(`✅ 롤백 성공`). 스크립트는 최종적으로 실패로 종료(사람이 알 수 있게).
+- 검증 끝나고 임시 컨테이너·볼륨·이미지·디렉터리 전부 삭제. **운영 컨테이너(`triplog-backend-app-1`)
+  는 이 테스트 도중 단 한 번도 재시작되지 않음**(uptime 연속) — `/health` 로 실측 확인.
+
+### 7-4. 필요한 GitHub Secrets
+
+리포 Settings → Secrets and variables → Actions 에 아래 5개 등록 필요:
+
+| Secret | 값 | 용도 |
+| --- | --- | --- |
+| `EC2_SSH_PRIVATE_KEY` | `~/.ssh/triplog-key.pem` 파일 전체 내용(BEGIN/END 포함) | `deploy-production` 이 SSH 접속 |
+| `EC2_HOST` | `43.201.230.238` (또는 `dam-gil.duckdns.org`) | SSH 대상 호스트 |
+| `EC2_USER` | `ubuntu` | SSH 사용자 |
+| `TOUR_API_KEY` | data.go.kr 서비스키(운영 `.env` 와 동일 값) | `staging-verify` 의 실 TourAPI 검증용 |
+| `KAKAO_REST_KEY` | 카카오 REST 키(운영 `.env` 와 동일 값, 비어있어도 무방) | `staging-verify` 의 실 카카오 검증용 |
+
+`POSTGRES_PASSWORD`/`JWT_SECRET`(CI 안에서만 쓰는 임시값)은 워크플로가 매 실행마다 즉석에서
+만들어 쓰므로 시크릿으로 저장할 필요 없음 — 운영 `.env` 의 실제 값과는 무관.
+
+**운영 `.env` 자체는 CI 가 절대 안 건드림** — `deploy-production` 은 코드만 rsync(`--exclude .env`)
+하고 그 위에서 이미 서버에 있는 `.env` 를 그대로 읽는 방식이라, GitHub Actions 는 운영 DB
+비밀번호/JWT_SECRET 을 아예 알 필요가 없음(SSH 키+호스트만 있으면 됨).
 
 ---
 
@@ -154,7 +261,7 @@ sudo /opt/triplog/restore-postgres.sh /var/backups/triplog/triplog-XXXX.sql.gz
 
 - **단일 인스턴스 — 가용성 한계**: 인스턴스가 죽으면(하드웨어 장애·수동 재부팅 등) 서비스가 중단됨. Auto Scaling/다중 AZ 없음. 지금은 상시가동 1대로 데모·MVP 목적엔 허용하기로 한 트레이드오프.
 - **RDS 자동백업 없음** — 위 §4의 수동(cron) 백업이 유일한 보호장치. 백업 스크립트/cron이 죽으면 무방비 상태가 되니 `/var/log/triplog-backup.log`를 가끔 확인할 것.
-- **Redis/S3/BullMQ 없음** — 캐시·쿼터가드 비활성(TourAPI 매 요청 직접 호출, graceful degrade라 에러는 안 남), 미디어 업로드 기능은 호출 시 에러.
+- **S3/미디어 없음** — 미디어 업로드(`POST /media/*`) 기능은 호출 시 에러(graceful degrade 라 앱 자체는 안 죽음). Redis/BullMQ 는 AI-SRV-005(2026-08-03)로 이미 배포됨(§3 참고) — 더 이상 한계 아님.
 - **`KAKAO_REST_KEY`, `ADMIN_USER_IDS` 비어있음** — 카카오 키 입력 전까지 로그인/Local 연동 불가, 운영자 지정 전까지 신고 상태변경 API 사용 불가(기능 자체는 정상 배포됨).
 
 ---
