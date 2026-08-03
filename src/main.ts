@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 
@@ -11,8 +12,14 @@ import { AppModule } from './app.module';
 };
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: false });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: false });
   const config = app.get(ConfigService);
+
+  // AI-SRV-013: Caddy(리버스 프록시)가 EC2 안에서 앱과 같은 호스트로 딱 한 홉만 앞에 있음
+  // (08_DEPLOYMENT.md — app 은 127.0.0.1:3100 에만 바인딩) — trust proxy=1 로 정확히 그 한 홉만
+  // 신뢰해서 X-Forwarded-For 의 실제 클라이언트 IP를 req.ip 로 읽는다(설정 안 하면 전부 Caddy의
+  // 사설 IP로 잡혀 IP 기준 rate limit 이 사실상 전체 트래픽을 한 버킷으로 묶어버림).
+  app.set('trust proxy', 1);
 
   // /api/v1 전역 프리픽스 (인프라 프로브용 /health 는 제외)
   app.setGlobalPrefix('api/v1', { exclude: ['health'] });
