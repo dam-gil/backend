@@ -37,6 +37,11 @@ services:
 
   app:
     build: .
+    image: triplog-backend-app:${DEPLOY_TAG:-latest} # AI-SRV-017 — git SHA 로 태깅해서 여러 버전을
+    # 로컬 이미지 캐시에 동시에 보관(레지스트리 불필요, 단일 EC2라 호스트 자체가 저장소).
+    # scripts/deploy/deploy.sh 가 DEPLOY_TAG=<sha> 로 build+up 하고, 헬스체크 실패 시 DEPLOY_TAG=
+    # <이전 sha> 로 다시 up 만 하면(재빌드 없이) 즉시 롤백됨 — .last_good_tag 파일에 마지막 정상
+    # 태그를 기록해뒀다가 그 값을 씀.
     restart: unless-stopped
     env_file: .env # 이 서버(EC2)에서 운영 시크릿 파일명은 그대로 .env 유지(docker compose 자체의
     # ${POSTGRES_PASSWORD} 치환도 같은 이름의 .env 를 자동으로 읽어서 씀 — 여기서 파일명을

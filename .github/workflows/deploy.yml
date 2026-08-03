@@ -1,0 +1,152 @@
+name: CI/CD
+
+# AI-SRV-017 — 3단계: test(모든 push/PR, 빠른 게이트, 외부 API 안 씀) → staging-verify(main/staging
+# push 또는 수동 트리거, 무거운 실외부API 검증 스위트 전부 — GitHub Actions 러너 안에서만 도는 임시
+# 환경이라 EC2 안 건드리고 비용 0) → deploy-production(main push 이고 앞 두 단계 다 통과했을 때만,
+# 실제 EC2 배포 + 헬스체크 + 실패 시 자동 롤백). 상시 스테이징 서버 없음(AI-SRV-001 결정 그대로).
+
+on:
+  push:
+    branches: [main, staging]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: false # 배포 도중 취소돼서 애매한 상태로 남는 것 방지 — 대신 뒤 실행은 대기
+
+jobs:
+  # ── ① 빠른 게이트 — 모든 push/PR. 외부 API 키 불필요(TourAPI/카카오 안 씀), 쿼터 소모 0. ──────
+  test:
+    name: Test & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: triplog
+          POSTGRES_PASSWORD: triplog
+          POSTGRES_DB: triplog
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U triplog" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://triplog:triplog@localhost:5432/triplog?schema=public
+      JWT_SECRET: ci-test-secret-not-for-prod
+      APP_ENV: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - name: 마이그레이션이 빈 DB에 깨끗이 적용되는지 확인(③)
+        run: npx prisma migrate deploy
+      - run: npm run build
+      - name: Dockerfile 이 실제로 빌드되는지 확인
+        run: docker build -t triplog-backend-app:ci-test .
+      - run: npm run env:verify
+      - run: npm run regions:seed
+      - run: npm run regions:verify
+
+  # ── ② 운영 배포 전 게이트 — main/staging push 또는 수동 트리거일 때만. 외부 API 실제로 호출하는
+  # 무거운 검증 전부 여기서(쿼터 있는 TourAPI 라 push/PR마다는 안 돌림) + docker-compose.staging.yml
+  # 자체(배포 아티팩트)가 실제로 빌드·기동되는지 스모크 확인. 전부 GitHub Actions 러너 내부 임시
+  # 컨테이너에서만 돌아서 끝나면 아무 흔적도 안 남음(상시 스테이징 서버 없음, AI-SRV-001). ──────────
+  staging-verify:
+    name: Staging Verify
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: triplog
+          POSTGRES_PASSWORD: triplog
+          POSTGRES_DB: triplog
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U triplog" --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://triplog:triplog@localhost:5432/triplog?schema=public
+      REDIS_URL: redis://localhost:6379
+      JWT_SECRET: ci-staging-secret-not-for-prod
+      TOUR_API_KEY: ${{ secrets.TOUR_API_KEY }}
+      KAKAO_REST_KEY: ${{ secrets.KAKAO_REST_KEY }}
+      APP_ENV: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy
+      - run: npm run build
+
+      - name: docker-compose.staging.yml 스모크 테스트(배포 아티팩트 자체 검증)
+        run: |
+          cat > .env.staging <<EOF
+          PORT=3100
+          POSTGRES_PASSWORD=ci-staging-pw
+          JWT_SECRET=ci-staging-secret-not-for-prod
+          TOUR_API_KEY=${{ secrets.TOUR_API_KEY }}
+          KAKAO_REST_KEY=${{ secrets.KAKAO_REST_KEY }}
+          EOF
+          docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
+          ok=false
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:3101/health | grep -q '"appEnv":"staging"'; then
+              echo "staging 스모크 통과"; ok=true; break
+            fi
+            echo "대기 중... ($i/20)"; sleep 3
+          done
+          docker compose -f docker-compose.staging.yml logs app --tail=100
+          docker compose -f docker-compose.staging.yml down -v
+          rm -f .env.staging
+          [ "$ok" = "true" ]
+
+      - name: 무거운 검증 스위트(실 TourAPI/카카오, 위 GH 서비스 컨테이너 DB/Redis 대상 — staging 스모크와 별개 인스턴스)
+        run: |
+          npm run places:verify
+          npm run resilience:verify
+          npm run ratelimit:verify
+          npm run engine:verify
+          npm run queue:verify
+          npm run course:full
+          npm run course:scenarios
+
+  # ── ③ 운영 배포 — main 에 실제로 push 됐고 위 두 게이트를 다 통과했을 때만. ─────────────────────
+  deploy-production:
+    name: Deploy to Production
+    needs: staging-verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+      - name: known_hosts 등록
+        run: ssh-keyscan -H "${{ secrets.EC2_HOST }}" >> ~/.ssh/known_hosts
+      - name: 코드 rsync(.env 는 절대 안 건드림)
+        run: |
+          rsync -az --exclude node_modules --exclude .git --exclude dist --exclude .env \
+            ./ ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:~/triplog-backend/
+      - name: 배포(빌드→마이그레이션→교체→헬스체크, 실패 시 스크립트가 자동 롤백)
+        run: |
+          ssh ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }} \
+            "cd ~/triplog-backend && chmod +x scripts/deploy/deploy.sh && sudo bash scripts/deploy/deploy.sh ${{ github.sha }}"

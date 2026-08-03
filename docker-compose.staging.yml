@@ -40,6 +40,8 @@ services:
 
   app:
     build: .
+    image: triplog-backend-app-staging:${DEPLOY_TAG:-latest} # AI-SRV-017 — prod 와 동일한 태그
+    # 기반 무재빌드 롤백 구조(deploy.sh)를 그대로 재현할 수 있게 이름만 분리(prod 이미지와 안 섞임).
     container_name: triplog-staging-app
     restart: unless-stopped
     env_file: .env.staging
