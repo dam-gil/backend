@@ -2,7 +2,7 @@
 
 > 기준일: 2026-07-31 · 이 문서가 "지금까지 완료된 것 / 다음에 할 것"의 단일 기준이다.
 > 태스크를 새로 진행할 때는 **여기부터 갱신**한다. 세부 구현 이력은 [05_BUILD_PROGRESS.md](./05_BUILD_PROGRESS.md), 사람이 해야 할 액션은 [07_NEXT_STEPS.md](./07_NEXT_STEPS.md) 참고.
-> 동기화 상태: git(`origin/main`) = 로컬 = EC2(`43.201.230.238` / `dam-gil.duckdns.org`) — 코드 기준 완전 일치(2026-08-03 확인, AI-SRV-004 배포+`prisma db push`(algoVersion 컬럼)+검증스크립트 12/12 통과).
+> 동기화 상태: git(`origin/main`) = 로컬 = EC2(`43.201.230.238` / `dam-gil.duckdns.org`) — 코드 기준 완전 일치(2026-08-03 확인, AI-SRV-005+Redis 배포(docker-compose.prod.yml redis 서비스 추가, 스키마 변경 없음)+`npm run queue:verify` 16/16 통과, `/health` redis:up+status:ok 실측 확인).
 > **2026-07-31 Notion 완료기준 대조 검증** 수행 — 아래 각 태스크에 ✅검증완료/⚠️갭있음 반영, 하단 [갭 후속 목록](#갭-후속-목록-우선순위별-2026-07-31-검증) 참고. 코드 변경 없음(검증·문서화만).
 
 ---
