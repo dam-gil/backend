@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { PlaceCache } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RegionsService } from '../regions/regions.service';
+import { haversineKm } from '../recommend/course-router';
 import { normalizeKakaoPlaceType, normalizeTourPlaceType } from './place-type.util';
 
 /**
@@ -111,6 +113,79 @@ export class PlaceCacheService {
         fetchedAt: new Date(),
       },
     });
+  }
+
+  // ── AI-SRV-012 장애 시 폴백 읽기 경로 ──────────────────────────────
+  // TourAPI/카카오가 재시도까지 실패했을 때 PlacesService 가 이 아래 메서드들로 place_cache 를
+  // 대신 서빙한다. 카카오는 대상 아님(부분격리로 "카페 없이 완성"이 정책 — 캐시로 대체 서빙 안 함).
+
+  /** 상세 폴백 — contentId 정확일치. */
+  async findByContentId(contentId: string): Promise<PlaceCache | null> {
+    return this.prisma.placeCache.findUnique({ where: { contentId } });
+  }
+
+  /** 검색 폴백 — 제목 부분일치(캐시 규모가 작아 LIKE 전수 스캔으로 충분, 대량 배치 전까지). */
+  async searchByTitle(query: string, limit: number): Promise<PlaceCache[]> {
+    if (!query) return [];
+    return this.prisma.placeCache.findMany({ where: { source: 'tour', title: { contains: query } }, take: limit });
+  }
+
+  /** nearby() 폴백 — 좌표 반경 내(미터), 가까운 순. */
+  async findNearby(lat: number, lng: number, radiusMeters: number, limit: number, contentTypeId?: string): Promise<PlaceCache[]> {
+    const radiusKm = radiusMeters / 1000;
+    const candidates = await this.prisma.placeCache.findMany({
+      where: { source: 'tour', lat: { not: null }, lng: { not: null }, ...(contentTypeId ? { contentTypeId } : {}) },
+    });
+    return candidates
+      .map((c) => ({ c, dist: haversineKm({ lat, lng }, { lat: c.lat!, lng: c.lng! }) }))
+      .filter((x) => x.dist <= radiusKm)
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, limit)
+      .map((x) => x.c);
+  }
+
+  /** areaBased() 폴백 — regionId 로. 대상이 시도 행이면 소속 시군구 캐시도 같이 포함(코스생성 후보풀 커버리지). */
+  async listByRegion(regionId: number, contentTypeId: string | undefined, limit: number): Promise<PlaceCache[]> {
+    const region = await this.prisma.region.findUnique({ where: { id: regionId } });
+    if (!region) return [];
+    let regionIds = [regionId];
+    if (region.level === 'sido') {
+      const children = await this.prisma.region.findMany({ where: { parentId: regionId }, select: { id: true } });
+      regionIds = regionIds.concat(children.map((c) => c.id));
+    }
+    return this.prisma.placeCache.findMany({
+      where: { source: 'tour', regionId: { in: regionIds }, ...(contentTypeId ? { contentTypeId } : {}) },
+      take: limit,
+    });
+  }
+
+  /** PlaceCache row → TourAPI 원시 item 모양 복원(하위 호출부가 기대하는 필드명 그대로 — courses/recommend 무변경). */
+  async toRawTourItem(cache: PlaceCache): Promise<Record<string, any>> {
+    let areacode = '';
+    let sigungucode = '';
+    if (cache.regionId != null) {
+      const region = await this.prisma.region.findUnique({ where: { id: cache.regionId } });
+      if (region) {
+        areacode = String(region.tourApiAreaCode);
+        sigungucode = region.tourApiSigunguCode != null ? String(region.tourApiSigunguCode) : '';
+      }
+    }
+    return {
+      contentid: cache.contentId,
+      contenttypeid: cache.contentTypeId ?? '',
+      title: cache.title ?? '',
+      addr1: cache.addr1 ?? '',
+      mapx: cache.lng != null ? String(cache.lng) : '',
+      mapy: cache.lat != null ? String(cache.lat) : '',
+      cat1: cache.cat1 ?? '',
+      cat2: cache.cat2 ?? '',
+      cat3: cache.cat3 ?? '',
+      firstimage: cache.firstImage ?? '',
+      firstimage2: '',
+      overview: cache.overview ?? '',
+      areacode,
+      sigungucode,
+    };
   }
 
   /** area/sigungu 코드 우선, 비어있으면(TourAPI 데이터 결손) 좌표 최근접 폴백. */

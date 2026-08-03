@@ -1,7 +1,8 @@
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { CacheService } from '../../common/cache/cache.service';
 import { TourApiResult, TourApiService } from '../../integrations/tour-api/tour-api.service';
 import { KakaoLocalService, KakaoSearchResult } from '../../integrations/kakao-local/kakao-local.service';
+import { RegionsService } from '../regions/regions.service';
 import { PlaceCacheService } from './place-cache.service';
 
 // 캐시 TTL(초) — docs/04_BACKEND_DESIGN §6.1
@@ -30,19 +31,26 @@ export interface PlaceDetail {
     img: string;
   }[];
   course: { num: number; name: string; overview: string; img: string; contentId: string }[];
+  degraded?: boolean; // AI-SRV-012 — place_cache 폴백으로 대체된 결과면 true
 }
 
 /**
  * TourAPI 프록시 (캐시 경유). 프로토타입 server.js 의 nearby/search/detail/festival/course 이식.
  * 캐시 미스일 때만 실호출하며, 실호출 전 일일 쿼터를 소비/검사한다.
+ * AI-SRV-012: 외부 호출이 재시도까지 실패하면 nearby/search/areaBased/detail 은 place_cache 로
+ * 폴백해 "가능한 범위"의 결과를 서빙(degraded:true 로 표시) — 카카오는 폴백 대상 아님(부분격리로
+ * "카페 없이 완성"이 정책, 캐시로 대체 서빙하지 않음).
  */
 @Injectable()
 export class PlacesService {
+  private readonly logger = new Logger(PlacesService.name);
+
   constructor(
     private readonly tour: TourApiService,
     private readonly kakao: KakaoLocalService,
     private readonly cache: CacheService,
     private readonly placeCache: PlaceCacheService,
+    private readonly regions: RegionsService,
   ) {}
 
   /** 실호출 래퍼: 쿼터 소비 → 초과 시 503 */
@@ -85,36 +93,50 @@ export class PlacesService {
       throw new HttpException({ code: 'VALIDATION', message: 'lat, lng 는 필수' }, HttpStatus.BAD_REQUEST);
     }
     const key = `tour:nearby:${lng}:${lat}:${radius}:${type ?? 'all'}:${rows}`;
-    return this.cache.wrap(key, TTL.list, async () => {
-      const result = await this.callGuarded('locationBasedList2', {
-        numOfRows: rows,
-        pageNo: '1',
-        arrange: 'E', // 거리순
-        mapX: lng,
-        mapY: lat,
-        radius,
-        contentTypeId: type,
+    try {
+      return await this.cache.wrap(key, TTL.list, async () => {
+        const result = await this.callGuarded('locationBasedList2', {
+          numOfRows: rows,
+          pageNo: '1',
+          arrange: 'E', // 거리순
+          mapX: lng,
+          mapY: lat,
+          radius,
+          contentTypeId: type,
+        });
+        await this.placeCache.upsertTourItems(result.items); // COM-DATA-004 write-through — 여행기록(B4)이 타는 경로
+        return result;
       });
-      await this.placeCache.upsertTourItems(result.items); // COM-DATA-004 write-through — 여행기록(B4)이 타는 경로
-      return result;
-    });
+    } catch (e) {
+      this.logger.warn(`nearby() 실패 → place_cache 폴백: ${(e as Error).message}`);
+      const cached = await this.placeCache.findNearby(Number(lat), Number(lng), Number(radius), Number(rows), type);
+      const items = await Promise.all(cached.map((c) => this.placeCache.toRawTourItem(c)));
+      return { totalCount: items.length, items, degraded: true };
+    }
   }
 
   /** 키워드 검색 */
   async search(q: string, type?: string, rows = '12'): Promise<TourApiResult> {
     if (!q) throw new HttpException({ code: 'VALIDATION', message: 'q 는 필수' }, HttpStatus.BAD_REQUEST);
     const key = `tour:search:${q}:${type ?? 'all'}:${rows}`;
-    return this.cache.wrap(key, TTL.list, async () => {
-      const result = await this.callGuarded('searchKeyword2', {
-        numOfRows: rows,
-        pageNo: '1',
-        arrange: 'A',
-        keyword: q,
-        contentTypeId: type,
+    try {
+      return await this.cache.wrap(key, TTL.list, async () => {
+        const result = await this.callGuarded('searchKeyword2', {
+          numOfRows: rows,
+          pageNo: '1',
+          arrange: 'A',
+          keyword: q,
+          contentTypeId: type,
+        });
+        await this.placeCache.upsertTourItems(result.items); // COM-DATA-004 write-through — mustInclude/liked 등 AI 경로가 타는 경로
+        return result;
       });
-      await this.placeCache.upsertTourItems(result.items); // COM-DATA-004 write-through — mustInclude/liked 등 AI 경로가 타는 경로
-      return result;
-    });
+    } catch (e) {
+      this.logger.warn(`search() 실패 → place_cache 폴백: ${(e as Error).message}`);
+      const cached = await this.placeCache.searchByTitle(q, Number(rows));
+      const items = await Promise.all(cached.map((c) => this.placeCache.toRawTourItem(c)));
+      return { totalCount: items.length, items, degraded: true }; // 캐시도 0건이면 에러 아니고 빈 결과(검색은 원래도 0건일 수 있음)
+    }
   }
 
   /** 상세 (개요+운영정보+이미지 병합 + 연관 장소 + 코스 경유지) */
@@ -123,60 +145,83 @@ export class PlacesService {
       throw new HttpException({ code: 'VALIDATION', message: 'contentId 는 필수' }, HttpStatus.BAD_REQUEST);
     }
     const key = `tour:detail:${contentId}:${contentTypeId}`;
-    return this.cache.wrap(key, TTL.detail, async () => {
-      const [common, intro, images, info] = await Promise.all([
-        this.callGuarded('detailCommon2', { contentId }).catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
-        this.callGuarded('detailIntro2', { contentId, contentTypeId }).catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
-        this.callGuarded('detailImage2', { contentId, imageYN: 'Y' }).catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
-        contentTypeId === '25'
-          ? this.callGuarded('detailInfo2', { contentId, contentTypeId }).catch(() => ({ totalCount: 0, items: [] }) as TourApiResult)
-          : Promise.resolve({ totalCount: 0, items: [] } as TourApiResult),
-      ]);
+    try {
+      return await this.cache.wrap(key, TTL.detail, async () => {
+        // detailCommon2 는 일부러 안 캐치 — 이게 실패해야 (지금까진 셋 다 개별 캐치라 절대 안
+        // 던져지고 "성공(빈 값)"으로 위장돼서) 폴백이 트리거됨. 나머지 셋(부가 정보)은 기존대로
+        // 개별 degrade 유지 — 상세 화면이 intro/이미지 하나 없다고 전체가 죽을 필요는 없음.
+        const [common, intro, images, info] = await Promise.all([
+          this.callGuarded('detailCommon2', { contentId }),
+          this.callGuarded('detailIntro2', { contentId, contentTypeId }).catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
+          this.callGuarded('detailImage2', { contentId, imageYN: 'Y' }).catch(() => ({ totalCount: 0, items: [] }) as TourApiResult),
+          contentTypeId === '25'
+            ? this.callGuarded('detailInfo2', { contentId, contentTypeId }).catch(() => ({ totalCount: 0, items: [] }) as TourApiResult)
+            : Promise.resolve({ totalCount: 0, items: [] } as TourApiResult),
+        ]);
 
-      const c = common.items[0] ?? null;
-      if (c) await this.placeCache.upsertTourItems([c]); // COM-DATA-004 write-through(캐시 미스일 때만)
+        const c = common.items[0] ?? null;
+        if (c) await this.placeCache.upsertTourItems([c]); // COM-DATA-004 write-through(캐시 미스일 때만)
 
-      // 연관 장소: 같은 좌표 주변 + 같은 타입에서 자기 자신 제외 4곳 (유료 연관데이터셋 대체)
-      let related: PlaceDetail['related'] = [];
-      if (c && c.mapx && c.mapy && contentTypeId !== '25') {
-        const near = await this.callGuarded('locationBasedList2', {
-          numOfRows: '10',
-          pageNo: '1',
-          arrange: 'E',
-          mapX: c.mapx,
-          mapY: c.mapy,
-          radius: '10000',
-          contentTypeId,
-        }).catch(() => ({ totalCount: 0, items: [] }) as TourApiResult);
-        related = near.items
-          .filter((r) => r.contentid !== contentId)
-          .slice(0, 4)
-          .map((r) => ({
-            contentId: r.contentid,
-            contentTypeId: r.contenttypeid,
-            title: r.title,
-            addr1: r.addr1,
-            dist: r.dist,
-            img: r.firstimage || r.firstimage2 || '',
-          }));
+        // 연관 장소: 같은 좌표 주변 + 같은 타입에서 자기 자신 제외 4곳 (유료 연관데이터셋 대체)
+        let related: PlaceDetail['related'] = [];
+        if (c && c.mapx && c.mapy && contentTypeId !== '25') {
+          const near = await this.callGuarded('locationBasedList2', {
+            numOfRows: '10',
+            pageNo: '1',
+            arrange: 'E',
+            mapX: c.mapx,
+            mapY: c.mapy,
+            radius: '10000',
+            contentTypeId,
+          }).catch(() => ({ totalCount: 0, items: [] }) as TourApiResult);
+          related = near.items
+            .filter((r) => r.contentid !== contentId)
+            .slice(0, 4)
+            .map((r) => ({
+              contentId: r.contentid,
+              contentTypeId: r.contenttypeid,
+              title: r.title,
+              addr1: r.addr1,
+              dist: r.dist,
+              img: r.firstimage || r.firstimage2 || '',
+            }));
+        }
+
+        return {
+          common: c,
+          intro: intro.items[0] ?? null,
+          images: images.items.map((i) => i.originimgurl).filter(Boolean),
+          related,
+          course: info.items
+            .map((s) => ({
+              num: +s.subnum,
+              name: s.subname,
+              overview: s.subdetailoverview,
+              img: s.subdetailimg,
+              contentId: s.subcontentid,
+            }))
+            .sort((a, b) => a.num - b.num),
+        };
+      });
+    } catch (e) {
+      this.logger.warn(`detail(${contentId}) 실패 → place_cache 폴백: ${(e as Error).message}`);
+      const cached = await this.placeCache.findByContentId(contentId);
+      if (!cached) {
+        throw new HttpException(
+          { code: 'PLACE_UNAVAILABLE', message: '외부 API 장애로 상세 정보를 가져올 수 없고 캐시에도 없음' },
+          HttpStatus.SERVICE_UNAVAILABLE,
+        );
       }
-
+      const common = await this.placeCache.toRawTourItem(cached);
       return {
-        common: c,
-        intro: intro.items[0] ?? null,
-        images: images.items.map((i) => i.originimgurl).filter(Boolean),
-        related,
-        course: info.items
-          .map((s) => ({
-            num: +s.subnum,
-            name: s.subname,
-            overview: s.subdetailoverview,
-            img: s.subdetailimg,
-            contentId: s.subcontentid,
-          }))
-          .sort((a, b) => a.num - b.num),
+        common,
+        intro: null,
+        images: cached.firstImage ? [cached.firstImage] : [],
+        related: [],
+        course: [],
+        degraded: true,
       };
-    });
+    }
   }
 
   /** 상세 intro 단건 (추천 Group B 보정용 — detail 전체보다 가벼움, 1콜) */
@@ -211,17 +256,26 @@ export class PlacesService {
       throw new HttpException({ code: 'VALIDATION', message: 'areaCode 는 필수' }, HttpStatus.BAD_REQUEST);
     }
     const key = `tour:area:${areaCode}:${contentTypeId ?? 'all'}:${rows}`;
-    return this.cache.wrap(key, TTL.list, async () => {
-      const result = await this.callGuarded('areaBasedList2', {
-        numOfRows: rows,
-        pageNo: '1',
-        arrange: 'P', // 인기(대표이미지 우선) 정렬
-        areaCode,
-        contentTypeId,
+    try {
+      return await this.cache.wrap(key, TTL.list, async () => {
+        const result = await this.callGuarded('areaBasedList2', {
+          numOfRows: rows,
+          pageNo: '1',
+          arrange: 'P', // 인기(대표이미지 우선) 정렬
+          areaCode,
+          contentTypeId,
+        });
+        await this.placeCache.upsertTourItems(result.items); // COM-DATA-004 write-through — AI 코스생성(B9)이 타는 경로
+        return result;
       });
-      await this.placeCache.upsertTourItems(result.items); // COM-DATA-004 write-through — AI 코스생성(B9)이 타는 경로
-      return result;
-    });
+    } catch (e) {
+      this.logger.warn(`areaBased(${areaCode}) 실패 → place_cache 폴백: ${(e as Error).message}`);
+      const region = await this.regions.resolveRegion({ type: 'tourapi', areaCode: Number(areaCode) });
+      if (!region) return { totalCount: 0, items: [], degraded: true };
+      const cached = await this.placeCache.listByRegion(region.id, contentTypeId, Number(rows));
+      const items = await Promise.all(cached.map((c) => this.placeCache.toRawTourItem(c)));
+      return { totalCount: items.length, items, degraded: true };
+    }
   }
 
   /** 여행코스 (contentTypeId=25) */
