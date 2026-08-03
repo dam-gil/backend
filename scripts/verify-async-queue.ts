@@ -210,13 +210,15 @@ async function main() {
   // ── 일반 API 가 코스 작업 중에도 안 막히는지 ─────────────────────────────────────
   {
     const busyUser = 15;
-    // await 없이 발사만 — 처리 도중(수 초) 다른 엔드포인트가 빠르게 응답하는지 확인
-    void postCourse(tokenFor(busyUser), { area: 1, days: 1, transport: 'car' });
+    const busyEnqueued = postCourse(tokenFor(busyUser), { area: 1, days: 1, transport: 'car' });
     await new Promise((r) => setTimeout(r, 200)); // 워커가 실제로 집어가서 처리를 시작할 시간
     const healthDuring = await getJson('/health');
     const placesDuring = await getJson('/api/v1/places/search?q=경복궁', tokenFor(busyUser));
     check('코스 작업이 처리되는 동안 /health 가 빠르게 응답', healthDuring.status === 200 && healthDuring.elapsedMs < 1000, `status=${healthDuring.status}, elapsed=${healthDuring.elapsedMs}ms`);
     check('코스 작업이 처리되는 동안 /places/search 도 빠르게 응답(안 막힘)', placesDuring.status === 200 && placesDuring.elapsedMs < 3000, `status=${placesDuring.status}, elapsed=${placesDuring.elapsedMs}ms`);
+    // 정리 전에 완료까지 기다림 — 안 그러면 아래 cleanup 쿼리가 아직 안 끝난 이 job 의 Course 를 놓침.
+    const busyResp = await busyEnqueued;
+    await waitForJob(tokenFor(busyUser), busyResp.json.jobId).catch(() => {});
   }
 
   // 테스트로 만든 코스 정리
