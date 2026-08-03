@@ -1,8 +1,9 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { BullModule } from '@nestjs/bullmq';
 import { RequestLoggerMiddleware } from './common/logging/request-logger.middleware';
 import { AppThrottlerGuard } from './common/throttling/app-throttler.guard';
 import { BURST_LIMIT, BURST_TTL_MS, DEFAULT_LIMIT, DEFAULT_TTL_MS } from './common/throttling/throttle.config';
@@ -34,6 +35,24 @@ import { BlockFilterModule } from './common/moderation/block-filter.module';
       { name: 'burst', ttl: BURST_TTL_MS, limit: BURST_LIMIT }, // AI-SRV-013 — 짧은 창 버스트 차단
       { name: 'default', ttl: DEFAULT_TTL_MS, limit: DEFAULT_LIMIT }, // AI-SRV-013 — 엔드포인트별 분당 기본 한도
     ]),
+    // AI-SRV-005 — BullMQ 전역 연결 설정(큐별 등록은 각 기능 모듈에서 BullModule.registerQueue).
+    // RedisService(캐시/쿼터용, maxRetriesPerRequest:1 로 짧게 실패)와는 별개 커넥션 — BullMQ 는
+    // 블로킹 커맨드를 쓰므로 maxRetriesPerRequest:null 이 필수라 요구사항이 서로 안 맞음.
+    BullModule.forRootAsync({
+      useFactory: (config: ConfigService) => {
+        const url = new URL(config.get<string>('REDIS_URL') ?? 'redis://localhost:6379');
+        return {
+          connection: {
+            host: url.hostname,
+            port: Number(url.port || 6379),
+            username: url.username || undefined,
+            password: url.password || undefined,
+            maxRetriesPerRequest: null, // BullMQ 요구사항(블로킹 커맨드 무한 대기 허용)
+          },
+        };
+      },
+      inject: [ConfigService],
+    }),
     PrismaModule,
     RedisModule,
     CacheModule,
