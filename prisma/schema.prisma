@@ -317,3 +317,19 @@ model BehaviorLog {
   @@index([userId, createdAt])
   @@map("behavior_logs")
 }
+
+// ── AI-SRV-012 외부 API 장애대응 — 경량 일일 호출/오류 카운터 ──────────
+// Redis 미배포(Phase 3 배포 시 해소 예정)라 쿼터(CacheService.consumeQuota)처럼 Redis 에 못 태우고
+// Postgres 소형 테이블로. 재시도 포함 실제 fetch 시도마다 1건씩 기록(재시도도 "실제 외부 호출"이라
+// 그대로 카운트) — 무거운 지표/알림(AI-SRV-014, 보류)과 중복 없이 호출수·에러수·에러율만.
+model ExternalApiDailyStat {
+  id         BigInt   @id @default(autoincrement())
+  service    String // 'tour' | 'kakao'
+  date       String // YYYYMMDD(KST 기준 없이 서버 로컬 — 경량 목적이라 타임존 정합까지는 안 감)
+  callCount  Int      @default(0)
+  errorCount Int      @default(0)
+  updatedAt  DateTime @updatedAt
+
+  @@unique([service, date])
+  @@map("external_api_daily_stats")
+}

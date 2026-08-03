@@ -5,6 +5,7 @@ import { RequestLoggerMiddleware } from './common/logging/request-logger.middlew
 import { PrismaModule } from './prisma/prisma.module';
 import { RedisModule } from './redis/redis.module';
 import { CacheModule } from './common/cache/cache.module';
+import { ExternalApiStatsModule } from './common/external-stats/external-api-stats.module';
 import { S3Module } from './integrations/s3/s3.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { HealthModule } from './health/health.module';
@@ -27,6 +28,7 @@ import { BlockFilterModule } from './common/moderation/block-filter.module';
     PrismaModule,
     RedisModule,
     CacheModule,
+    ExternalApiStatsModule, // AI-SRV-012 — 외부 API(tour/kakao) 일일 호출·에러 카운터(경량, Postgres)
     S3Module,
     HealthModule,
     PlacesModule, // B2 — TourAPI 프록시(/places, /festivals, /courses, /meta)
