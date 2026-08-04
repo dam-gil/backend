@@ -98,14 +98,27 @@ jobs:
 
       - name: docker-compose.staging.yml 스모크 테스트(배포 아티팩트 자체 검증)
         run: |
+          # db 서비스(POSTGRES_PASSWORD)와 app 서비스(DATABASE_URL)가 같은 비밀번호를 쓰게 고정.
+          # DATABASE_URL 이 빠져 있던 게 원인 버그(Prisma "Environment variable not found:
+          # DATABASE_URL" → /health 503 DB_UNAVAILABLE) — host 는 localhost 가 아니라 compose
+          # 네트워크 안에서 db 서비스명으로 접근해야 함(prod .env 의 DATABASE_URL과 동일 패턴).
+          # POSTGRES_PASSWORD 를 셸 환경에도 export 해서 --env-file 보간이 혹시 안 먹는 경우까지 방어.
+          export POSTGRES_PASSWORD=ci-staging-pw
           cat > .env.staging <<EOF
           PORT=3100
           POSTGRES_PASSWORD=ci-staging-pw
+          DATABASE_URL=postgresql://triplog:ci-staging-pw@db:5432/triplog?schema=public
           JWT_SECRET=ci-staging-secret-not-for-prod
           TOUR_API_KEY=${{ secrets.TOUR_API_KEY }}
           KAKAO_REST_KEY=${{ secrets.KAKAO_REST_KEY }}
           EOF
-          docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
+          docker compose -f docker-compose.staging.yml --env-file .env.staging build app
+          docker compose -f docker-compose.staging.yml --env-file .env.staging up -d db redis
+          # deploy.sh(운영)와 동일하게 마이그레이션을 1회성 컨테이너로 먼저 적용 — 안 하면 db 가
+          # 매번 빈 볼륨으로 새로 뜨는 staging 스모크 특성상 스키마가 없어 모든 쿼리가
+          # "table does not exist" 로 실패한다(발견된 두 번째 버그, DATABASE_URL 누락과 별개).
+          docker compose -f docker-compose.staging.yml --env-file .env.staging run --rm app npx prisma migrate deploy
+          docker compose -f docker-compose.staging.yml --env-file .env.staging up -d app
           ok=false
           for i in $(seq 1 20); do
             if curl -sf http://127.0.0.1:3101/health | grep -q '"appEnv":"staging"'; then
