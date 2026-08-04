@@ -196,29 +196,39 @@ docker compose -f docker-compose.staging.yml down
 > `.github/workflows/deploy.yml`. 단일 EC2 라 k8s/레지스트리 없이 GitHub Actions + SSH 배포 +
 > 로컬 이미지 태그 롤백 수준으로(과설계 금지).
 
-### 7-1. 파이프라인 구조 (3단계)
+### 7-1. 파이프라인 구조 (4단계 — 2026-08-04부터 ①만 자동, ②③④는 전부 수동 트리거)
 
 ```
-push/PR ──▶ test(①) ──▶ staging-verify(②) ──▶ deploy-production(③)
-            모든 push/PR      main/staging push       main push 이고
-            외부API 안 씀      또는 수동 트리거          위 두 단계 통과 시만
-            (쿼터 0)          (GH 러너 내부, EC2 안 건드림)
+push/PR ──▶ test(①, 자동)     workflow_dispatch(수동) ──▶ staging-verify(②) ──▶ heavy-verify(③)
+                                                                    └──────────────▶ deploy-production(④)
 ```
 
-1. **`test`**(모든 push/PR) — `tsc`/`nest build` + `docker build`(Dockerfile 자체 검증) + 빈 DB에
-   `prisma migrate deploy`(마이그레이션이 실제로 깨끗이 적용되는지) + `env:verify`/`regions:seed`/
-   `regions:verify`(전부 DB 전용, TourAPI/카카오 안 씀 — push/PR 마다 돌아도 쿼터 소모 0). **여기서
-   실패하면 뒤 단계가 아예 안 돎**(GitHub Actions `needs:` 의존성 — 배포 차단).
-2. **`staging-verify`**(main/staging push 또는 `workflow_dispatch` 수동 트리거) — 운영 배포 전
-   게이트. TourAPI/카카오 실호출이 필요한 무거운 검증(`places`/`resilience`/`ratelimit`/`engine`/
-   `queue:verify`, `course:full`/`scenarios`)을 전부 여기서 실행 + `docker-compose.staging.yml`
-   자체(배포 아티팩트)가 실제로 빌드·기동되는지 스모크 확인. **전부 GitHub Actions 러너 내부의
-   임시 컨테이너에서만 돎** — EC2 를 전혀 안 건드리고, 잡이 끝나면 아무 흔적도 안 남음(상시
-   스테이징 서버 없음, AI-SRV-001 결정 그대로). TourAPI 는 일일 호출 한도가 낮아서(00_STATUS.md
-   AI-SRV-003 참고) 이 단계를 push/PR 마다가 아니라 "운영에 실제로 올라가기 직전"에만 돌리는 게
-   핵심 설계 판단.
-3. **`deploy-production`**(main 에 실제 push 되고 위 두 단계를 통과했을 때만) — SSH 로 EC2 에
+1. **`test`**(모든 push/PR, 유일하게 자동) — `tsc`/`nest build` + `docker build`(Dockerfile 자체
+   검증) + 빈 DB에 `prisma migrate deploy`(마이그레이션이 실제로 깨끗이 적용되는지) +
+   `env:verify`/`regions:seed`/`regions:verify`(전부 DB 전용, TourAPI/카카오 안 씀 — push/PR
+   마다 돌아도 쿼터 소모 0).
+2. **`staging-verify`**(`workflow_dispatch` 수동 전용) — `docker-compose.staging.yml` 자체(배포
+   아티팩트)가 실제로 빌드·기동·DB연결 되는지 스모크 확인. 외부 API 호출 없음.
+3. **`heavy-verify`**(`workflow_dispatch` 수동 전용) — TourAPI/카카오 실호출이 필요한 무거운
+   검증(`places`/`resilience`/`ratelimit`/`engine`/`queue:verify`, `course:full`/`scenarios`).
+4. **`deploy-production`**(`workflow_dispatch` 수동 전용, `main` 브랜치에서만) — SSH 로 EC2 에
    코드 rsync 후 `scripts/deploy/deploy.sh <git-sha>` 실행(§7-3).
+
+**⚠️ 임시 조치(2026-08-04)** — 원래 설계는 ②③이 main/staging push 에 자동으로 딸려오고 ④도
+main push 시 자동 배포였음. 아래 두 문제 때문에 지금은 **routine push 는 ①만 돌고 항상 초록불**,
+②③④는 사람이 Actions 탭에서 "Run workflow" 로 직접 실행해야 함:
+- **TourAPI 무응답**: data.go.kr 개발계정 일 1,000건 한도 소진으로 실제로 응답이 아예 안 옴(로컬·
+  EC2 양쪽에서 curl 20초+ 무응답 확인) — 운영계정 전환(한도 상향) 전까지 push 마다 이 API 에
+  의존하면 배포가 외부 요인에 계속 막힘. **원복 조건**: 운영계정 전환 완료.
+- **SSH 접속 차단**: EC2 보안그룹(`triplog-ec2-sg`)의 22번 포트가 관리자 개인 IP 하나로만 열려
+  있어서(§6-3) GitHub 호스팅 러너(매번 다른 동적 IP)가 `ssh-keyscan` 단계에서부터 막힘. 보안그룹을
+  `0.0.0.0/0` 로 여는 대신 수동 배포(`deploy.sh` 직접 실행)로 우회 중. **원복 조건**: 안전한
+  자동배포 방식(러너의 그때그때 공인 IP 를 배포 스텝 직전에만 임시 허용했다가 끝나면 바로 회수,
+  또는 AWS Systems Manager+GitHub OIDC 조합으로 SSH 자체를 안 쓰는 방식 — 정적 액세스키·
+  `0.0.0.0/0` 금지) 구축.
+
+`.github/workflows/deploy.yml` 상단 주석에 동일 내용과 정확한 되돌리기 방법(`if` 조건에 뭘
+추가해야 하는지)이 적혀 있음.
 
 ### 7-2. `prisma db push` → `migrate` 전환 (③, 2026-08-03 완료)
 
@@ -280,8 +290,8 @@ git 이 서버에 없어도(rsync 전용) 태그만 바꿔서 즉시 복구 가�
 | `EC2_SSH_PRIVATE_KEY` | `~/.ssh/triplog-key.pem` 파일 전체 내용(BEGIN/END 포함) | `deploy-production` 이 SSH 접속 |
 | `EC2_HOST` | `43.201.230.238` (또는 `dam-gil.duckdns.org`) | SSH 대상 호스트 |
 | `EC2_USER` | `ubuntu` | SSH 사용자 |
-| `TOUR_API_KEY` | data.go.kr 서비스키(운영 `.env` 와 동일 값) | `staging-verify` 의 실 TourAPI 검증용 |
-| `KAKAO_REST_KEY` | 카카오 REST 키(운영 `.env` 와 동일 값, 비어있어도 무방) | `staging-verify` 의 실 카카오 검증용 |
+| `TOUR_API_KEY` | data.go.kr 서비스키(운영 `.env` 와 동일 값) | `heavy-verify`(수동 전용, §7-1)의 실 TourAPI 검증용 |
+| `KAKAO_REST_KEY` | 카카오 REST 키(운영 `.env` 와 동일 값, 비어있어도 무방) | `heavy-verify`(수동 전용, §7-1)의 실 카카오 검증용 |
 
 `POSTGRES_PASSWORD`/`JWT_SECRET`(CI 안에서만 쓰는 임시값)은 워크플로가 매 실행마다 즉석에서
 만들어 쓰므로 시크릿으로 저장할 필요 없음 — 운영 `.env` 의 실제 값과는 무관.
@@ -289,6 +299,32 @@ git 이 서버에 없어도(rsync 전용) 태그만 바꿔서 즉시 복구 가�
 **운영 `.env` 자체는 CI 가 절대 안 건드림** — `deploy-production` 은 코드만 rsync(`--exclude .env`)
 하고 그 위에서 이미 서버에 있는 `.env` 를 그대로 읽는 방식이라, GitHub Actions 는 운영 DB
 비밀번호/JWT_SECRET 을 아예 알 필요가 없음(SSH 키+호스트만 있으면 됨).
+
+### 7-5. 인시던트 — compose project name 충돌로 운영 컨테이너 삭제(2026-08-04)
+
+**무슨 일**: `docker-compose.staging.yml` 을 EC2 위에서 직접 수동 리허설(CI 워크플로 디버깅 목적)
+하면서 `docker compose -f docker-compose.staging.yml ... down -v` 를 여러 번 실행함. 이 파일과
+`docker-compose.prod.yml` 이 **같은 디렉터리**(`~/triplog-backend`)에 있고 **서비스명도 동일**
+(`app`/`db`) 한데, 둘 다 project name 을 명시적으로 안 박아놔서 docker compose 가 **둘 다
+디렉터리명 기준 기본값("triplog-backend")으로 잡아버림** — `container_name:` 이 서로 달라서
+안전하다고 착각했지만, `down`/`down -v` 는 container_name 이 아니라 project name 으로 스코프를
+잡기 때문에 staging 쪽 정리 명령이 **운영 `app`/`db`/`redis` 컨테이너까지 같이 삭제**해버림.
+약 4시간 동안 운영 API 가 전부 다운(`/health` 접속 자체 불가)됐고, `/health` 를 주기적으로 보는
+사람이 없어서 다음 리허설 중 우연히 발견하기 전까지 아무도 모르고 있었음.
+
+**데이터 유실은 없었음** — `db` 서비스의 named volume 키가 운영(`pgdata`)과 스테이징
+(`staging_pgdata`)으로 서로 달라서, 컨테이너는 지워져도 실제 DB 데이터(`triplog-backend_pgdata`
+볼륨)는 그대로 남아있었음. 복구는 `docker compose -f docker-compose.prod.yml up -d`
+(같은 프로젝트명이라 기존 볼륨을 그대로 재마운트)로 즉시 됐고, 유저/데이터 행수 실측으로 무손실
+확인.
+
+**재발방지**: 두 compose 파일 모두에 최상위 `name:` 키를 명시적으로 고정함(`docker-compose.prod.yml`
+→ `triplog-backend`, 기존 암묵값과 동일하게 맞춰서 볼륨 이름이 절대 안 바뀌게 함 / `docker-compose.
+staging.yml` → `triplog-staging`, 완전히 새 네임스페이스). 이제 `-f` 로 어느 파일을 지정하든
+project 가 절대 안 섞여서, 스테이징을 아무리 `down -v` 해도 운영은 물리적으로 손댈 방법이 없음.
+**교훈**: 같은 호스트에 여러 compose 스택을 둘 때는 `container_name:`만으로 충분하다고 가정하지
+말 것 — `name:`(project) 을 반드시 명시적으로 고정해야 `down`/`down -v` 같은 프로젝트 스코프
+명령이 안전하게 격리됨.
 
 ---
 

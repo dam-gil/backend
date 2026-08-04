@@ -3,8 +3,18 @@
 # 단계 분리에서 이 프로파일을 배포 타깃으로 그대로 재사용할 예정).
 #
 # docker-compose.prod.yml 과 이미지/구조는 동일(같은 Dockerfile) — 운영과 최대한 같은 조건으로
-# 검증하기 위해서다. 다른 점: 별도 DB/컨테이너 이름(운영과 같은 호스트에서 나란히 띄워도 절대
-# 안 겹치게) + .env.staging(운영과 분리된 DB·키) + APP_ENV=staging.
+# 검증하기 위해서다. 다른 점: 별도 DB/컨테이너 이름 + .env.staging(운영과 분리된 DB·키) +
+# APP_ENV=staging.
+#
+# ⚠️ name: 필수(2026-08-04 인시던트 재발방지) — container_name 만으로는 운영과 안 겹친다고
+# 착각하기 쉬운데(예전 comment 가 실제로 그렇게 잘못 서술돼 있었음), docker compose 의 `down`/
+# `down -v` 는 container_name 이 아니라 **project name**(디렉터리명 기준 암묵적 기본값) 으로
+# 스코프를 잡는다. docker-compose.prod.yml 과 같은 디렉터리(~/triplog-backend)에서 서비스명도
+# 같아서(app/db) project name 을 안 고정하면 둘 다 "triplog-backend"로 겹침 — 이 상태에서
+# `docker compose -f docker-compose.staging.yml down -v` 를 돌리면 운영 app/db 컨테이너까지
+# 같이 삭제된다(실측: 이 실수로 약 4시간 운영 다운 — pgdata 볼륨명이 달라서 데이터 유실은 없었음).
+# 아래 name: 으로 이 파일 전용 project 를 못박아서 원천 차단.
+name: triplog-staging
 #
 # 실행: docker compose -f docker-compose.staging.yml --env-file .env.staging up -d --build
 #   (운영과 달리 --env-file 을 명시 지정 — docker compose 는 기본으로 .env 만 자동으로 읽어서,

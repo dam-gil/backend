@@ -6,6 +6,16 @@
 # docker compose 는 프로젝트 디렉터리의 .env 를 자동으로 읽어 ${VAR} 치환에 쓰고,
 # app 서비스는 env_file 로 같은 파일을 프로세스 환경변수로도 그대로 주입받음.
 # REDIS_URL 은 시크릿이 아니라 컴포즈 내부 네트워크 호스트명(redis)이라 .env 가 아니라 여기 직접 명시.
+#
+# ⚠️ name: 필수(2026-08-04 인시던트 재발방지) — 이 파일과 docker-compose.staging.yml 이 같은
+# 디렉터리(~/triplog-backend)에 있고 서비스명(app/db)도 같아서, project name 을 안 고정하면 둘 다
+# 디렉터리명 기준 기본값("triplog-backend")으로 겹쳐버림. 이 상태에서 스테이징 쪽을
+# `docker compose -f docker-compose.staging.yml down -v` 로 정리하면 같은 project 로 인식된 운영
+# app/db 컨테이너까지 같이 삭제됨(실측: 약 4시간 운영 다운, DB 볼륨명이 달라서 데이터 유실은 없었음).
+# name: 을 양쪽 파일에 다르게 박아두면 -f 로 어느 파일을 지정하든 project 가 절대 안 섞임.
+# 값은 기존에 디렉터리명 기준으로 암묵적으로 쓰이던 것과 반드시 동일해야 함(triplog-backend) —
+# 다르게 고정하면 pgdata 볼륨이 <새 이름>_pgdata 로 갈려서 다음 배포 때 빈 DB로 기동해버림.
+name: triplog-backend
 services:
   db:
     image: postgres:16-alpine
