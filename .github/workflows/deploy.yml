@@ -131,6 +131,9 @@ jobs:
           rm -f .env.staging
           [ "$ok" = "true" ]
 
+      - name: Region 시드(COM-DATA-003) — 안 하면 이 잡의 DB가 비어있어 place-cache 의 regionId 연결이 전부 실패함
+        run: npm run regions:seed
+
       - name: 무거운 검증 스위트(실 TourAPI/카카오, 위 GH 서비스 컨테이너 DB/Redis 대상 — staging 스모크와 별개 인스턴스)
         run: |
           npm run places:verify
