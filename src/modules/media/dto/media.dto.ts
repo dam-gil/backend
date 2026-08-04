@@ -1,15 +1,13 @@
-import { IsInt, IsPositive, IsString, Matches, Max } from 'class-validator';
-
-const MAX_BYTES = 100 * 1024 * 1024; // 100MB
+import { IsIn, IsInt, IsPositive } from 'class-validator';
+import { ALLOWED_MIMES } from '../media.constants';
 
 export class CreateUploadDto {
-  /** image/* 또는 video/* 만 허용 */
-  @IsString()
-  @Matches(/^(image|video)\/[a-z0-9.+-]+$/i, { message: 'mime 은 image/* 또는 video/* 여야 함' })
+  /** TR-SRV-002: 화이트리스트 정확 일치(image/jpeg·png·webp, video/mp4·quicktime) */
+  @IsIn(ALLOWED_MIMES, { message: `허용되지 않는 형식(허용: ${ALLOWED_MIMES.join(', ')})` })
   mime!: string;
 
+  /** 클라이언트 신고값(참고용) — 실제 강제는 MediaService.complete() 의 S3 HEAD 검사 */
   @IsInt()
   @IsPositive()
-  @Max(MAX_BYTES, { message: '파일 크기 한도 초과(100MB)' })
   bytes!: number;
 }

@@ -3,15 +3,9 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { S3Service } from '../../integrations/s3/s3.service';
 import { MediaProcessor } from './media.processor';
 import { CreateUploadDto } from './dto/media.dto';
+import { MAGIC_BYTES, MAX_BYTES, MIME_EXT, mediaKind } from './media.constants';
 
-const EXT: Record<string, string> = {
-  'video/mp4': 'mp4',
-  'video/quicktime': 'mov',
-  'video/webm': 'webm',
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-};
+const MAGIC_BYTES_TO_READ = 16;
 
 @Injectable()
 export class MediaService {
@@ -21,9 +15,16 @@ export class MediaService {
     private readonly processor: MediaProcessor,
   ) {}
 
-  /** 1) presigned 업로드 URL 발급 + Media(pending) 생성 */
+  /** 1) presigned 업로드 URL 발급 + Media(pending) 생성 — mime 은 DTO 화이트리스트(TR-SRV-002)로 이미 검증됨 */
   async createUploadUrl(userId: bigint, dto: CreateUploadDto) {
-    const ext = EXT[dto.mime.toLowerCase()] ?? 'bin';
+    const kind = mediaKind(dto.mime);
+    if (dto.bytes > MAX_BYTES[kind]) {
+      throw new BadRequestException({
+        code: 'FILE_TOO_LARGE',
+        message: `${kind} 최대 ${MAX_BYTES[kind] / 1024 / 1024}MB 초과 신고값`,
+      });
+    }
+    const ext = MIME_EXT[dto.mime];
     // mediaId 를 키에 쓰기 위해 먼저 생성 후 storageKey 확정
     const media = await this.prisma.media.create({
       data: { ownerId: userId, mime: dto.mime, bytes: BigInt(dto.bytes), status: 'pending', storageKey: '' },
@@ -34,7 +35,12 @@ export class MediaService {
     return { mediaId: media.id.toString(), storageKey, uploadUrl, expiresIn: 300 };
   }
 
-  /** 2) 업로드 완료 통지 → 인코딩/썸네일 처리 트리거 */
+  /**
+   * 2) 업로드 완료 통지 → 인코딩/썸네일 처리 트리거.
+   * TR-SRV-002: presigned PUT은 실제 업로드 바이트의 크기·Content-Type을 강제 못 하므로(클라이언트가
+   * 신고한 값과 실제로 보낸 바이트가 다를 수 있음), 여기서 S3 에 실제로 올라간 객체를 HEAD+매직넘버로
+   * 사후검증 — 위반 시 객체를 즉시 삭제하고 거부한다(로컬 s3rver/운영 실 S3 동일 코드 경로).
+   */
   async complete(userId: bigint, mediaId: bigint) {
     const media = await this.prisma.media.findUnique({ where: { id: mediaId } });
     if (!media) throw new NotFoundException({ code: 'NOT_FOUND', message: '미디어를 찾을 수 없음' });
@@ -42,6 +48,35 @@ export class MediaService {
     if (media.status !== 'pending') {
       throw new BadRequestException({ code: 'INVALID_STATE', message: `이미 처리됨(${media.status})` });
     }
+
+    const declaredMime = media.mime ?? '';
+    const kind = mediaKind(declaredMime);
+
+    let head: { contentLength: number; contentType: string | undefined };
+    try {
+      head = await this.s3.headObject(media.storageKey);
+    } catch {
+      throw new BadRequestException({ code: 'UPLOAD_NOT_FOUND', message: '업로드된 파일을 찾을 수 없음(presigned URL로 먼저 업로드했는지 확인)' });
+    }
+
+    const reject = async (code: string, message: string) => {
+      await this.s3.deleteObject(media.storageKey).catch(() => undefined);
+      await this.prisma.media.update({ where: { id: mediaId }, data: { status: 'failed' } });
+      throw new BadRequestException({ code, message });
+    };
+
+    if (head.contentLength > MAX_BYTES[kind]) {
+      return reject('FILE_TOO_LARGE', `실제 업로드 크기가 ${kind} 최대 ${MAX_BYTES[kind] / 1024 / 1024}MB 초과`);
+    }
+    if (head.contentType && head.contentType !== declaredMime) {
+      return reject('MIME_MISMATCH', `신고한 형식(${declaredMime})과 실제 업로드된 Content-Type(${head.contentType})이 다름`);
+    }
+    const magicCheck = MAGIC_BYTES[declaredMime];
+    const sample = await this.s3.getObjectHead(media.storageKey, MAGIC_BYTES_TO_READ);
+    if (!magicCheck?.(sample)) {
+      return reject('FORMAT_MISMATCH', '실제 파일 내용이 신고한 형식과 일치하지 않음');
+    }
+
     await this.prisma.media.update({ where: { id: mediaId }, data: { status: 'encoding' } });
 
     // 로컬: 인라인 비동기 처리(Redis 없음). 운영: BullMQ 큐잉으로 교체(§11.7).

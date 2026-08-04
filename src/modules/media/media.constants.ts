@@ -1,0 +1,38 @@
+/** TR-SRV-002 — 허용 미디어 형식/용량 화이트리스트. 숏폼 앱 범위로 좁게(웹 클라이언트가 webm 등을
+ *  필요로 하면 그때 여기만 넓히면 됨 — 다른 코드는 이 상수만 참조).
+ */
+export const MIME_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+};
+
+export const ALLOWED_MIMES = Object.keys(MIME_EXT);
+
+export type MediaKind = 'image' | 'video';
+
+export function mediaKind(mime: string): MediaKind {
+  return mime.startsWith('video/') ? 'video' : 'image';
+}
+
+export const MAX_BYTES: Record<MediaKind, number> = {
+  image: 10 * 1024 * 1024, // 10MB
+  video: 50 * 1024 * 1024, // 50MB
+};
+
+/**
+ * 실제 업로드된 바이트의 매직넘버 검사 — Content-Type 헤더는 클라이언트가 자유롭게 주장할 수
+ * 있는 값이라(presigned PUT은 Content-Type을 서명 대상에 안 넣음), 헤더만 믿으면 확장자를 속인
+ * 실행파일 등을 못 거른다. 파일 앞부분 시그니처로 실제 포맷을 이중 확인한다.
+ */
+export const MAGIC_BYTES: Record<string, (buf: Buffer) => boolean> = {
+  'image/jpeg': (b) => b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/png': (b) =>
+    b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+  'image/webp': (b) =>
+    b.length >= 12 && b.subarray(0, 4).toString('ascii') === 'RIFF' && b.subarray(8, 12).toString('ascii') === 'WEBP',
+  'video/mp4': (b) => b.length >= 8 && b.subarray(4, 8).toString('ascii') === 'ftyp',
+  'video/quicktime': (b) => b.length >= 8 && b.subarray(4, 8).toString('ascii') === 'ftyp',
+};

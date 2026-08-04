@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  DeleteObjectCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -52,6 +54,25 @@ export class S3Service {
     const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
     const bytes = await res.Body!.transformToByteArray();
     return Buffer.from(bytes);
+  }
+
+  /** 실제 업로드된 객체의 크기/신고 Content-Type 조회(TR-SRV-002 — complete 시점 사후검증용). */
+  async headObject(key: string): Promise<{ contentLength: number; contentType: string | undefined }> {
+    const res = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+    return { contentLength: res.ContentLength ?? 0, contentType: res.ContentType };
+  }
+
+  /** 앞부분 바이트만 조회(TR-SRV-002 — 매직넘버로 실제 포맷 검사, 전체 다운로드 불필요). */
+  async getObjectHead(key: string, bytes: number): Promise<Buffer> {
+    const res = await this.client.send(
+      new GetObjectCommand({ Bucket: this.bucket, Key: key, Range: `bytes=0-${bytes - 1}` }),
+    );
+    const buf = await res.Body!.transformToByteArray();
+    return Buffer.from(buf);
+  }
+
+  async deleteObject(key: string): Promise<void> {
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
 
   /**
