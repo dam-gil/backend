@@ -119,6 +119,23 @@ EC2 (~/triplog-backend/)
 
 둘 다 `POST /media/:id/complete` 이후의 인코딩 단계 문제라 `GET /media/:id`가 `status=failed`를 반환하지만, 원본 객체 자체는 S3에 안전하게 저장돼 있고 presigned GET으로 조회 가능함(위 실측 참고). TR-SRV-003/004에서 arm64 바이너리 설치(또는 x86 빌드 스테이지 분리)와 사진 썸네일 로직(`screenshots` 대신 `-vframes 1` 방식 등)을 함께 고쳐야 함.
 
+### 3-3. 업로드 보안 검증(TR-SRV-002, 2026-08-04)
+
+presigned PUT은 클라이언트→S3 직접 업로드라 백엔드가 바이트를 못 본다 — "어디서 강제하느냐"가 핵심. 로컬 s3rver가 presigned **POST** 의 policy 조건(`content-length-range`/`Content-Type` 등)을 검증하지 않는 것을 확인해서(`node_modules/s3rver/lib/controllers/object.js`의 `postObject`가 `policy` 필드를 `// unimplemented`로 무시), POST+조건 방식은 로컬에서 검증 불가능한 경로가 생겨 **채택하지 않음**. 대신 **presigned PUT 유지 + `complete` 단계 사후검증**으로 로컬/운영이 완전히 같은 코드로 동작하게 함.
+
+| 검증 항목 | 강제 시점 | 방식 |
+| --- | --- | --- |
+| 인증 | 모든 라우트 | `JwtAuthGuard`(컨트롤러 레벨, 기존부터 적용돼 있었음) — 비인증 401 |
+| 본인 경로 | `upload-url` | key(`media/{userId}/...`)를 서버가 JWT의 userId로 직접 결정 — 클라이언트가 못 바꿈 |
+| 허용 형식 | `upload-url` | `CreateUploadDto.mime`을 `@IsIn` 화이트리스트로 정확 일치 검사(`media.constants.ts`) — 허용 외 즉시 400 `VALIDATION` |
+| 실제 크기 | `complete` | `S3Service.headObject()`로 실제 업로드된 `ContentLength`를 이미지 10MB/영상 50MB 상한과 대조 |
+| 실제 Content-Type | `complete` | HEAD 의 `ContentType`이 신고한 mime과 다르면 거부(presigned PUT은 Content-Type을 서명 대상에 안 넣어서 클라이언트가 실제 업로드 시 자유롭게 바꿀 수 있음) |
+| 실제 파일 포맷 | `complete` | 앞 16바이트 매직넘버 검사(jpeg/png/webp/mp4·mov) — Content-Type 헤더만 믿으면 확장자를 속인 파일(예: `.exe`를 `image/jpeg`라고 우기는 것)을 못 걸러서 추가함 |
+
+허용 화이트리스트: `image/jpeg`·`image/png`·`image/webp`(최대 10MB), `video/mp4`·`video/quicktime`(최대 50MB) — 숏폼 앱 범위로 좁힘(`video/webm`은 제외, 필요해지면 `media.constants.ts` 상수만 넓히면 됨). 위반 시 S3 객체를 즉시 삭제하고 `Media.status='failed'`로 기록.
+
+**실측 검증(2026-08-04, 로컬+운영 동일 결과)**: 비인증 401 · 허용 외 형식(`image/svg+xml`) 400 `VALIDATION` · 정상 사진/영상 업로드 성공 · 신고 용량보다 실제로 크게 업로드(11MB) 시 400 `FILE_TOO_LARGE`+객체 삭제 확인 · Content-Type 위장(jpeg 신고+실제 png 헤더) 시 400 `MIME_MISMATCH` · 확장자 위장(jpeg 신고+헤더 일치하지만 실제 바이트는 mp4) 시 400 `FORMAT_MISMATCH`.
+
 ---
 
 ## 2-1. 환경 프로파일 (AI-SRV-001)
