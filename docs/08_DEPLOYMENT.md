@@ -1,8 +1,8 @@
 # Triplog 백엔드 배포 (AWS EC2 단일 인스턴스)
 
-> 기준일: 2026-08-03(AI-SRV-001 환경 분리 반영) · 대상: `triplog/backend/` 배포 전반
+> 기준일: 2026-08-04(TR-SRV-001 미디어 S3 반영) · 대상: `triplog/backend/` 배포 전반
 > 방식: **AWS EC2 1대에 앱+PostgreSQL+Redis 를 Docker Compose로.** 관리형 RDS/ElastiCache 안 씀(최소요금).
-> 미디어(S3)는 여전히 이번 배포 범위 아님 — 영상 기능 붙일 때 추가.
+> 미디어는 전용 비공개 S3 버킷(`triplog-media-205474063205`, §3-2)에 저장 — presigned PUT/GET, EC2 인스턴스 역할로 접근.
 
 ---
 
@@ -16,7 +16,8 @@
 | 키페어 | `triplog-key` (로컬 `~/.ssh/triplog-key.pem`, git 밖) |
 | 보안그룹 | `triplog-ec2-sg` — SSH(22) 관리자 IP만, HTTP(80)/HTTPS(443) 개방 |
 | S3 백업 버킷 | `triplog-backups-205474063205` (비공개, 버저닝, SSE-AES256, 라이프사이클 14일) |
-| IAM | `triplog-ec2-backup-role` → 인스턴스 프로파일 `triplog-ec2-backup-profile`(EC2에 연결됨). 정책은 이 버킷 하나에만 `s3:ListBucket`/`PutObject`/`GetObject`/`DeleteObject` — 정적 액세스키 없음 |
+| S3 미디어 버킷 | `triplog-media-205474063205`(ap-northeast-2, TR-SRV-001, 2026-08-04) — Block Public Access 전부 ON, SSE-S3(AES256), 버저닝 없음 |
+| IAM | `triplog-ec2-backup-role` → 인스턴스 프로파일 `triplog-ec2-backup-profile`(EC2에 연결됨). inline policy 2개: `triplog-s3-backup-access`(백업 버킷 전용) + `triplog-s3-media-access`(미디어 버킷 전용, TR-SRV-001 신규 추가) — 각각 자기 버킷에만 `s3:ListBucket`/`PutObject`/`GetObject`/`DeleteObject`, 정적 액세스키 없음(전부 인스턴스 역할) |
 | 태그 | 전부 `Project=triplog` — 계정 내 다른 프로젝트(stockpia 등) 리소스와 분리 |
 
 **접속**: `ssh -i ~/.ssh/triplog-key.pem ubuntu@43.201.230.238`
@@ -80,7 +81,11 @@ EC2 (~/triplog-backend/)
 | `KAKAO_REDIRECT_URI` | `https://dam-gil.duckdns.org/api/v1/auth/kakao/callback` | 카카오 콘솔 Redirect URI 와 문자 그대로 일치해야 함 |
 | `ADMIN_USER_IDS` | (비어있음) | 운영자 지정 필요해지면 채움(신고 상태변경 권한) |
 
-S3 관련 env는 **의도적으로 아예 안 넣음** — `s3.service.ts`(빈 자격증명으로도 생성자가 안 죽음)가 이미 graceful하게 없는 상태를 견디도록 짜여 있어서, 그냥 없어도 앱이 정상 기동함. 미디어 업로드(`POST /media/*`)만 실제 호출하면 실패함 — 이번 배포 범위 밖이라 의도된 상태. Redis 는 AI-SRV-005(2026-08-03)로 배포 완료(`docker-compose.prod.yml` 의 `redis` 서비스) — `/health` 의 `redis: up`.
+| `S3_BUCKET` | `triplog-media-205474063205` | TR-SRV-001(2026-08-04) 운영 미디어 버킷 |
+| `S3_REGION` | `ap-northeast-2` | |
+| `S3_FORCE_PATH_STYLE` | `false` | 실 AWS S3 는 가상호스트 방식 — 로컬 s3rver(`true`)와 반대 |
+
+`S3_ACCESS_KEY`/`S3_SECRET_KEY`는 **의도적으로 안 넣음** — `S3Service`가 accessKey 미설정 시 `credentials`를 아예 생략해서 AWS SDK 기본 자격증명 체인(EC2 인스턴스 역할, `triplog-ec2-backup-role`의 `triplog-s3-media-access` inline policy)에 위임한다. 정적 키를 서버에 두지 않기 위한 설계. Redis 는 AI-SRV-005(2026-08-03)로 배포 완료(`docker-compose.prod.yml` 의 `redis` 서비스) — `/health` 의 `redis: up`.
 
 ### 3-1. 카카오 로그인 — 두 경로(2026-08-04, 07_NEXT_STEPS A-3 해소)
 
@@ -92,6 +97,27 @@ S3 관련 env는 **의도적으로 아예 안 넣음** — `s3.service.ts`(빈 �
 두 경로 모두 `provider='kakao'`+`providerId` 로 같은 사용자 정체성을 쓴다(어느 경로로 가입했든 재로그인은 다른 경로로 해도 같은 계정으로 매칭). 신규가입 시 필수 약관(terms/privacy/age14) 동의가 없으면 이메일 가입과 동일하게 거부 — 서버 OAuth 는 GET 리다이렉트라 body 가 없으므로 `/auth/kakao/login?terms=true&privacy=true&age14=true` 처럼 쿼리파라미터로 받아 Redis 에 10분간 보관(`state` 토큰으로 연결, 콜백에서 1회용으로 소비) 후 넘긴다. 이미 가입된 사용자는 파라미터 없이 `/auth/kakao/login` 만 방문하면 됨.
 
 **브라우저로 검증하는 법**: `https://dam-gil.duckdns.org/api/v1/auth/kakao/login?terms=true&privacy=true&age14=true` 를 직접 주소창에 입력 → 카카오 로그인·동의 화면 → 완료되면 콜백 페이지에 JWT(`{access, refresh}`)가 JSON 으로 그대로 표시됨(프론트 없음 — 프론트 생기면 그쪽 페이지로 리다이렉트하도록 바꿀 예정). 그 `access` 토큰으로 Swagger `/docs` 의 Authorize 버튼에 넣으면 `/users/me` 등 인증 API 확인 가능.
+
+### 3-2. 미디어 저장소 — 운영 S3(TR-SRV-001, 2026-08-04)
+
+로컬(s3rver)과 운영(실 AWS S3)을 **코드 분기 없이 env 값만으로** 전환 — `S3Service`가 `S3_ENDPOINT` 유무로 커스텀/AWS 기본 엔드포인트를 가르고, `S3_ACCESS_KEY` 유무로 정적 자격증명/인스턴스 역할을 가른다(둘 다 §3 표 참고).
+
+| 항목 | 값 |
+| --- | --- |
+| 버킷 | `triplog-media-205474063205`(ap-northeast-2) |
+| 공개 접근 | 완전 차단(Block Public Access 4항목 전부 ON) — 직접 URL 접근 시 403 확인됨(2026-08-04 실측) |
+| 암호화 | SSE-S3(AES256) 기본 적용 |
+| 접근 방식 | **presigned URL 전용** — 업로드는 `POST /media/upload-url`(presigned PUT), 조회는 `GET /media/:id`(`S3Service.presignGet`, 응답의 `url`/`thumbUrl`이 presigned GET) |
+| 객체 구조 | `media/{userId}/{mediaId}/original.{ext}`(+ 인코딩 성공 시 `play.mp4`/`thumb.jpg`) — 계정삭제 purge(`deletePrefix('media/{userId}/')`)와 정합 |
+| IAM | 정적 키 없음 — EC2 인스턴스 역할(`triplog-ec2-backup-role` + `triplog-s3-media-access` inline policy, 이 버킷에만 scope)로 접근 |
+
+**실측 검증(2026-08-04, 운영)**: 사진(jpg)·영상(mp4) 둘 다 presigned PUT으로 실제 버킷에 업로드(200) → presigned GET으로 원본 바이트 그대로 다운로드 성공(byte-identical 확인) → 직접 URL(비서명) 접근 403 → 계정삭제 시 해당 유저의 객체 전부 purge(`s3Objects` 카운트로 확인, DB `media` 행도 함께 삭제) → 로컬 s3rver 흐름(업로드→인코딩→조회)도 무회귀 확인.
+
+**⚠️ 알려진 한계(이번 범위 밖, TR-SRV-003/004로 분리)**: 이번 태스크는 "저장·업로드·조회"까지만 — 인코딩(ffmpeg)은 손대지 않음. 검증 중 두 가지 **기존(B5) 인코딩 파이프라인 결함**을 발견함(내 코드 변경과 무관, 원본 저장/조회 자체는 정상):
+- 운영 컨테이너(arm64/t4g.small)에 `ffprobe-static`의 arm64 바이너리가 없어 `spawn .../ffprobe-static/bin/linux/arm64/ffprobe ENOENT`로 **모든 영상 인코딩이 실패**(원본은 정상 저장·조회됨, `status`만 `ready`에 못 이름).
+- 사진 썸네일이 `fluent-ffmpeg`의 `.screenshots()`를 쓰는데, 이 메서드는 duration 기반 타임스탬프 계산이 필요해서 정지 이미지엔 항상 "Could not get input duration" 로 실패(로컬 s3rver 환경에서도 동일 재현 — 운영만의 문제 아님).
+
+둘 다 `POST /media/:id/complete` 이후의 인코딩 단계 문제라 `GET /media/:id`가 `status=failed`를 반환하지만, 원본 객체 자체는 S3에 안전하게 저장돼 있고 presigned GET으로 조회 가능함(위 실측 참고). TR-SRV-003/004에서 arm64 바이너리 설치(또는 x86 빌드 스테이지 분리)와 사진 썸네일 로직(`screenshots` 대신 `-vframes 1` 방식 등)을 함께 고쳐야 함.
 
 ---
 
@@ -285,7 +311,7 @@ sudo /opt/triplog/restore-postgres.sh /var/backups/triplog/triplog-XXXX.sql.gz
 
 - **단일 인스턴스 — 가용성 한계**: 인스턴스가 죽으면(하드웨어 장애·수동 재부팅 등) 서비스가 중단됨. Auto Scaling/다중 AZ 없음. 지금은 상시가동 1대로 데모·MVP 목적엔 허용하기로 한 트레이드오프.
 - **RDS 자동백업 없음** — 위 §4의 수동(cron) 백업이 유일한 보호장치. 백업 스크립트/cron이 죽으면 무방비 상태가 되니 `/var/log/triplog-backup.log`를 가끔 확인할 것.
-- **S3/미디어 없음** — 미디어 업로드(`POST /media/*`) 기능은 호출 시 에러(graceful degrade 라 앱 자체는 안 죽음). Redis/BullMQ 는 AI-SRV-005(2026-08-03)로 이미 배포됨(§3 참고) — 더 이상 한계 아님.
+- **미디어 저장(S3)은 완료, 인코딩은 미완료** — TR-SRV-001(2026-08-04)로 운영 S3 버킷+presigned PUT/GET 은 실측 완료(§3-2). 다만 **영상 인코딩은 ffprobe-static arm64 바이너리 누락으로 전부 실패, 사진 썸네일은 ffmpeg `.screenshots()` 의 duration 요구사항 때문에 전부 실패**(로컬도 동일 — 운영만의 문제 아님) — TR-SRV-003/004 로 분리(§3-2 참고). Redis/BullMQ 는 AI-SRV-005(2026-08-03)로 이미 배포됨(§3 참고).
 - **`ADMIN_USER_IDS` 비어있음** — 운영자 지정 전까지 신고 상태변경 API 사용 불가(기능 자체는 정상 배포됨). 카카오 키(`KAKAO_REST_KEY`/`KAKAO_CLIENT_SECRET`/`KAKAO_REDIRECT_URI`)는 전부 발급·설정 완료(07_NEXT_STEPS A-3 참고).
 
 ---
