@@ -1,17 +1,22 @@
 name: CI/CD
 
-# AI-SRV-017 — 4단계: test(모든 push/PR, 빠른 게이트, 외부 API 안 씀) → staging-verify(main/staging
-# push 또는 수동 트리거, docker-compose.staging.yml 배포 아티팩트 자체가 빌드·기동·DB연결 되는지
-# 스모크 확인 — 외부 API 안 씀) → heavy-verify(**수동 트리거 전용**, TourAPI/카카오 실호출 검증
-# 스위트) → deploy-production(main push 이고 test+staging-verify 통과했을 때만, 실제 EC2 배포 +
-# 헬스체크 + 실패 시 자동 롤백). 상시 스테이징 서버 없음(AI-SRV-001 결정 그대로).
+# AI-SRV-017 — 4단계: test(모든 push/PR, 빠른 게이트 — 타입체크/빌드/DB 마이그레이션 검증, 외부
+# API 안 씀) → staging-verify(docker-compose.staging.yml 배포 아티팩트 자체가 빌드·기동·DB연결
+# 되는지 스모크 확인) → heavy-verify(TourAPI/카카오 실호출 검증 스위트) → deploy-production(실제
+# EC2 배포 + 헬스체크 + 실패 시 자동 롤백). 상시 스테이징 서버 없음(AI-SRV-001 결정 그대로).
 #
-# ⚠️ 임시 조치(2026-08-04, data.go.kr 개발계정 일 1,000건 한도 소진으로 TourAPI 무응답 확인 —
-# 07_NEXT_STEPS.md A-2): heavy-verify 를 매 push 자동실행에서 수동 트리거(workflow_dispatch)
-# 전용으로 내려서, 평소 push 는 외부 API 가용성과 무관하게(빠른 게이트+DB 스모크만으로) 초록불이
-# 나게 함. deploy-production 은 staging-verify 까지만 필요조건이라 자동배포 그대로 유지됨.
-# 운영계정 전환(한도 상향) 완료되면 heavy-verify 의 `if` 조건에서 main/staging push 도 다시
-# 추가해서 원복할 것(07_NEXT_STEPS A-2 참고).
+# ⚠️ 임시 조치(2026-08-04): 아래 두 가지 외부 의존성 문제 때문에, **routine push 로는 ① 빠른
+# 게이트(test)만 자동 실행**되고 나머지 세 잡은 전부 **수동 트리거(workflow_dispatch) 전용**임 —
+# 평소 push 는 실패 메일 없이 늘 초록불.
+#   1. staging-verify/heavy-verify — data.go.kr 개발계정 일 1,000건 한도 소진으로 TourAPI 가
+#      무응답 상태(07_NEXT_STEPS A-2). **원복 조건**: 운영계정 전환(한도 상향) 완료 시 두 잡의
+#      `if` 에 `|| github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging'` 를
+#      다시 추가.
+#   2. deploy-production — EC2 보안그룹(triplog-ec2-sg) SSH(22) 가 관리자 개인 IP 하나로만
+#      열려있어 GitHub Actions 호스팅 러너(매번 다른 동적 IP)가 SSH 접속 자체를 거부당함(2026-08-04
+#      최초 발견, 08_DEPLOYMENT.md §6-3 참고). 보안그룹을 0.0.0.0/0 로 열지 않기로 결정(2026-08-04) —
+#      대신 수동 deploy.sh 로 배포. **원복 조건**: 안전한 자동배포 방식(러너 IP 임시 허용 후 자동
+#      회수, 또는 SSM+OIDC — 정적 액세스키·0.0.0.0/0 금지) 구축 후 `if` 에 push 조건 추가.
 
 on:
   push:
@@ -61,14 +66,14 @@ jobs:
       - run: npm run regions:seed
       - run: npm run regions:verify
 
-  # ── ② 운영 배포 전 게이트 — main/staging push 또는 수동 트리거일 때만. docker-compose.staging.yml
-  # 자체(배포 아티팩트)가 실제로 빌드·기동·DB연결 되는지 스모크 확인만 함(외부 API 호출 없음 —
-  # TourAPI/카카오 실호출 검증은 ③ heavy-verify 로 분리, 수동 트리거 전용). 전부 GitHub Actions
-  # 러너 내부 임시 컨테이너에서만 돌아서 끝나면 아무 흔적도 안 남음(상시 스테이징 서버 없음). ──────
+  # ── ② 운영 배포 전 게이트 — **수동 트리거 전용**(2026-08-04 임시 조치, 위 상단 주석 참고).
+  # docker-compose.staging.yml 자체(배포 아티팩트)가 실제로 빌드·기동·DB연결 되는지 스모크 확인만
+  # 함(외부 API 호출 없음 — TourAPI/카카오 실호출 검증은 ③ heavy-verify 로 분리). 전부 GitHub
+  # Actions 러너 내부 임시 컨테이너에서만 돌아서 끝나면 아무 흔적도 안 남음(상시 스테이징 서버 없음). ──
   staging-verify:
     name: Staging Verify
     needs: test
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -185,12 +190,13 @@ jobs:
           npm run course:full
           npm run course:scenarios
 
-  # ── ④ 운영 배포 — main 에 실제로 push 됐고 test+staging-verify 를 다 통과했을 때만
-  # (heavy-verify 는 수동전용이라 필요조건에서 제외 — ③ 상단 주석 참고). ─────────────────────────
+  # ── ④ 운영 배포 — 수동 트리거 전용(2026-08-04, 상단 주석 참고: EC2 보안그룹이 관리자 IP만
+  # 허용해서 GitHub 호스팅 러너의 SSH 접속이 막힘). main 브랜치에서 사람이 직접 "Run workflow" 로
+  # 실행해야 함 — 그 전 test+staging-verify 를 통과해야 함(heavy-verify 는 필요조건에서 제외). ────
   deploy-production:
     name: Deploy to Production
     needs: staging-verify
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
