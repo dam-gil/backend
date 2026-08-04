@@ -1,5 +1,5 @@
 /**
- * COM-DATA-003 지역 코드 표준화 — Region/RegionAlias 시드(멱등, 재실행 안전).
+ * COM-DATA-003 지역 코드 표준화 — TourRegion/TourRegionAlias 시드(멱등, 재실행 안전).
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있어야 함): npm run regions:seed
  */
 import '../src/config/load-env';
@@ -15,8 +15,8 @@ async function main() {
   const service = new RegionsService(prisma as any);
   const result = await service.seed();
   console.log(`시드 완료 — region upsert 호출 ${result.regions}건, alias upsert 호출 ${result.aliases}건`);
-  const regionTotal = await prisma.region.count();
-  const aliasTotal = await prisma.regionAlias.count();
+  const regionTotal = await prisma.tourRegion.count();
+  const aliasTotal = await prisma.tourRegionAlias.count();
   console.log(`현재 테이블 row 수 — regions=${regionTotal}, region_aliases=${aliasTotal}`);
 }
 

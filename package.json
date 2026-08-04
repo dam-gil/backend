@@ -19,6 +19,8 @@
     "course:scenarios": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/try-course-scenarios.ts",
     "regions:seed": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/seed-regions.ts",
     "regions:verify": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-regions.ts",
+    "region:preprocess": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/preprocess-regions.ts",
+    "place:preprocess": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/preprocess-places.ts",
     "places:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-place-cache.ts",
     "resilience:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-resilience.ts",
     "ratelimit:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-rate-limit.ts",

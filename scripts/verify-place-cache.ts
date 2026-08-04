@@ -52,7 +52,7 @@ async function main() {
   // 4) regionId 연결(COM-DATA-003) — area=32/sigungu=1 → 강릉시(3201)
   const gangneung = await regions.resolveRegion({ type: 'tourapi', areaCode: 32, sigunguCode: 1 });
   check('PlaceCache.regionId 가 강릉시(3201)로 연결됨', cached?.regionId === gangneung?.id, `regionId=${cached?.regionId}, 강릉시=${gangneung?.id}`);
-  check('그 regionId 로 Region 조회 가능(COM-DATA-003 연동)', cached?.regionId != null && !!(await prisma.region.findUnique({ where: { id: cached!.regionId! } })));
+  check('그 regionId 로 Region 조회 가능(COM-DATA-003 연동)', cached?.regionId != null && !!(await prisma.tourRegion.findUnique({ where: { id: cached!.regionId! } })));
 
   // 5) TourAPI area/sigungu 코드가 비어있는 경우(데이터 결손) 좌표 폴백이 동작하는지 — "강릉 경포대"(125790)
   const searchGyeongpodae = await places.search('경포대', '12', '10');

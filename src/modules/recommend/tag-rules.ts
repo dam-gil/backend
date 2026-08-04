@@ -373,3 +373,60 @@ export function classifyPlace(item: Record<string, any>, overview?: string | nul
     modelVersion: TAG_MODEL_VERSION,
   };
 }
+
+// ── AI-DATA-002: 장소 마스터(Place) 분류 파생 ────────────────────────
+// 위 Category/Mood(코스 스코어링용 4종 테마·분위기 축)와는 별개 체계 — place_id 가 생기기 전부터
+// 있던 요청 시점 실시간 파생값이라 지금 당장 통합하지 않는다(회귀 위험, prisma/schema.prisma Place
+// 모델 코멘트 참고). 여기 함수들은 scripts/preprocess-places.ts 에서만 쓰는 새 분류 축.
+
+export type PlaceCategoryCode = 'ATTRACTION' | 'CULTURE' | 'FOOD' | 'CAFE' | 'ACTIVITY' | 'SHOPPING' | 'ACCOMMODATION' | 'OTHER';
+export type PlaceOptimizationRole = 'VISIT' | 'MEAL' | 'CAFE_BREAK' | 'STAY_ANCHOR';
+
+// TourAPI contentTypeId → category_code. 15(축제)·25(여행코스 메타상품)는 8종 상위분류에 대응하는
+// 값이 없어 OTHER — 원 구분은 subcategory_code/source_category 에 그대로 보존되니 정보 손실 아님.
+const CONTENT_TYPE_TO_CATEGORY_CODE: Record<string, PlaceCategoryCode> = {
+  '12': 'ATTRACTION',
+  '14': 'CULTURE',
+  '15': 'OTHER',
+  '25': 'OTHER',
+  '28': 'ACTIVITY',
+  '32': 'ACCOMMODATION',
+  '38': 'SHOPPING',
+  '39': 'FOOD',
+};
+
+/** ④ category_code 파생 — TourAPI 는 contentTypeId, 카카오는 수집 시점에 이미 정해진 lane(cafe/food)으로 판단. */
+export function derivePlaceCategoryCode(item: Record<string, any>, source: 'tour' | 'kakao', kakaoLane?: 'cafe' | 'food'): PlaceCategoryCode {
+  if (source === 'kakao') {
+    if (kakaoLane === 'cafe') return 'CAFE';
+    if (kakaoLane === 'food') return 'FOOD';
+    return 'OTHER';
+  }
+  return CONTENT_TYPE_TO_CATEGORY_CODE[String(item.contenttypeid ?? '')] ?? 'OTHER';
+}
+
+/** ⑥ optimization_role 파생 — category_code 에서 결정론적으로 도출(별도 규칙표 불필요). */
+export function deriveOptimizationRole(categoryCode: PlaceCategoryCode): PlaceOptimizationRole {
+  if (categoryCode === 'ACCOMMODATION') return 'STAY_ANCHOR';
+  if (categoryCode === 'FOOD') return 'MEAL';
+  if (categoryCode === 'CAFE') return 'CAFE_BREAK';
+  return 'VISIT';
+}
+
+/** ③ subcategory_code — 원 출처의 세분류. TourAPI 는 cat3(소분류, 없으면 cat2), 카카오는 category_name 말단. */
+export function derivePlaceSubcategoryCode(item: Record<string, any>, source: 'tour' | 'kakao'): string | null {
+  if (source === 'kakao') {
+    const raw = String(item.category_name ?? item.kakaoCategoryName ?? '').trim();
+    if (!raw) return null;
+    const segments = raw.split('>').map((s) => s.trim());
+    return segments[segments.length - 1] || null;
+  }
+  const cat3 = String(item.cat3 ?? '').trim();
+  if (cat3) return cat3;
+  const cat2 = String(item.cat2 ?? '').trim();
+  return cat2 || null;
+}
+
+// ⑦ source_category/source_subcategory(원본 카테고리명·경로 보존)는 AI-DATA-003 ④ 로 요구사항이
+// 구체화되면서 src/modules/places/place-normalizer.ts 로 옮겨졌다(TourAPI 쪽은 categoryCode2 로
+// 실제 명칭까지 붙여야 해서 비동기 조회가 필요 — 이 파일의 다른 함수들처럼 순수 동기함수로 못 둠).

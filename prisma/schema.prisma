@@ -148,7 +148,7 @@ model PlaceCache {
   overview      String?
   intro         Json?
   images        Json?
-  regionId      Int? // COM-DATA-003 Region 연결(취향 category/moods 와는 무관 — 원시 지역/유형만)
+  regionId      Int? // COM-DATA-003 TourRegion 연결(취향 category/moods 와는 무관 — 원시 지역/유형만)
   placeType     String? // 정규화된 원시 유형: attraction/culture/activity/shopping/food/cafe/lodging/event
   fetchedAt     DateTime    @default(now())
 
@@ -208,12 +208,21 @@ model RegionSimilarityOverride {
   @@map("region_similarity_overrides")
 }
 
-// ── COM-DATA-003 지역 코드 표준화 ────────────────────────
+// ── COM-DATA-003 지역 코드 표준화(레거시, TourAPI areaCode 합성 정수 id) ─
 // canonical id = areaCode*100 + sigunguCode(시도 자체 행은 0) — TourAPI 코드를 그대로 표준화한 합성 ID.
 // 시도 레벨 id 는 기존 코드가 이미 곳곳에서 쓰는 areaCode*100 과 사실상 대응돼서, 기존 area 코드 사용처를
 // 지금 당장 이 체계로 옮기지 않아도 됨(점진 이관, 04_BACKEND_DESIGN 참고). 사용자 데이터가 아니라
 // 참조 데이터라 계정삭제 purge 대상 아님.
-model Region {
+//
+// ⚠️ 2026-08-04 AI-DATA-001 통합 시 `TourRegion`/`TourRegionAlias` 로 개명(원래 이름 Region/
+// RegionAlias) — AI-DATA-001 이 도입한 문자열 id 기반(예: "sido:1") 새 Region/RegionAlias 모델과
+// 이름이 겹쳐서, 앞으로 데이터 담당자가 보내는 업데이트가 재-rename 없이 그대로 들어오게 하려고
+// **우리 쪽 기존 모델을 개명**하는 쪽을 택함(반대로 하면 매 업데이트마다 우리가 또 rename 해야 함).
+// 필드/로직/DB 데이터는 전혀 안 바꿈 — 순수 식별자 변경. Trip.areaCode/Course.targetArea/
+// RegionProfile.areaCode/region-similarity.ts 는 이 모델을 직접 참조 안 해서 영향 없음(TourRegion
+// 참조는 RegionsService/PlaceCache.regionId 뿐). 두 Region 체계의 실제 통합(engine 전면 rework)은
+// 이번 범위 밖 — 공동 후속 과제(07_NEXT_STEPS 참고).
+model TourRegion {
   id                 Int     @id // areaCode*100 + sigunguCode(시도 행은 0)
   level              String // 'sido' | 'sigungu'
   parentId           Int? // sigungu 행만 — 소속 시도의 id
@@ -225,11 +234,11 @@ model Region {
   tourApiSigunguCode Int?
 
   @@index([parentId])
-  @@map("regions")
+  @@map("tour_regions")
 }
 
-// alias → Region 매핑. 행정 정식명(자동 시드)·관광 비행정 지명(수동 큐레이션) 구분 없이 같은 조회 경로로 처리.
-model RegionAlias {
+// alias → TourRegion 매핑. 행정 정식명(자동 시드)·관광 비행정 지명(수동 큐레이션) 구분 없이 같은 조회 경로로 처리.
+model TourRegionAlias {
   id        BigInt  @id @default(autoincrement())
   alias     String // 정규화된 표기(공백 제거) — 조회 시에도 동일 정규화 후 매치
   regionId  Int
@@ -238,7 +247,228 @@ model RegionAlias {
 
   @@unique([alias])
   @@index([regionId])
+  @@map("tour_region_aliases")
+}
+
+// ── AI-DATA-001/002/004 지역·장소 마스터(2026-08-04 통합, 데이터 담당자 임동구) ──────────
+// 신규 canonical Region(문자열 id, 예: "sido:1"/"sgg:1_1")·Place 마스터. 위 TourRegion 체계와는
+// 아직 통합 안 됨(engine 전면 region unification·courses.service.ts 의 Place Master 연동 2개 메서드는
+// 공동 후속 과제로 분리 — 이번엔 스키마·독립 유틸만 반입). 원본: backend-main-updated-v4.zip.
+
+// ── AI-DATA-001/002/004 지역·장소 마스터(2026-08-04 통합, 데이터 담당자 임동구) ──────────
+// 신규 canonical Region(문자열 id, 예: "sido:1"/"sgg:1_1")·Place 마스터. 위 TourRegion 체계와는
+// 아직 통합 안 됨(engine 전면 region unification·courses.service.ts 의 Place Master 연동 2개
+// 메서드는 공동 후속 과제로 분리 — 이번엔 스키마·독립 유틸만 반입). 원본: backend-main-updated-v4.zip.
+enum RegionLevel {
+  sido // 시·도 (= 관광권역 단위, TourAPI areaCode)
+  sgg // 시·군·구 (TourAPI sigunguCode, areaCode 하위)
+}
+
+enum RegionSource {
+  tour // 한국관광공사 TourAPI areaCode/sigunguCode
+  kakao // 카카오맵 coord2regioncode 행정구역 코드
+}
+
+model Region {
+  id        String      @id // 고정 문자열 코드. 예: "sido:1"(서울), "sgg:1_1"(서울 강남구 — TourAPI areaCode_sigunguCode)
+  level     RegionLevel
+  name      String // 정규화된 대표 지역명(현재 공식 명칭)
+  parentId  String? // sgg 는 상위 sido 의 region_id, sido 는 null
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  parent   Region?  @relation("RegionParent", fields: [parentId], references: [id])
+  children Region[] @relation("RegionParent")
+
+  mappings     RegionExternalMapping[]
+  aliases      RegionAlias[]
+  adjacentFrom RegionAdjacency[]       @relation("AdjFrom")
+  adjacentTo   RegionAdjacency[]       @relation("AdjTo")
+  places       Place[] // AI-DATA-002 ⑨ — 모든 장소가 동일한 region_id 를 참조
+
+  @@index([level])
+  @@index([parentId])
+  @@map("regions")
+}
+
+model RegionExternalMapping {
+  id           BigInt       @id @default(autoincrement())
+  regionId     String
+  source       RegionSource
+  externalCode String // tour: areaCode 또는 "areaCode_sigunguCode" / kakao: coord2regioncode 의 code(B 타입, 10자리)
+  externalName String? // 원본 지역명 원문 그대로(대조·디버깅용, 정규화는 Region.name/RegionAlias 쪽 책임)
+  createdAt    DateTime     @default(now())
+
+  region Region @relation(fields: [regionId], references: [id])
+
+  @@unique([source, externalCode])
+  @@index([regionId])
+  @@map("region_external_mappings")
+}
+
+model RegionAdjacency {
+  regionId         String
+  adjacentRegionId String
+  coldStartAllowed Boolean @default(true) // 콜드스타트(RegionProfile 데이터 부족) 시 유사지역으로 추천 허용 여부
+  note             String?
+
+  region         Region @relation("AdjFrom", fields: [regionId], references: [id])
+  adjacentRegion Region @relation("AdjTo", fields: [adjacentRegionId], references: [id])
+
+  @@id([regionId, adjacentRegionId])
+  @@index([adjacentRegionId])
+  @@map("region_adjacencies")
+}
+
+model RegionAlias {
+  alias    String @id // 과거 지명, 오탈자성 표기, 외부 시스템별 표기 변형 등
+  regionId String
+
+  region Region @relation(fields: [regionId], references: [id])
+
+  @@index([regionId])
   @@map("region_aliases")
+}
+
+model Place {
+  id String @id // place_id
+
+  // ② 기본 정보
+  title     String
+  addr1     String? // 도로명주소(원칙) — TourAPI/카카오 모두 이걸 대표주소로 씀
+  jibunAddr String? // AI-DATA-004 ② 지번주소 — 크로스소스 중복판정 신호. TourAPI 목록 응답엔 보통 없음(null 흔함)
+  phone     String? // AI-DATA-004 ② 전화번호 — 중복판정 신호(있으면 강한 신호, 없으면 중립 처리)
+  lat       Float?
+  lng       Float?
+  regionId  String? // AI-DATA-001 Region 참조
+  image     String?
+  status    PlaceStatus @default(UNKNOWN) // 운영 상태(②) — ACTIVE·INACTIVE·UNKNOWN(⑧)
+
+  // AI-DATA-004 ④⑤ 중복판별 보조 필드
+  contentHash String? // title+addr1+jibunAddr+phone+lat+lng 로 계산한 해시 — 재수집 시 실제 변경 여부를 필드별 비교 없이 한 번에 확인
+  needsReview Boolean @default(false) // 크로스소스 자동판정 신뢰도가 애매해서(⑤) 사람 검토가 필요한 상태로 분리된 장소
+
+  // ③④⑤⑥ 분류 정보
+  categoryCode     PlaceCategoryCode // 서비스 전역에서 쓰는 단일 primary 상위 카테고리(⑤)
+  subcategoryCode  String? // TourAPI cat2/cat3 또는 카카오 세부 category_name 말단 — 원 출처의 세분류
+  optimizationRole PlaceOptimizationRole @default(VISIT) // 코스 조립 엔진용 역할(⑥)
+  tags             String[]              @default([]) // 검색용 보조 카테고리·태그(⑤) — primary 와 별개로 여러 개 허용
+
+  // ⑦ 외부 출처 (AI-DATA-003 ④ — 외부 API가 제공하는 "카테고리명"과 "카테고리 경로"를 원본 그대로 분리 보존.
+  // tour: cat1 명칭(대분류명, 카카오 category_group_name 과 같은 급) / cat1명>cat2명>cat3명 전체 경로.
+  // kakao: category_group_name(예: "카페") / category_name(전체 경로, 예: "음식점 > 간식 > 제과,베이커리").
+  // 정규화된 categoryCode/subcategoryCode(위 ③)와는 별개 — 저건 우리 서비스 공용 코드, 이건 원문 보존용.
+  //
+  // AI-DATA-004 — 이 장소를 "처음 만든" 원본 소스(불변, 표시·디버깅용 편의 필드). 실제 신원 조회의
+  // 단일 진실 공급원은 아래 PlaceExternalLink 다(①③) — 같은 장소가 다른 소스에서도 연결될 수 있어서
+  // Place 위에 externalSource/externalPlaceId 만으로는(1:1) 더 이상 전체 연결관계를 표현 못 함.
+  // 생성 시 이 값과 동일한 PlaceExternalLink(matchType=PRIMARY) 행이 항상 같이 만들어진다.
+  externalSource     PlaceSource // 기존 PlaceCache 와 동일 enum 재사용(tour|kakao)
+  externalPlaceId    String
+  sourceCategory     String? // 외부 API 카테고리명(원문)
+  sourceSubcategory  String? // 외부 API 카테고리 경로(원문)
+
+  // ⑧ 타임스탬프
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  sourceUpdatedAt DateTime? // 외부 소스가 마지막으로 갱신한 시각(예: TourAPI modifiedtime)
+  lastSyncedAt    DateTime? // 우리 배치가 마지막으로 동기화를 시도한 시각
+  lastSeenAt      DateTime? // 마지막으로 외부 API 응답에 실제로 나타난 시각 — 한동안 안 보이면 INACTIVE 판단 근거
+
+  region        Region?                @relation(fields: [regionId], references: [id])
+  externalLinks PlaceExternalLink[]
+  mergeCandidates PlaceMergeCandidate[]
+
+  @@unique([externalSource, externalPlaceId])
+  @@index([categoryCode])
+  @@index([regionId])
+  @@index([status])
+  @@index([needsReview])
+  @@map("places")
+}
+
+model PlaceExternalLink {
+  id              BigInt        @id @default(autoincrement())
+  placeId         String
+  source          PlaceSource
+  externalPlaceId String
+  matchType       PlaceMatchType // 이 연결이 어떻게 생겼는지 — PRIMARY(최초 생성)/AUTO_MATCHED(②)/MANUAL(검토자 승인)
+  matchScore      Float? // AUTO_MATCHED·MANUAL 일 때 판정 점수(0~1). PRIMARY 는 null(판정 대상이 아니라 원본이므로)
+  createdAt       DateTime      @default(now())
+
+  place Place @relation(fields: [placeId], references: [id])
+
+  @@unique([source, externalPlaceId])
+  @@index([placeId])
+  @@map("place_external_links")
+}
+
+model PlaceMergeCandidate {
+  id                       BigInt                    @id @default(autoincrement())
+  placeId                  String // 기존(더 먼저 있던) 장소 — 병합되면 이 쪽이 남는다
+  candidateSource          PlaceSource
+  candidateExternalPlaceId String
+  candidateSnapshot        Json // 판정 시점 후보 원본 스냅샷(제목/주소/좌표 등) — 검토자 참고용, 그 사이 후보측 place 가 바뀌어도 판정 근거는 고정
+  matchScore               Float
+  status                   PlaceMergeCandidateStatus @default(NEEDS_REVIEW)
+  createdAt                DateTime                  @default(now())
+  resolvedAt               DateTime?
+
+  place Place @relation(fields: [placeId], references: [id])
+
+  @@index([status])
+  @@index([placeId])
+  @@map("place_merge_candidates")
+}
+
+model PlaceMergeLog {
+  id                     BigInt        @id @default(autoincrement())
+  targetPlaceId          String // 통합 후 남는(유지되는) place_id
+  mergedSource           PlaceSource
+  mergedExternalPlaceId  String
+  previousPlaceId        String? // 이 외부ID가 통합 전 이미 별도 place_id 로 존재했었다면 그 id(신규 연결이면 null)
+  matchScore             Float?
+  matchType              PlaceMatchType
+  mergedAt               DateTime      @default(now())
+
+  @@index([targetPlaceId])
+  @@map("place_merge_logs")
+}
+
+enum PlaceMatchType {
+  PRIMARY // 이 장소를 처음 만든 원본 소스
+  AUTO_MATCHED // ② 규칙 기반 자동 판정으로 연결(신뢰도 높음)
+  MANUAL // 검토자가 PlaceMergeCandidate 를 승인해서 연결
+}
+
+enum PlaceMergeCandidateStatus {
+  NEEDS_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum PlaceCategoryCode {
+  ATTRACTION
+  CULTURE
+  FOOD
+  CAFE
+  ACTIVITY
+  SHOPPING
+  ACCOMMODATION
+  OTHER
+}
+
+enum PlaceOptimizationRole {
+  VISIT
+  MEAL
+  CAFE_BREAK
+  STAY_ANCHOR
+}
+
+enum PlaceStatus {
+  ACTIVE
+  INACTIVE
+  UNKNOWN
 }
 
 // ── 소셜 ────────────────────────────────────────────────

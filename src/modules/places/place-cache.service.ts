@@ -146,11 +146,11 @@ export class PlaceCacheService {
 
   /** areaBased() 폴백 — regionId 로. 대상이 시도 행이면 소속 시군구 캐시도 같이 포함(코스생성 후보풀 커버리지). */
   async listByRegion(regionId: number, contentTypeId: string | undefined, limit: number): Promise<PlaceCache[]> {
-    const region = await this.prisma.region.findUnique({ where: { id: regionId } });
+    const region = await this.prisma.tourRegion.findUnique({ where: { id: regionId } });
     if (!region) return [];
     let regionIds = [regionId];
     if (region.level === 'sido') {
-      const children = await this.prisma.region.findMany({ where: { parentId: regionId }, select: { id: true } });
+      const children = await this.prisma.tourRegion.findMany({ where: { parentId: regionId }, select: { id: true } });
       regionIds = regionIds.concat(children.map((c) => c.id));
     }
     return this.prisma.placeCache.findMany({
@@ -164,7 +164,7 @@ export class PlaceCacheService {
     let areacode = '';
     let sigungucode = '';
     if (cache.regionId != null) {
-      const region = await this.prisma.region.findUnique({ where: { id: cache.regionId } });
+      const region = await this.prisma.tourRegion.findUnique({ where: { id: cache.regionId } });
       if (region) {
         areacode = String(region.tourApiAreaCode);
         sigungucode = region.tourApiSigunguCode != null ? String(region.tourApiSigunguCode) : '';
