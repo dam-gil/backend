@@ -50,7 +50,7 @@ export class MediaService {
     return { mediaId: mediaId.toString(), status: 'encoding' };
   }
 
-  /** 3) 상태/재생 URL 조회 */
+  /** 3) 상태/재생 URL 조회 — 버킷이 비공개라 presigned GET 으로 발급(TR-SRV-001). */
   async get(userId: bigint, mediaId: bigint) {
     const media = await this.prisma.media.findUnique({ where: { id: mediaId } });
     if (!media) throw new NotFoundException({ code: 'NOT_FOUND', message: '미디어를 찾을 수 없음' });
@@ -60,8 +60,8 @@ export class MediaService {
       status: media.status,
       mime: media.mime,
       durationSec: media.durationSec,
-      url: media.status === 'ready' ? this.s3.publicUrl(media.storageKey) : null,
-      thumbUrl: media.thumbKey ? this.s3.publicUrl(media.thumbKey) : null,
+      url: media.status === 'ready' ? await this.s3.presignGet(media.storageKey) : null,
+      thumbUrl: media.thumbKey ? await this.s3.presignGet(media.thumbKey) : null,
     };
   }
 }

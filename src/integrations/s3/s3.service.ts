@@ -17,28 +17,31 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 export class S3Service {
   private readonly client: S3Client;
   private readonly bucket: string;
-  private readonly publicBase: string;
 
   constructor(config: ConfigService) {
     const endpoint = config.get<string>('S3_ENDPOINT');
     this.bucket = config.get<string>('S3_BUCKET') ?? 'triplog-media';
+    const accessKeyId = config.get<string>('S3_ACCESS_KEY');
+    const secretAccessKey = config.get<string>('S3_SECRET_KEY');
     this.client = new S3Client({
       endpoint,
       region: config.get<string>('S3_REGION') ?? 'us-east-1',
       forcePathStyle: config.get<string>('S3_FORCE_PATH_STYLE') !== 'false',
-      credentials: {
-        accessKeyId: config.get<string>('S3_ACCESS_KEY') ?? '',
-        secretAccessKey: config.get<string>('S3_SECRET_KEY') ?? '',
-      },
+      // accessKey 미설정 시 credentials 자체를 생략 — SDK 기본 자격증명 체인(EC2 인스턴스
+      // 역할/IMDS)이 적용되게 함. 정적 키를 빈 문자열로라도 넘기면 그 체인을 덮어써버림(TR-SRV-001).
+      credentials: accessKeyId ? { accessKeyId, secretAccessKey: secretAccessKey ?? '' } : undefined,
     });
-    // 배포 시 CloudFront, 로컬은 엔드포인트 경로
-    this.publicBase = config.get<string>('CLOUDFRONT_URL') || `${endpoint}/${this.bucket}`;
   }
 
   presignPut(key: string, contentType: string, expiresIn = 300): Promise<string> {
     return getSignedUrl(this.client, new PutObjectCommand({ Bucket: this.bucket, Key: key, ContentType: contentType }), {
       expiresIn,
     });
+  }
+
+  /** 비공개 버킷 조회용 presigned GET (TR-SRV-001 — publicUrl 은 공개 버킷 가정이라 대체). */
+  presignGet(key: string, expiresIn = 300): Promise<string> {
+    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), { expiresIn });
   }
 
   async putObject(key: string, body: Buffer, contentType: string): Promise<void> {
@@ -49,10 +52,6 @@ export class S3Service {
     const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
     const bytes = await res.Body!.transformToByteArray();
     return Buffer.from(bytes);
-  }
-
-  publicUrl(key: string): string {
-    return `${this.publicBase}/${key}`;
   }
 
   /**
