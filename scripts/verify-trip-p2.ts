@@ -1,5 +1,5 @@
 /**
- * TR-DATA 여행기록 흡수 P2~P5 검증(2026-08-06) — 다이어리/기록 CRUD NestJS 모듈화가 실제로
+ * TR-DATA 여행기록 흡수 P2~P6 검증(2026-08-06) — 다이어리/기록 CRUD NestJS 모듈화가 실제로
  * 동작하는지 실 Nest HTTP 서버(main.ts 와 동일 부트스트랩)로 검증한다(재구현 아님).
  * 커버 범위: TR-BE-002(상태전이) · TR-DATA-002(지역 태깅, 존재하지 않는 regionId 무시) ·
  * TR-DATA-003(record order 자동부여) · TR-BE-009(완성된 여행 기록삭제 금지) ·
@@ -11,9 +11,16 @@
  * PostGIS 경로 자체는 이 환경(PGlite, postgis 미지원)에서 못 태움 — hasPostgis()===false 를
  * 직접 확인해서 "폴백 경로가 실제로 돈다"는 것만 증명(PostGIS 경로는 갭#17로 실환경 검증 남김).
  * TR-BE-010/011/012(P5 — 표지 편집·장소별 꾸미기(원본 미디어와 분리 저장)·일자별 코스(day_number
- * 계산·위치 미확정 기록 제외·기록삭제 시 자동 재계산)). 계정삭제(DELETE /api/v1/account) 실행까지
- * 해서 신규 테이블(trip_daily_courses/trip_item_decorations)에 orphan이 안 남는 것도 직접 확인
- * (갭#14 패턴 재발 방지 — 이 검증은 스크립트 마지막에 실행되므로 TEST_USER 전체가 이후 소멸됨).
+ * 계산·위치 미확정 기록 제외·기록삭제 시 자동 재계산)).
+ * TR-BE-013(P6 — 공개 공유, 비인증 /public/trips): 비공개·소프트삭제 여행이 공개 목록/상세로
+ * 안 새는 것 명시 확인, 공개 상세의 미디어 presign도 공개 범위(=검증 통과한 여행) 내에서만 발생하는
+ * 것 확인, 비인증 엔드포인트도 전역 AppThrottlerGuard(IP 기준)로 rate limit 되는 것 실측.
+ * TR-BE-014(P6 — 멱등키): Idempotency-Key 헤더 재시도 시 동일 응답 재반환 + DB엔 실제로 1건만
+ * (중복 기록 생성 안 됨), clientKey(헤더 없이 body만으로도) 재요청 시 unique(tripId,clientKey)로
+ * DB레벨 dedup 실효 확인.
+ * 계정삭제(DELETE /api/v1/account) 실행까지 해서 신규 테이블(trip_daily_courses/
+ * trip_item_decorations/idempotency_keys) 전부에 orphan이 안 남는 것도 직접 확인(갭#14 패턴
+ * 재발 방지 — 이 검증은 스크립트 마지막에 실행되므로 TEST_USER 전체가 이후 소멸됨).
  *
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있어야 함): npm run trips:verify
  */
@@ -56,10 +63,12 @@ function tokenFor(userId: number): string {
   return jwt.sign({ sub: String(userId) }, process.env.JWT_SECRET!, { expiresIn: '10m' });
 }
 
-async function hit(path: string, opts: { token?: string; method?: string; body?: any } = {}) {
+async function hit(path: string, opts: { token?: string; method?: string; body?: any; idempotencyKey?: string; xff?: string } = {}) {
   const headers: Record<string, string> = {};
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
   if (opts.body) headers['Content-Type'] = 'application/json';
+  if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey;
+  if (opts.xff) headers['X-Forwarded-For'] = opts.xff;
   const res = await fetch(`${BASE}${path}`, {
     method: opts.method ?? 'GET',
     headers,
@@ -354,11 +363,106 @@ async function main() {
     check('기록 삭제 후 코스 재계산됨(day2 그룹 사라짐)', dailyAfterDelete.json?.['2'] === undefined, `keys=${Object.keys(dailyAfterDelete.json ?? {})}`);
     await sleep(450);
 
-    // ── 계정삭제 purge — 신규 테이블(trip_daily_courses/trip_item_decorations) orphan 방지 확인 ──
+    // ── TR-BE-013(P6): 공개 공유 — 비공개/삭제 여행·미디어가 비인증 경로로 안 새는지 ──
+    await sleep(2100);
+
+    const privateTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'P6 비공개 검증용', visibility: 'private' } });
+    await sleep(450);
+    const publicViewOfPrivate = await hit(`/api/v1/public/trips/${privateTrip.json.id}`); // 토큰 없음(비인증)
+    check('비공개 여행은 공개 상세에서 404', publicViewOfPrivate.status === 404, `status=${publicViewOfPrivate.status}`);
+    await sleep(450);
+
+    const publicTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'P6 공개 검증용', visibility: 'public' } });
+    const publicTripId = publicTrip.json.id;
+    await sleep(450);
+    const publicMedia = await prisma.media.create({ data: { ownerId: BigInt(TEST_USER), mime: 'image/jpeg', storageKey: 'verify/public-item', status: 'ready' } });
+    const publicItem = await hit(`/api/v1/trips/${publicTripId}/items`, {
+      method: 'POST',
+      token,
+      body: { kind: 'photo', capturedAt: new Date().toISOString(), mediaId: publicMedia.id },
+    });
+    await sleep(450);
+
+    const publicDetail = await hit(`/api/v1/public/trips/${publicTripId}`); // 비인증
+    check('공개 여행 상세는 비인증으로도 200', publicDetail.status === 200, `status=${publicDetail.status}`);
+    const publicMediaUrl = publicDetail.json?.items?.find((i: any) => i.id === publicItem.json.id)?.mediaUrl;
+    check('공개 상세에 미디어 presign URL 노출됨(공개 범위 내에서만 presign)', typeof publicMediaUrl === 'string' && publicMediaUrl.length > 0, `mediaUrl=${publicMediaUrl}`);
+    await sleep(450);
+
+    const publicList = await hit('/api/v1/public/trips'); // 비인증
+    check('공개 목록에 공개 여행 포함', publicList.json?.some((t: any) => t.id === publicTripId), `ids=${publicList.json?.map((t: any) => t.id)}`);
+    check('공개 목록에 비공개 여행은 없음', !publicList.json?.some((t: any) => t.id === privateTrip.json.id), `privateId=${privateTrip.json.id} listIds=${publicList.json?.map((t: any) => t.id)}`);
+    await sleep(450);
+
+    const deletedPublicTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'P6 삭제될 공개 여행', visibility: 'public' } });
+    await sleep(450);
+    await hit(`/api/v1/trips/${deletedPublicTrip.json.id}`, { method: 'DELETE', token });
+    await sleep(450);
+    const publicViewOfDeleted = await hit(`/api/v1/public/trips/${deletedPublicTrip.json.id}`);
+    check('소프트삭제된 공개 여행은 공개 상세에서 404', publicViewOfDeleted.status === 404, `status=${publicViewOfDeleted.status}`);
+    const publicListAfterDelete = await hit('/api/v1/public/trips');
+    check('삭제된 여행은 공개 목록에서도 제외', !publicListAfterDelete.json?.some((t: any) => t.id === deletedPublicTrip.json.id), `deletedId=${deletedPublicTrip.json.id}`);
+    await sleep(2100);
+
+    // 공개 엔드포인트도 전역 AppThrottlerGuard(비인증 → IP 기준)로 자동 적용되는지 실측(남용 방지)
+    const burstStatuses: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const r = await hit('/api/v1/public/trips', { xff: 'p6-public-burst-verify' });
+      burstStatuses.push(r.status);
+    }
+    check('비인증 공개 엔드포인트도 rate limit 적용됨(연속 6회 중 429 발생)', burstStatuses.includes(429), `statuses=${burstStatuses.join(',')}`);
+    await sleep(2100);
+
+    // ── TR-BE-014(P6): 멱등키 — Idempotency-Key 헤더 + clientKey DB레벨 dedup ──
+    const idemTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'P6 멱등 검증용' } });
+    const idemTripId = idemTrip.json.id;
+    await sleep(450);
+
+    const idemKey = `verify-idem-${Date.now()}`;
+    const idemFirst = await hit(`/api/v1/trips/${idemTripId}/items`, {
+      method: 'POST',
+      token,
+      idempotencyKey: idemKey,
+      body: { kind: 'photo', capturedAt: new Date().toISOString() },
+    });
+    await sleep(450);
+    const idemRetry = await hit(`/api/v1/trips/${idemTripId}/items`, {
+      method: 'POST',
+      token,
+      idempotencyKey: idemKey,
+      body: { kind: 'photo', capturedAt: new Date().toISOString() },
+    });
+    check('Idempotency-Key 재시도 시 동일 응답(첫 결과 재반환)', idemRetry.json?.id === idemFirst.json?.id, `first=${idemFirst.json?.id} retry=${idemRetry.json?.id}`);
+    await sleep(450);
+    const itemsAfterIdemRetry = await prisma.tripItem.findMany({ where: { tripId: BigInt(idemTripId) } });
+    check('Idempotency-Key 재시도로 실제 중복 기록 생성 안 됨(DB엔 1건)', itemsAfterIdemRetry.length === 1, `count=${itemsAfterIdemRetry.length}`);
+    await sleep(450);
+
+    const clientKeyVal = `verify-ck-${Date.now()}`;
+    const ckFirst = await hit(`/api/v1/trips/${idemTripId}/items`, {
+      method: 'POST',
+      token,
+      body: { kind: 'photo', capturedAt: new Date().toISOString(), clientKey: clientKeyVal },
+    });
+    await sleep(450);
+    const ckRetry = await hit(`/api/v1/trips/${idemTripId}/items`, {
+      method: 'POST',
+      token,
+      body: { kind: 'photo', capturedAt: new Date().toISOString(), clientKey: clientKeyVal },
+    });
+    check('clientKey(헤더 없이 body만) 재요청도 동일 기록 반환', ckRetry.json?.id === ckFirst.json?.id, `first=${ckFirst.json?.id} retry=${ckRetry.json?.id}`);
+    await sleep(450);
+    const itemsWithClientKey = await prisma.tripItem.findMany({ where: { tripId: BigInt(idemTripId), clientKey: clientKeyVal } });
+    check('clientKey 기준 DB에도 정확히 1건만(unique 제약 실효)', itemsWithClientKey.length === 1, `count=${itemsWithClientKey.length}`);
+    await sleep(450);
+
+    // ── 계정삭제 purge — 신규 테이블(trip_daily_courses/trip_item_decorations/idempotency_keys) orphan 방지 확인 ──
+    // update도 명시 — 이전 실행에서 이미 tombstone(deletedAt 설정)된 상태로 남아있으면 upsert의 빈
+    // update:{}로는 안 풀려서 deleteAccount()가 매번 404를 냄(반복 실행 시 재현됐던 스크립트 버그).
     await prisma.user.upsert({
       where: { id: BigInt(TEST_USER) },
       create: { id: BigInt(TEST_USER), email: `verify-p5-${TEST_USER}@test.local`, nickname: 'p5검증' },
-      update: {},
+      update: { deletedAt: null, status: 'active', email: `verify-p5-${TEST_USER}@test.local`, nickname: 'p5검증' },
     });
     const purge = await hit('/api/v1/account', { method: 'DELETE', token });
     check('계정삭제 200', purge.status === 200, `status=${purge.status}`);
@@ -367,6 +471,8 @@ async function main() {
     check('계정삭제 후 trip_item_decorations orphan 없음', decosAfterPurge.length === 0, `count=${decosAfterPurge.length}`);
     const dailyAfterPurge = await prisma.tripDailyCourse.findMany({ where: { tripId: BigInt(p5TripId) } });
     check('계정삭제 후 trip_daily_courses orphan 없음', dailyAfterPurge.length === 0, `count=${dailyAfterPurge.length}`);
+    const idemKeysAfterPurge = await prisma.idempotencyKey.findMany({ where: { userId: BigInt(TEST_USER) } });
+    check('계정삭제 후 idempotency_keys orphan 없음', idemKeysAfterPurge.length === 0, `count=${idemKeysAfterPurge.length}`);
 
     await prisma.placeCache.deleteMany({ where: { contentId: P5_PLACE_ID } });
   } finally {

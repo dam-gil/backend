@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query, UseGuards, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
@@ -13,6 +13,7 @@ import {
   UpdateTripDto,
 } from './dto/trip.dto';
 import { TripsService } from './trips.service';
+import { IdempotencyInterceptor } from './idempotency.interceptor';
 import { DeletedResponseDto } from '../../common/dto/deleted-response.dto';
 import { AddTripItemResponseDto, TripDto, TripItemDecorationDto, TripItemDto, TripTimelineResponseDto } from './dto/trip-response.dto';
 
@@ -75,8 +76,12 @@ export class TripsController {
     return this.trips.remove(u.id, BigInt(id));
   }
 
-  @ApiOperation({ summary: '여행 기록 추가(사진/영상 메타 — lat/lng 있으면 300m 내 장소 자동매칭, PlaceCache 참조)' })
+  @ApiOperation({
+    summary: '여행 기록 추가(사진/영상 메타 — lat/lng 있으면 300m 내 장소 자동매칭, PlaceCache 참조)',
+    description: 'TR-BE-014 — Idempotency-Key 헤더 지원(재시도 시 첫 응답 그대로 재반환) + clientKey로 DB레벨 중복 방지',
+  })
   @ApiResponse({ status: 201, type: AddTripItemResponseDto })
+  @UseInterceptors(IdempotencyInterceptor)
   @Post(':id/items')
   addItem(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: AddTripItemDto) {
     return this.trips.addItem(u.id, BigInt(id), dto);

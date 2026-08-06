@@ -2,12 +2,14 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Prisma, TripStatus, Visibility } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlaceCacheService } from '../places/place-cache.service';
+import { S3Service } from '../../integrations/s3/s3.service';
 import { DailyCourseService } from './daily-course.service';
 import {
   AddTripItemDto,
   ChangeTripStatusDto,
   ConfirmItemLocationDto,
   CreateTripDto,
+  ListPublicTripsQueryDto,
   SetItemDecorationDto,
   SetTripCoverDto,
   UpdateTripDto,
@@ -33,6 +35,7 @@ export class TripsService {
     private readonly prisma: PrismaService,
     private readonly placeCache: PlaceCacheService,
     private readonly dailyCourse: DailyCourseService,
+    private readonly s3: S3Service,
   ) {}
 
   /** 소유권 확인 — 없거나 남의 여행이거나 삭제됐으면 404(존재 노출 방지) */
@@ -156,6 +159,15 @@ export class TripsService {
   async addItem(userId: bigint, tripId: bigint, dto: AddTripItemDto) {
     await this.ownedTrip(userId, tripId);
 
+    // TR-BE-014 흡수(P6) — 같은 clientKey로 재요청되면(네트워크 재시도 등) 새로 안 만들고 기존 기록 그대로 반환
+    if (dto.clientKey) {
+      const existing = await this.prisma.tripItem.findUnique({ where: { tripId_clientKey: { tripId, clientKey: dto.clientKey } } });
+      if (existing) {
+        const existingMedia = await this.prisma.media.findFirst({ where: { tripItemId: existing.id }, select: { id: true } });
+        return { ...existing, mediaId: existingMedia?.id.toString() ?? null, matchedPlace: null };
+      }
+    }
+
     // TR-DATA-003 record_order 대응 — 수동 재정렬용, capturedAt과 별개로 다음 순번 자동 부여
     const maxOrder = await this.prisma.tripItem.aggregate({ where: { tripId }, _max: { order: true } });
     const order = (maxOrder._max.order ?? 0) + 1;
@@ -194,24 +206,39 @@ export class TripsService {
       }
     }
 
-    const item = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.tripItem.create({
-        data: {
-          tripId,
-          kind: dto.kind,
-          capturedAt: new Date(dto.capturedAt),
-          lat: dto.lat,
-          lng: dto.lng,
-          note: dto.note,
-          placeContentId,
-          order,
-        },
+    let item;
+    try {
+      item = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.tripItem.create({
+          data: {
+            tripId,
+            kind: dto.kind,
+            capturedAt: new Date(dto.capturedAt),
+            lat: dto.lat,
+            lng: dto.lng,
+            note: dto.note,
+            placeContentId,
+            order,
+            clientKey: dto.clientKey,
+          },
+        });
+        if (mediaId != null) {
+          await tx.media.update({ where: { id: mediaId }, data: { tripItemId: created.id } });
+        }
+        return created;
       });
-      if (mediaId != null) {
-        await tx.media.update({ where: { id: mediaId }, data: { tripItemId: created.id } });
+    } catch (e) {
+      // TR-BE-014 — clientKey unique 제약 충돌(23505/P2002) = 동시 재시도 레이스(위 사전조회를
+      // 둘 다 놓친 경우) → 에러 대신 먼저 커밋된 기존 기록을 그대로 반환(여행기록 담당 설계 그대로)
+      if (dto.clientKey && e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+        const existing = await this.prisma.tripItem.findUnique({ where: { tripId_clientKey: { tripId, clientKey: dto.clientKey } } });
+        if (existing) {
+          const existingMedia = await this.prisma.media.findFirst({ where: { tripItemId: existing.id }, select: { id: true } });
+          return { ...existing, mediaId: existingMedia?.id.toString() ?? null, matchedPlace: null };
+        }
       }
-      return created;
-    });
+      throw e;
+    }
     if (placeContentId) await this.dailyCourse.recompute(tripId); // TR-BE-012 — 위치 확정된 기록 추가 시에만 재계산
     return { ...item, mediaId: mediaId?.toString() ?? null, matchedPlace };
   }
@@ -311,5 +338,79 @@ export class TripsService {
   async getDailyCourse(userId: bigint, tripId: bigint, day?: number) {
     await this.ownedTrip(userId, tripId);
     return this.dailyCourse.get(tripId, day);
+  }
+
+  /**
+   * TR-BE-013 흡수(P6) — 공개 여행 목록(비인증). visibility=public AND isDeleted=false 인 것만
+   * — private/friends/삭제된 여행은 이 쿼리 자체에서 걸러짐(비인증 사용자에게 노출 경로 없음).
+   * 표지가 있으면 그 미디어도 공개 범위(=이미 필터 통과한 여행) 내에서만 presign.
+   */
+  async listPublic(query: ListPublicTripsQueryDto) {
+    const limit = query.limit ?? 20;
+    const offset = query.offset ?? 0;
+    const trips = await this.prisma.trip.findMany({
+      where: {
+        visibility: 'public',
+        isDeleted: false,
+        ...(query.regionId ? { regions: { some: { regionId: query.regionId } } } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      skip: offset,
+    });
+
+    const coverMediaIds = trips.map((t) => t.coverMediaId).filter((id): id is bigint => id != null);
+    const coverMedia = coverMediaIds.length
+      ? await this.prisma.media.findMany({ where: { id: { in: coverMediaIds }, status: 'ready' }, select: { id: true, storageKey: true } })
+      : [];
+    const coverUrlById = new Map(
+      await Promise.all(coverMedia.map(async (m) => [m.id.toString(), await this.s3.presignGet(m.storageKey)] as const)),
+    );
+
+    return trips.map((t) => ({ ...t, coverUrl: t.coverMediaId != null ? (coverUrlById.get(t.coverMediaId.toString()) ?? null) : null }));
+  }
+
+  /**
+   * TR-BE-013 흡수(P6) — 공개 여행 상세(비인증). trip 조회 자체가 visibility=public AND
+   * isDeleted=false 로 게이트돼 있어서, private/friends/삭제된 여행·그 미디어는 이 시점에 404로
+   * 완전히 차단됨(이후 어떤 쿼리도 안 나감 — 미디어 presign 자체가 발생하지 않음).
+   */
+  async getPublic(tripId: bigint) {
+    const trip = await this.prisma.trip.findFirst({ where: { id: tripId, visibility: 'public', isDeleted: false } });
+    if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '공개된 여행을 찾을 수 없음' });
+
+    const [items, regions] = await Promise.all([
+      this.prisma.tripItem.findMany({ where: { tripId, isExcluded: false }, orderBy: [{ capturedAt: 'asc' }, { order: 'asc' }] }),
+      this.prisma.tripRegion.findMany({ where: { tripId }, select: { regionId: true } }),
+    ]);
+
+    const itemIds = items.map((i) => i.id);
+    const media = itemIds.length
+      ? await this.prisma.media.findMany({
+          where: { tripItemId: { in: itemIds }, status: 'ready' },
+          select: { id: true, tripItemId: true, storageKey: true, thumbKey: true },
+        })
+      : [];
+    const mediaByItemId = new Map(media.map((m) => [m.tripItemId, m]));
+
+    const itemsWithMedia = await Promise.all(
+      items.map(async (i) => {
+        const m = mediaByItemId.get(i.id);
+        return {
+          ...i,
+          mediaId: m ? m.id.toString() : null,
+          mediaUrl: m ? await this.s3.presignGet(m.storageKey) : null,
+          thumbUrl: m?.thumbKey ? await this.s3.presignGet(m.thumbKey) : null,
+        };
+      }),
+    );
+
+    let coverUrl: string | null = null;
+    if (trip.coverMediaId != null) {
+      const cover = await this.prisma.media.findFirst({ where: { id: trip.coverMediaId, status: 'ready' }, select: { storageKey: true } });
+      coverUrl = cover ? await this.s3.presignGet(cover.storageKey) : null;
+    }
+
+    return { ...trip, items: itemsWithMedia, regionIds: regions.map((r) => r.regionId), coverUrl };
   }
 }

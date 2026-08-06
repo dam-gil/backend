@@ -43,6 +43,8 @@ export class AddTripItemDto {
   // TR-DATA-004 흡수(P3) — 기존 presigned 플로우(POST /media/upload-url → .../complete)로 이미
   // 처리 완료(ready)된 Media를 이 기록에 연결. 새 업로드 경로 아님 — 기존 Media를 뒤늦게 배선만 함.
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() mediaId?: number;
+  // TR-BE-014 흡수(P6) — 재시도 중복 기록 방지용 dedup 키(클라이언트가 생성, 예: UUID). 필수 아님.
+  @IsOptional() @IsString() @MaxLength(100) clientKey?: string;
 }
 
 // TR-BE-006 흡수(P4) — 촬영 위치 수정(사용자 직접 확정). placeContentId는 PlaceCache 참조 규약 그대로.
@@ -67,4 +69,11 @@ export class SetItemDecorationDto {
 // TR-BE-012 흡수(P5) — 일자별 코스 조회 쿼리
 export class GetDailyCourseQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() day?: number;
+}
+
+// TR-BE-013 흡수(P6) — 공개 여행 목록 조회 쿼리(비인증)
+export class ListPublicTripsQueryDto {
+  @IsOptional() @IsString() @MaxLength(64) regionId?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @IsPositive() limit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() offset?: number;
 }

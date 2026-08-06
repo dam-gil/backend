@@ -173,8 +173,28 @@ model TripItem {
   confirmedPlaceContentId String? // 사용자 확정 장소(여행기록 담당 confirmed_place_id 대응)
   isManuallyEdited        Boolean @default(false) // 여행기록 담당 is_manually_edited 대응
 
+  // ── TR-BE-014 흡수(P6, additive) — 기록 생성 멱등 dedup 키 ──
+  // DB레벨 unique(tripId, clientKey) — 동시 재시도로 Idempotency-Key 캐시 조회를 둘 다 놓쳐도
+  // 실제 중복 행 생성 자체를 막는 두번째 안전망(여행기록 담당 uq_trip_record_client_key 대응).
+  // Postgres는 NULL을 서로 다르다고 취급해서 clientKey 없는 일반 기록끼리는 절대 안 충돌.
+  clientKey String?
+
+  @@unique([tripId, clientKey])
   @@index([tripId, capturedAt])
   @@map("trip_items")
+}
+
+// TR-BE-014 흡수(P6) — Idempotency-Key 헤더 기반 응답 캐시(여행기록 담당 idempotency_keys 그대로).
+// scope는 "METHOD path"(예: "POST /api/v1/trips/:id/items") — 엔드포인트별 네임스페이스 분리.
+model IdempotencyKey {
+  idemKey      String   @id
+  userId       BigInt
+  statusCode   Int
+  responseBody Json
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@map("idempotency_keys")
 }
 
 // TR-DATA-002 흡수(P1) — 다이어리:지역 N:M. 신규 canonical Region(String id)에 정렬(Place.regionId와 동일 체계).
