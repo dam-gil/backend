@@ -16,6 +16,8 @@ export class TripDto {
   @ApiProperty({ example: 'recording', description: 'recording | editing | completed' }) status!: string;
   @ApiProperty({ nullable: true, description: '여행 기간(날짜만) — startedAt(액션 타임스탬프)과 별개' }) startDate!: string | null;
   @ApiProperty({ nullable: true }) endDate!: string | null;
+  @ApiProperty({ nullable: true, description: 'TR-BE-010 — 표지 제목 폰트' }) coverTitleFont!: string | null;
+  @ApiProperty({ nullable: true, type: Object, description: 'TR-BE-010 — 표지 스티커 레이아웃(자유 JSON)' }) coverStickerLayout!: Record<string, unknown> | null;
 }
 
 export class TripItemDto {
@@ -50,4 +52,13 @@ export class MatchedPlaceDto {
 export class AddTripItemResponseDto extends TripItemDto {
   @ApiProperty({ type: MatchedPlaceDto, nullable: true, description: 'lat/lng 로 300m 내 자동 매칭된 장소(PlaceCache 기준, 없으면 null)' })
   matchedPlace!: MatchedPlaceDto | null;
+}
+
+// TR-BE-011 흡수(P5) — 장소별 꾸미기(원본 미디어와 분리 저장).
+export class TripItemDecorationDto {
+  @ApiProperty({ example: '1' }) tripItemId!: string;
+  @ApiProperty({ nullable: true }) textContent!: string | null;
+  @ApiProperty({ nullable: true }) font!: string | null;
+  @ApiProperty({ nullable: true, type: Object }) stickerLayout!: Record<string, unknown> | null;
+  @ApiProperty() updatedAt!: string;
 }

@@ -1,11 +1,20 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { AddTripItemDto, ChangeTripStatusDto, ConfirmItemLocationDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
+import {
+  AddTripItemDto,
+  ChangeTripStatusDto,
+  ConfirmItemLocationDto,
+  CreateTripDto,
+  GetDailyCourseQueryDto,
+  SetItemDecorationDto,
+  SetTripCoverDto,
+  UpdateTripDto,
+} from './dto/trip.dto';
 import { TripsService } from './trips.service';
 import { DeletedResponseDto } from '../../common/dto/deleted-response.dto';
-import { AddTripItemResponseDto, TripDto, TripItemDto, TripTimelineResponseDto } from './dto/trip-response.dto';
+import { AddTripItemResponseDto, TripDto, TripItemDecorationDto, TripItemDto, TripTimelineResponseDto } from './dto/trip-response.dto';
 
 // 실제 경로: /api/v1/trips ...  (모두 인증 필요)
 @ApiTags('trips')
@@ -94,5 +103,42 @@ export class TripsController {
     @Param('itemId', ParseIntPipe) itemId: number,
   ) {
     return this.trips.removeItem(u.id, BigInt(id), BigInt(itemId));
+  }
+
+  @ApiOperation({ summary: '여행 표지 저장(표지 미디어 + 제목 폰트 + 스티커 레이아웃)' })
+  @ApiResponse({ status: 200, type: TripDto })
+  @Put(':id/cover')
+  setCover(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: SetTripCoverDto) {
+    return this.trips.setCover(u.id, BigInt(id), dto);
+  }
+
+  @ApiOperation({ summary: '장소별 꾸미기 저장(원본 미디어와 분리 저장)' })
+  @ApiResponse({ status: 200, type: TripItemDecorationDto })
+  @Put(':id/items/:itemId/decoration')
+  setItemDecoration(
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('itemId', ParseIntPipe) itemId: number,
+    @Body() dto: SetItemDecorationDto,
+  ) {
+    return this.trips.setItemDecoration(u.id, BigInt(id), BigInt(itemId), dto);
+  }
+
+  @ApiOperation({ summary: '장소별 꾸미기 조회(재진입 시 편집 상태 복원, 없으면 null)' })
+  @ApiResponse({ status: 200, type: TripItemDecorationDto, description: '꾸민 적 없으면 null' })
+  @Get(':id/items/:itemId/decoration')
+  getItemDecoration(
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('itemId', ParseIntPipe) itemId: number,
+  ) {
+    return this.trips.getItemDecoration(u.id, BigInt(id), BigInt(itemId));
+  }
+
+  @ApiOperation({ summary: '일자별 코스 조회(day 미지정 시 전체 일자, day_number별 그룹)' })
+  @ApiResponse({ status: 200, description: '{ [dayNumber]: TripDailyCourse[] }' })
+  @Get(':id/daily-course')
+  getDailyCourse(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Query() query: GetDailyCourseQueryDto) {
+    return this.trips.getDailyCourse(u.id, BigInt(id), query.day);
   }
 }

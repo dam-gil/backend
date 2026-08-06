@@ -25,6 +25,11 @@ export class AccountService {
     // 내 여행 id (여행에 달린 남의 좋아요/댓글도 함께 정리해야 함)
     const ownTrips = await this.prisma.trip.findMany({ where: { userId }, select: { id: true } });
     const ownTripIds = ownTrips.map((t) => t.id);
+    // TR-DATA(P5) trip_item_decorations 는 tripItemId 스칼라 FK(cascade 없음) — 정리하려면 미리 id 확보 필요
+    const ownTripItems = ownTripIds.length
+      ? await this.prisma.tripItem.findMany({ where: { tripId: { in: ownTripIds } }, select: { id: true } })
+      : [];
+    const ownTripItemIds = ownTripItems.map((i) => i.id);
 
     const [courseCount, behaviorLogCount] = await Promise.all([
       this.prisma.course.count({ where: { userId } }),
@@ -65,6 +70,12 @@ export class AccountService {
     if (ownTripIds.length) {
       ops.push(this.prisma.like.deleteMany({ where: { tripId: { in: ownTripIds } } }));
       ops.push(this.prisma.comment.deleteMany({ where: { tripId: { in: ownTripIds } } }));
+      // TR-DATA(P5) — trip_daily_courses/trip_item_decorations 전부 스칼라 FK(cascade 없음),
+      // 여기서 명시 삭제 안 하면 orphan 남음(과거 Course/CourseEvent 누락과 동일 유형, 갭#14 재발 방지)
+      ops.push(this.prisma.tripDailyCourse.deleteMany({ where: { tripId: { in: ownTripIds } } }));
+      if (ownTripItemIds.length) {
+        ops.push(this.prisma.tripItemDecoration.deleteMany({ where: { tripItemId: { in: ownTripItemIds } } }));
+      }
       ops.push(this.prisma.tripItem.deleteMany({ where: { tripId: { in: ownTripIds } } }));
     }
     // 3) 내 활동/데이터 삭제

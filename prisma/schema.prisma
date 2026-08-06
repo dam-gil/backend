@@ -108,11 +108,47 @@ model Trip {
   isDeleted Boolean    @default(false) // 컬럼만 추가 — 소프트삭제 전환 여부는 P2에서 결정
   deletedAt DateTime?
 
+  // ── TR-BE-010 흡수(P5, additive) — 표지 편집. coverMediaId(기존 필드) 재사용, 꾸미기 필드만 추가 ──
+  coverTitleFont     String?
+  coverStickerLayout Json?
+
   regions TripRegion[]
 
   @@index([userId, startedAt])
   @@index([visibility, publishedAt])
   @@map("trips")
+}
+
+// TR-BE-011 흡수(P5) — 장소별 꾸미기(원본 미디어와 분리 저장, TripItem/Media는 안 건드림).
+// B1 정책 그대로 스칼라 FK만(@relation 없음) — cascade는 account purge에서 명시 처리.
+model TripItemDecoration {
+  tripItemId    BigInt   @id
+  textContent   String?
+  font          String?
+  stickerLayout Json?
+  updatedAt     DateTime @updatedAt
+
+  @@map("trip_item_decorations")
+}
+
+// TR-BE-012 흡수(P5) — 일자별 코스(저장 방식). 기록 추가/삭제/위치확정마다 전체 재계산(여행기록 담당 설계 그대로).
+// place 스냅샷은 PlaceCache 참조(여행기록 담당의 로컬 스텁 대신 — P4와 동일 원칙).
+model TripDailyCourse {
+  id                BigInt   @id @default(autoincrement())
+  tripId            BigInt
+  dayNumber         Int
+  tripItemId        BigInt?
+  placeContentId    String?
+  placeNameSnapshot String?
+  visitOrder        Int
+  lat               Float?
+  lng               Float?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([tripId, dayNumber, visitOrder])
+  @@index([tripId, placeContentId])
+  @@map("trip_daily_courses")
 }
 
 model TripItem {

@@ -1,5 +1,5 @@
 /**
- * TR-DATA 여행기록 흡수 P2/P3/P4 검증(2026-08-06) — 다이어리/기록 CRUD NestJS 모듈화가 실제로
+ * TR-DATA 여행기록 흡수 P2~P5 검증(2026-08-06) — 다이어리/기록 CRUD NestJS 모듈화가 실제로
  * 동작하는지 실 Nest HTTP 서버(main.ts 와 동일 부트스트랩)로 검증한다(재구현 아님).
  * 커버 범위: TR-BE-002(상태전이) · TR-DATA-002(지역 태깅, 존재하지 않는 regionId 무시) ·
  * TR-DATA-003(record order 자동부여) · TR-BE-009(완성된 여행 기록삭제 금지) ·
@@ -10,6 +10,10 @@
  * TR-BE-005/006(P4 — PlaceCache 참조 300m 자동매칭 + 사용자확정 구분, 좌표 로그 마스킹).
  * PostGIS 경로 자체는 이 환경(PGlite, postgis 미지원)에서 못 태움 — hasPostgis()===false 를
  * 직접 확인해서 "폴백 경로가 실제로 돈다"는 것만 증명(PostGIS 경로는 갭#17로 실환경 검증 남김).
+ * TR-BE-010/011/012(P5 — 표지 편집·장소별 꾸미기(원본 미디어와 분리 저장)·일자별 코스(day_number
+ * 계산·위치 미확정 기록 제외·기록삭제 시 자동 재계산)). 계정삭제(DELETE /api/v1/account) 실행까지
+ * 해서 신규 테이블(trip_daily_courses/trip_item_decorations)에 orphan이 안 남는 것도 직접 확인
+ * (갭#14 패턴 재발 방지 — 이 검증은 스크립트 마지막에 실행되므로 TEST_USER 전체가 이후 소멸됨).
  *
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있어야 함): npm run trips:verify
  */
@@ -263,6 +267,108 @@ async function main() {
       // 이 문장 자체엔 정밀좌표 리터럴을 안 씀(grep 시 스크립트 자체 출력이 오탐되는 걸 방지)
       `\n[좌표마스킹 grep 안내] 이 실행 로그를 파일로 캡처해서, 위에서 addItem() 호출에 쓴 기준점 좌표(소수점 6자리)가 원문 그대로는 0건이고, record_location_match 로그엔 소수점 2자리 절삭값만 있는지 grep으로 대조할 것.`,
     );
+
+    // ── TR-BE-010/011/012(P5): 표지·꾸미기·일자별 코스 ──
+    await sleep(2100);
+    const P5_PLACE_ID = 'p5-verify-place';
+    await prisma.placeCache.upsert({
+      where: { contentId: P5_PLACE_ID },
+      create: { contentId: P5_PLACE_ID, source: 'tour', title: 'P5 코스 장소', lat: 37.5, lng: 127.5 },
+      update: {},
+    });
+
+    const p5Trip = await hit('/api/v1/trips', {
+      method: 'POST',
+      token,
+      body: { title: 'P5 검증용', startDate: '2026-08-01', endDate: '2026-08-03' },
+    });
+    const p5TripId = p5Trip.json.id;
+    check('startDate 저장됨', String(p5Trip.json?.startDate ?? '').startsWith('2026-08-01'), `startDate=${p5Trip.json?.startDate}`);
+    await sleep(450);
+
+    // day1 기록(위치 미확정 상태로 생성 후 수동 확정) — capturedAt=시작일
+    const day1Item = await hit(`/api/v1/trips/${p5TripId}/items`, { method: 'POST', token, body: { kind: 'photo', capturedAt: '2026-08-01T10:00:00.000Z' } });
+    await sleep(450);
+    await hit(`/api/v1/trips/${p5TripId}/items/${day1Item.json.id}/location`, { method: 'PATCH', token, body: { placeContentId: P5_PLACE_ID } });
+    await sleep(450);
+
+    // day2 기록 — capturedAt=시작일+1일
+    const day2Item = await hit(`/api/v1/trips/${p5TripId}/items`, { method: 'POST', token, body: { kind: 'photo', capturedAt: '2026-08-02T10:00:00.000Z' } });
+    await sleep(450);
+    await hit(`/api/v1/trips/${p5TripId}/items/${day2Item.json.id}/location`, { method: 'PATCH', token, body: { placeContentId: P5_PLACE_ID } });
+    await sleep(450);
+
+    // 위치 미확정 기록 — 코스에서 제외돼야 함(추가만 하고 확정 안 함)
+    await hit(`/api/v1/trips/${p5TripId}/items`, { method: 'POST', token, body: { kind: 'photo', capturedAt: '2026-08-01T11:00:00.000Z' } });
+    await sleep(450);
+
+    const daily = await hit(`/api/v1/trips/${p5TripId}/daily-course`, { token });
+    const totalRows = Object.values(daily.json ?? {}).flat().length;
+    check('day1 그룹에 1건', daily.json?.['1']?.length === 1, `day1=${JSON.stringify(daily.json?.['1'])}`);
+    check('day2 그룹에 1건', daily.json?.['2']?.length === 1, `day2=${JSON.stringify(daily.json?.['2'])}`);
+    check('위치 미확정 기록은 코스에서 제외(전체 2건만)', totalRows === 2, `total=${totalRows}`);
+    check('place 스냅샷이 PlaceCache 참조로 채워짐', daily.json?.['1']?.[0]?.placeNameSnapshot === 'P5 코스 장소', `snapshot=${daily.json?.['1']?.[0]?.placeNameSnapshot}`);
+    await sleep(450);
+
+    const dayFilter = await hit(`/api/v1/trips/${p5TripId}/daily-course?day=1`, { token });
+    check('day 쿼리 파라미터로 해당 일자만 필터', Object.keys(dayFilter.json ?? {}).join(',') === '1', `keys=${Object.keys(dayFilter.json ?? {})}`);
+    await sleep(450);
+
+    // TR-BE-011: 장소별 꾸미기(원본 미디어와 분리 저장)
+    const decoBefore = await hit(`/api/v1/trips/${p5TripId}/items/${day1Item.json.id}/decoration`, { token });
+    check('꾸민 적 없으면 null', decoBefore.json === null, `deco=${JSON.stringify(decoBefore.json)}`);
+    await sleep(450);
+
+    const decoSet = await hit(`/api/v1/trips/${p5TripId}/items/${day1Item.json.id}/decoration`, {
+      method: 'PUT',
+      token,
+      body: { textContent: '여기 좋았다', font: 'Pretendard', stickerLayout: { x: 10, y: 20 } },
+    });
+    check('꾸미기 저장 200', decoSet.status === 200 && decoSet.json?.textContent === '여기 좋았다', `status=${decoSet.status}`);
+    await sleep(450);
+
+    const decoGet = await hit(`/api/v1/trips/${p5TripId}/items/${day1Item.json.id}/decoration`, { token });
+    check(
+      '꾸미기 재조회 시 그대로 복원(재진입 편집 상태 복원)',
+      decoGet.json?.textContent === '여기 좋았다' && decoGet.json?.stickerLayout?.x === 10,
+      `deco=${JSON.stringify(decoGet.json)}`,
+    );
+    await sleep(450);
+
+    // TR-BE-010: 표지(coverMediaId 기존 필드 재사용 + 신규 꾸미기 필드)
+    const coverMedia = await prisma.media.create({ data: { ownerId: BigInt(TEST_USER), mime: 'image/jpeg', storageKey: 'verify/cover', status: 'ready' } });
+    const coverSet = await hit(`/api/v1/trips/${p5TripId}/cover`, {
+      method: 'PUT',
+      token,
+      body: { coverMediaId: coverMedia.id, titleFont: 'Gothic', stickerLayout: { theme: 'dark' } },
+    });
+    check('표지 저장 200 + coverMediaId 반영', coverSet.status === 200 && coverSet.json?.coverMediaId === String(coverMedia.id), `status=${coverSet.status}`);
+    check('표지 폰트 반영됨', coverSet.json?.coverTitleFont === 'Gothic', `coverTitleFont=${coverSet.json?.coverTitleFont}`);
+    await sleep(450);
+
+    // 기록 삭제 시 코스 자동 재계산 확인(day2 삭제 → day2 그룹 사라짐)
+    const delDay2 = await hit(`/api/v1/trips/${p5TripId}/items/${day2Item.json.id}`, { method: 'DELETE', token });
+    check('day2 기록 삭제 200', delDay2.status === 200, `status=${delDay2.status}`);
+    await sleep(450);
+    const dailyAfterDelete = await hit(`/api/v1/trips/${p5TripId}/daily-course`, { token });
+    check('기록 삭제 후 코스 재계산됨(day2 그룹 사라짐)', dailyAfterDelete.json?.['2'] === undefined, `keys=${Object.keys(dailyAfterDelete.json ?? {})}`);
+    await sleep(450);
+
+    // ── 계정삭제 purge — 신규 테이블(trip_daily_courses/trip_item_decorations) orphan 방지 확인 ──
+    await prisma.user.upsert({
+      where: { id: BigInt(TEST_USER) },
+      create: { id: BigInt(TEST_USER), email: `verify-p5-${TEST_USER}@test.local`, nickname: 'p5검증' },
+      update: {},
+    });
+    const purge = await hit('/api/v1/account', { method: 'DELETE', token });
+    check('계정삭제 200', purge.status === 200, `status=${purge.status}`);
+
+    const decosAfterPurge = await prisma.tripItemDecoration.findMany({ where: { tripItemId: BigInt(day1Item.json.id) } });
+    check('계정삭제 후 trip_item_decorations orphan 없음', decosAfterPurge.length === 0, `count=${decosAfterPurge.length}`);
+    const dailyAfterPurge = await prisma.tripDailyCourse.findMany({ where: { tripId: BigInt(p5TripId) } });
+    check('계정삭제 후 trip_daily_courses orphan 없음', dailyAfterPurge.length === 0, `count=${dailyAfterPurge.length}`);
+
+    await prisma.placeCache.deleteMany({ where: { contentId: P5_PLACE_ID } });
   } finally {
     await app.close();
     await prisma.trip.deleteMany({ where: { userId: BigInt(TEST_USER) } });

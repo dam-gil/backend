@@ -1,8 +1,17 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { TripStatus, Visibility } from '@prisma/client';
+import { Prisma, TripStatus, Visibility } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlaceCacheService } from '../places/place-cache.service';
-import { AddTripItemDto, ChangeTripStatusDto, ConfirmItemLocationDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
+import { DailyCourseService } from './daily-course.service';
+import {
+  AddTripItemDto,
+  ChangeTripStatusDto,
+  ConfirmItemLocationDto,
+  CreateTripDto,
+  SetItemDecorationDto,
+  SetTripCoverDto,
+  UpdateTripDto,
+} from './dto/trip.dto';
 import { haversineKm } from '../recommend/course-router';
 
 // TR-BE-002 흡수(P2) — 여행기록 담당 상태머신 그대로: RECORDING→EDITING, EDITING→RECORDING|COMPLETED, COMPLETED→EDITING
@@ -23,6 +32,7 @@ export class TripsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly placeCache: PlaceCacheService,
+    private readonly dailyCourse: DailyCourseService,
   ) {}
 
   /** 소유권 확인 — 없거나 남의 여행이거나 삭제됐으면 404(존재 노출 방지) */
@@ -32,7 +42,10 @@ export class TripsService {
     return trip;
   }
 
-  /** 여행 Start (공개로 시작하면 publishedAt 세팅 → 공개 피드 노출) + TR-DATA-002 지역 태깅 */
+  /**
+   * 여행 Start (공개로 시작하면 publishedAt 세팅 → 공개 피드 노출) + TR-DATA-002 지역 태깅.
+   * startDate/endDate는 선택 — 안 주면 일자별 코스(TR-BE-012)만 계산 안 됨(다른 CRUD는 그대로 동작).
+   */
   async create(userId: bigint, dto: CreateTripDto) {
     const publishAt = dto.visibility === 'public' ? new Date() : undefined;
     const trip = await this.prisma.trip.create({
@@ -41,6 +54,8 @@ export class TripsService {
         title: dto.title,
         ...(dto.visibility ? { visibility: dto.visibility } : {}),
         ...(publishAt ? { publishedAt: publishAt } : {}),
+        ...(dto.startDate ? { startDate: new Date(dto.startDate) } : {}),
+        ...(dto.endDate ? { endDate: new Date(dto.endDate) } : {}),
       },
     });
 
@@ -197,6 +212,7 @@ export class TripsService {
       }
       return created;
     });
+    if (placeContentId) await this.dailyCourse.recompute(tripId); // TR-BE-012 — 위치 확정된 기록 추가 시에만 재계산
     return { ...item, mediaId: mediaId?.toString() ?? null, matchedPlace };
   }
 
@@ -208,10 +224,12 @@ export class TripsService {
     await this.ownedTrip(userId, tripId);
     const item = await this.prisma.tripItem.findFirst({ where: { id: itemId, tripId } });
     if (!item) throw new NotFoundException({ code: 'NOT_FOUND', message: '기록을 찾을 수 없음' });
-    return this.prisma.tripItem.update({
+    const updated = await this.prisma.tripItem.update({
       where: { id: itemId },
       data: { confirmedPlaceContentId: dto.placeContentId, isManuallyEdited: true },
     });
+    await this.dailyCourse.recompute(tripId); // TR-BE-012 — 위치 확정이 코스 구성에 영향
+    return updated;
   }
 
   /**
@@ -219,6 +237,7 @@ export class TripsService {
    * TR-BE-009 흡수(P2) — 완성된 여행(status=completed)의 기록은 삭제 불가(409, 여행기록 담당 설계 그대로).
    * TR-DATA-004 흡수(P3) — 연결된 Media가 있으면 tripItemId만 해제(detach), Media row·S3 원본은
    * 안 지움(기존에도 TripItem 삭제가 S3를 안 건드렸음 — 그 정책 그대로 유지).
+   * TR-BE-011 흡수(P5) — 연결된 꾸미기(TripItemDecoration)는 스칼라 FK라 cascade 없음, 명시 삭제.
    */
   async removeItem(userId: bigint, tripId: bigint, itemId: bigint) {
     const trip = await this.ownedTrip(userId, tripId);
@@ -232,8 +251,65 @@ export class TripsService {
     if (!item) throw new NotFoundException({ code: 'NOT_FOUND', message: '기록을 찾을 수 없음' });
     await this.prisma.$transaction([
       this.prisma.media.updateMany({ where: { tripItemId: itemId }, data: { tripItemId: null } }),
+      this.prisma.tripItemDecoration.deleteMany({ where: { tripItemId: itemId } }),
       this.prisma.tripItem.delete({ where: { id: itemId } }),
     ]);
+    await this.dailyCourse.recompute(tripId); // TR-BE-012 — 삭제된 기록이 코스에 있었을 수 있음
     return { deleted: true };
+  }
+
+  /**
+   * TR-BE-010 흡수(P5) — 표지 편집. coverMediaId(기존 필드) 재사용, 꾸미기 필드만 갱신.
+   * 미디어 연결 검증은 addItem()의 mediaId 검증과 동일 규칙(소유권 + ready 상태).
+   */
+  async setCover(userId: bigint, tripId: bigint, dto: SetTripCoverDto) {
+    await this.ownedTrip(userId, tripId);
+
+    let coverMediaId: bigint | undefined;
+    if (dto.coverMediaId != null) {
+      const media = await this.prisma.media.findUnique({ where: { id: BigInt(dto.coverMediaId) } });
+      if (!media) throw new NotFoundException({ code: 'MEDIA_NOT_FOUND', message: '미디어를 찾을 수 없음' });
+      if (media.ownerId !== userId) throw new ForbiddenException({ code: 'FORBIDDEN', message: '본인 미디어만 표지로 지정할 수 있음' });
+      if (media.status !== 'ready') {
+        throw new ConflictException({ code: 'MEDIA_NOT_READY', message: `미디어가 아직 처리 중이거나 실패함(${media.status})` });
+      }
+      coverMediaId = media.id;
+    }
+
+    return this.prisma.trip.update({
+      where: { id: tripId },
+      data: {
+        ...(coverMediaId != null ? { coverMediaId } : {}),
+        ...(dto.titleFont !== undefined ? { coverTitleFont: dto.titleFont } : {}),
+        ...(dto.stickerLayout !== undefined ? { coverStickerLayout: dto.stickerLayout as Prisma.InputJsonValue } : {}),
+      },
+    });
+  }
+
+  /** TR-BE-011 흡수(P5) — 장소별 꾸미기 저장(원본 미디어와 분리 저장 — Media/TripItem 안 건드림). */
+  async setItemDecoration(userId: bigint, tripId: bigint, itemId: bigint, dto: SetItemDecorationDto) {
+    await this.ownedTrip(userId, tripId);
+    const item = await this.prisma.tripItem.findFirst({ where: { id: itemId, tripId } });
+    if (!item) throw new NotFoundException({ code: 'NOT_FOUND', message: '기록을 찾을 수 없음' });
+
+    return this.prisma.tripItemDecoration.upsert({
+      where: { tripItemId: itemId },
+      create: { tripItemId: itemId, textContent: dto.textContent, font: dto.font, stickerLayout: dto.stickerLayout as Prisma.InputJsonValue | undefined },
+      update: { textContent: dto.textContent, font: dto.font, stickerLayout: dto.stickerLayout as Prisma.InputJsonValue | undefined },
+    });
+  }
+
+  /** TR-BE-011 흡수(P5) — 장소별 꾸미기 조회(재진입 시 편집 상태 복원). 없으면 null. */
+  async getItemDecoration(userId: bigint, tripId: bigint, itemId: bigint) {
+    await this.ownedTrip(userId, tripId);
+    const item = await this.prisma.tripItem.findFirst({ where: { id: itemId, tripId } });
+    if (!item) throw new NotFoundException({ code: 'NOT_FOUND', message: '기록을 찾을 수 없음' });
+    return this.prisma.tripItemDecoration.findUnique({ where: { tripItemId: itemId } });
+  }
+
+  /** TR-BE-012 흡수(P5) — 저장된 일자별 코스 조회. day 지정 시 해당 일자만. */
+  async getDailyCourse(userId: bigint, tripId: bigint, day?: number) {
+    await this.ownedTrip(userId, tripId);
+    return this.dailyCourse.get(tripId, day);
   }
 }
