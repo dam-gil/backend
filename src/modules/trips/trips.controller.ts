@@ -2,10 +2,10 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, U
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { AddTripItemDto, ChangeTripStatusDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
+import { AddTripItemDto, ChangeTripStatusDto, ConfirmItemLocationDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
 import { TripsService } from './trips.service';
 import { DeletedResponseDto } from '../../common/dto/deleted-response.dto';
-import { AddTripItemResponseDto, TripDto, TripTimelineResponseDto } from './dto/trip-response.dto';
+import { AddTripItemResponseDto, TripDto, TripItemDto, TripTimelineResponseDto } from './dto/trip-response.dto';
 
 // 실제 경로: /api/v1/trips ...  (모두 인증 필요)
 @ApiTags('trips')
@@ -59,18 +59,30 @@ export class TripsController {
     return this.trips.update(u.id, BigInt(id), dto);
   }
 
-  @ApiOperation({ summary: '여행 삭제(기록도 함께 삭제)' })
+  @ApiOperation({ summary: '여행 삭제(소프트 삭제 — 기록은 유지, 삭제 후 본인에게도 404)' })
   @ApiResponse({ status: 200, type: DeletedResponseDto })
   @Delete(':id')
   remove(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.trips.remove(u.id, BigInt(id));
   }
 
-  @ApiOperation({ summary: '여행 기록 추가(사진/영상 메타 — lat/lng 있으면 500m 내 장소 자동매칭)' })
+  @ApiOperation({ summary: '여행 기록 추가(사진/영상 메타 — lat/lng 있으면 300m 내 장소 자동매칭, PlaceCache 참조)' })
   @ApiResponse({ status: 201, type: AddTripItemResponseDto })
   @Post(':id/items')
   addItem(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: AddTripItemDto) {
     return this.trips.addItem(u.id, BigInt(id), dto);
+  }
+
+  @ApiOperation({ summary: '기록 촬영 위치 수정(사용자 직접 확정 — 자동매칭 결과와 별개로 기록됨)' })
+  @ApiResponse({ status: 200, type: TripItemDto })
+  @Patch(':id/items/:itemId/location')
+  confirmItemLocation(
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Param('itemId', ParseIntPipe) itemId: number,
+    @Body() dto: ConfirmItemLocationDto,
+  ) {
+    return this.trips.confirmItemLocation(u.id, BigInt(id), BigInt(itemId), dto);
   }
 
   @ApiOperation({ summary: '여행 기록 삭제(위치정보 포함 삭제)' })

@@ -1,12 +1,15 @@
 /**
- * TR-DATA 여행기록 흡수 P2/P3 검증(2026-08-06) — 다이어리/기록 CRUD NestJS 모듈화가 실제로 동작하는지
- * 실 Nest HTTP 서버(main.ts 와 동일 부트스트랩)로 검증한다(재구현 아님).
+ * TR-DATA 여행기록 흡수 P2/P3/P4 검증(2026-08-06) — 다이어리/기록 CRUD NestJS 모듈화가 실제로
+ * 동작하는지 실 Nest HTTP 서버(main.ts 와 동일 부트스트랩)로 검증한다(재구현 아님).
  * 커버 범위: TR-BE-002(상태전이) · TR-DATA-002(지역 태깅, 존재하지 않는 regionId 무시) ·
  * TR-DATA-003(record order 자동부여) · TR-BE-009(완성된 여행 기록삭제 금지) ·
  * TR-BE-001(소프트삭제 — 삭제 후 본인에게도 404, feed 미노출) ·
  * TR-DATA-004(P3 — Media.tripItemId 배선: ready만 연결, 소유권/중복연결/kind불일치 거부,
  * 기록삭제 시 detach만 하고 Media row는 안 지움). Media는 presigned 플로우가 아니라 prisma로
  * 직접 시드(S3/업로드 자체는 이 검증 범위 밖 — MediaService 는 안 건드림).
+ * TR-BE-005/006(P4 — PlaceCache 참조 300m 자동매칭 + 사용자확정 구분, 좌표 로그 마스킹).
+ * PostGIS 경로 자체는 이 환경(PGlite, postgis 미지원)에서 못 태움 — hasPostgis()===false 를
+ * 직접 확인해서 "폴백 경로가 실제로 돈다"는 것만 증명(PostGIS 경로는 갭#17로 실환경 검증 남김).
  *
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있어야 함): npm run trips:verify
  */
@@ -21,6 +24,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../src/app.module';
+import { PlaceCacheService } from '../src/modules/places/place-cache.service';
 
 // main.ts 부트스트랩을 안 거치므로 BigInt PK 직렬화 패치를 여기서도 동일하게 적용(안 하면 500)
 (BigInt.prototype as unknown as { toJSON: () => string }).toJSON = function () {
@@ -79,7 +83,8 @@ async function main() {
     update: {},
   });
 
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn'] });
+  // 'debug' 포함 — P4 좌표마스킹 검증이 findNearbyForRecordMatch()의 debug 로그를 grep 해야 함
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn', 'log', 'debug'] });
   app.set('trust proxy', 1);
   app.setGlobalPrefix('api/v1', { exclude: ['health'] });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
@@ -183,6 +188,81 @@ async function main() {
     check('Media.tripItemId는 null로 해제됨', mediaAfterDetach?.tripItemId === null, `tripItemId=${mediaAfterDetach?.tripItemId}`);
 
     await prisma.media.deleteMany({ where: { ownerId: { in: [BigInt(TEST_USER), BigInt(OTHER_USER)] } } });
+
+    // ── TR-BE-005/006(P4): PlaceCache 300m 자동매칭 + 사용자확정 구분 + 좌표 로그 마스킹 ──
+    await sleep(2100);
+
+    const placeCache = app.get(PlaceCacheService);
+    const usePostgis = await placeCache.hasPostgis();
+    check('이 환경은 PostGIS 미지원 → 폴백(JS haversine) 경로를 실제로 탐', usePostgis === false, `hasPostgis=${usePostgis}`);
+
+    // 거리감각용 임의 기준점(대한민국 영역 밖, 다른 검증 스크립트가 심어둔 실좌표와 안 겹치게)
+    const BASE_LAT = 37.556789; // AI-SRV-014 갭#4 원 검증과 동일한 정밀좌표 값을 재사용(마스킹 grep 대조용)
+    const BASE_LNG = 127.987654;
+    const NEAR_LAT = BASE_LAT + 0.0015; // 위도 1도≈111.32km → 0.0015도≈167m(300m 이내)
+    const FAR_LAT = BASE_LAT + 0.004; // ≈445m(300m 밖)
+    const NEAR_PLACE_ID = 'p4-verify-near';
+    const FAR_PLACE_ID = 'p4-verify-far';
+
+    await prisma.placeCache.upsert({
+      where: { contentId: NEAR_PLACE_ID },
+      create: { contentId: NEAR_PLACE_ID, source: 'tour', title: 'P4 근접 장소(≈167m)', lat: NEAR_LAT, lng: BASE_LNG },
+      update: { lat: NEAR_LAT, lng: BASE_LNG },
+    });
+    await prisma.placeCache.upsert({
+      where: { contentId: FAR_PLACE_ID },
+      create: { contentId: FAR_PLACE_ID, source: 'tour', title: 'P4 먼 장소(≈445m)', lat: FAR_LAT, lng: BASE_LNG },
+      update: { lat: FAR_LAT, lng: BASE_LNG },
+    });
+
+    const p4Trip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'P4 위치 검증용' } });
+    const p4TripId = p4Trip.json.id;
+    await sleep(450);
+
+    // 기준점에서 addItem — 300m 이내인 near만 매칭돼야 함(far는 300m 밖이라 배제)
+    const nearMatch = await hit(`/api/v1/trips/${p4TripId}/items`, {
+      method: 'POST',
+      token,
+      body: { kind: 'photo', capturedAt: new Date().toISOString(), lat: BASE_LAT, lng: BASE_LNG },
+    });
+    check(
+      '300m 이내 장소만 자동매칭(먼 장소 배제) — PlaceCache 참조',
+      nearMatch.json?.placeContentId === NEAR_PLACE_ID,
+      `placeContentId=${nearMatch.json?.placeContentId} dist=${nearMatch.json?.matchedPlace?.dist}`,
+    );
+    check(
+      '매칭 거리가 300m 미만으로 보고됨',
+      Number(nearMatch.json?.matchedPlace?.dist) < 300,
+      `dist=${nearMatch.json?.matchedPlace?.dist}`,
+    );
+    await sleep(450);
+
+    // near/far 둘 다에서 충분히 먼 좌표 — 자동매칭 결과 없어야 함
+    const noMatch = await hit(`/api/v1/trips/${p4TripId}/items`, {
+      method: 'POST',
+      token,
+      body: { kind: 'photo', capturedAt: new Date().toISOString(), lat: BASE_LAT + 1, lng: BASE_LNG + 1 },
+    });
+    check('300m 밖이면 자동매칭 없음(placeContentId=null)', noMatch.json?.placeContentId === null, `placeContentId=${noMatch.json?.placeContentId}`);
+    await sleep(450);
+
+    // TR-BE-006 — 사용자 직접 확정(자동매칭 결과=null인 기록에 far place를 수동 확정)
+    const confirm = await hit(`/api/v1/trips/${p4TripId}/items/${noMatch.json.id}/location`, {
+      method: 'PATCH',
+      token,
+      body: { placeContentId: FAR_PLACE_ID },
+    });
+    check('사용자 확정 200', confirm.status === 200, `status=${confirm.status}`);
+    check('confirmedPlaceContentId 설정됨', confirm.json?.confirmedPlaceContentId === FAR_PLACE_ID, `confirmedPlaceContentId=${confirm.json?.confirmedPlaceContentId}`);
+    check('isManuallyEdited=true', confirm.json?.isManuallyEdited === true, `isManuallyEdited=${confirm.json?.isManuallyEdited}`);
+    check('자동매칭 결과(placeContentId)는 그대로 null(감사추적용, 확정과 별개)', confirm.json?.placeContentId === null, `placeContentId=${confirm.json?.placeContentId}`);
+
+    await prisma.placeCache.deleteMany({ where: { contentId: { in: [NEAR_PLACE_ID, FAR_PLACE_ID] } } });
+
+    console.log(
+      // 이 문장 자체엔 정밀좌표 리터럴을 안 씀(grep 시 스크립트 자체 출력이 오탐되는 걸 방지)
+      `\n[좌표마스킹 grep 안내] 이 실행 로그를 파일로 캡처해서, 위에서 addItem() 호출에 쓴 기준점 좌표(소수점 6자리)가 원문 그대로는 0건이고, record_location_match 로그엔 소수점 2자리 절삭값만 있는지 grep으로 대조할 것.`,
+    );
   } finally {
     await app.close();
     await prisma.trip.deleteMany({ where: { userId: BigInt(TEST_USER) } });

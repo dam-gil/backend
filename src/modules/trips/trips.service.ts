@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { TripStatus, Visibility } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { PlacesService } from '../places/places.service';
-import { AddTripItemDto, ChangeTripStatusDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
+import { PlaceCacheService } from '../places/place-cache.service';
+import { AddTripItemDto, ChangeTripStatusDto, ConfirmItemLocationDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
+import { haversineKm } from '../recommend/course-router';
 
 // TR-BE-002 흡수(P2) — 여행기록 담당 상태머신 그대로: RECORDING→EDITING, EDITING→RECORDING|COMPLETED, COMPLETED→EDITING
 const ALLOWED_STATUS_TRANSITIONS: Record<TripStatus, TripStatus[]> = {
@@ -11,13 +12,17 @@ const ALLOWED_STATUS_TRANSITIONS: Record<TripStatus, TripStatus[]> = {
   completed: ['editing'],
 };
 
+// TR-BE-005 흡수(P4) — 기록 위치 자동매핑은 타이트하게 300m(여행기록 담당 설계값). 코스/탐색(500m/3000m,
+// places.service.ts nearby()/recommend.service.ts)과는 완전히 분리된 별도 상수 — 그쪽은 무변경.
+const RECORD_LOCATION_MATCH_RADIUS_METERS = 300;
+
 @Injectable()
 export class TripsService {
   private readonly logger = new Logger(TripsService.name);
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly places: PlacesService,
+    private readonly placeCache: PlaceCacheService,
   ) {}
 
   /** 소유권 확인 — 없거나 남의 여행이거나 삭제됐으면 404(존재 노출 방지) */
@@ -125,8 +130,11 @@ export class TripsService {
   }
 
   /**
-   * 기록 추가 + 위치 자동 장소매칭 + TR-DATA-004 흡수(P3) 미디어 연결.
-   * lat/lng 있으면 locationBasedList2(B2)로 반경 500m 최근접 관광지를 placeContentId 로 태깅.
+   * 기록 추가 + 위치 자동 장소매칭(TR-BE-005, P4) + TR-DATA-004 흡수(P3) 미디어 연결.
+   * lat/lng 있으면 PlaceCache(여행기록 담당의 로컬 places 스텁 대신 COM-DATA-004 공용 참조)에서 반경 300m
+   * 최근접 장소를 placeContentId 로 태깅 — PostGIS 있으면 ST_DWithin, 없으면 JS haversine 폴백
+   * (findNearbyForRecordMatch() 내부에서 capability 감지로 자동 분기). 코스/탐색용 500m/3000m
+   * 반경(places.service.ts nearby())과는 별개 — 그쪽은 안 건드림, 라이브 TourAPI 호출도 안 함.
    * mediaId는 기존 presigned 플로우(POST /media/upload-url → .../complete)로 이미 ready 처리된
    * Media만 연결 가능 — 새 업로드 경로 아님, MediaService/S3 쪽은 전혀 안 건드림.
    */
@@ -159,11 +167,12 @@ export class TripsService {
     let matchedPlace: { contentId: string; title: string; dist: string } | null = null;
     if (dto.lat != null && dto.lng != null) {
       try {
-        const near = await this.places.nearby(String(dto.lat), String(dto.lng), '500', undefined, '5');
-        const hit = near.items[0];
-        if (hit) {
-          placeContentId = hit.contentid;
-          matchedPlace = { contentId: hit.contentid, title: hit.title, dist: hit.dist };
+        const near = await this.placeCache.findNearbyForRecordMatch(dto.lat, dto.lng, RECORD_LOCATION_MATCH_RADIUS_METERS, 5);
+        const hit = near[0];
+        if (hit && hit.lat != null && hit.lng != null) {
+          const distMeters = haversineKm({ lat: dto.lat, lng: dto.lng }, { lat: hit.lat, lng: hit.lng }) * 1000;
+          placeContentId = hit.contentId;
+          matchedPlace = { contentId: hit.contentId, title: hit.title ?? '', dist: distMeters.toFixed(1) };
         }
       } catch (e) {
         this.logger.debug(`장소 자동매칭 실패(무시): ${(e as Error).message}`);
@@ -189,6 +198,20 @@ export class TripsService {
       return created;
     });
     return { ...item, mediaId: mediaId?.toString() ?? null, matchedPlace };
+  }
+
+  /**
+   * TR-BE-006 흡수(P4) — 촬영 위치 수정(사용자가 지도에서 직접 확정). 자동매칭 결과(placeContentId)는
+   * 감사 추적용으로 그대로 두고, confirmedPlaceContentId/isManuallyEdited만 갱신(여행기록 담당 설계 그대로).
+   */
+  async confirmItemLocation(userId: bigint, tripId: bigint, itemId: bigint, dto: ConfirmItemLocationDto) {
+    await this.ownedTrip(userId, tripId);
+    const item = await this.prisma.tripItem.findFirst({ where: { id: itemId, tripId } });
+    if (!item) throw new NotFoundException({ code: 'NOT_FOUND', message: '기록을 찾을 수 없음' });
+    return this.prisma.tripItem.update({
+      where: { id: itemId },
+      data: { confirmedPlaceContentId: dto.placeContentId, isManuallyEdited: true },
+    });
   }
 
   /**

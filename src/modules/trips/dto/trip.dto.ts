@@ -29,3 +29,8 @@ export class AddTripItemDto {
   // 처리 완료(ready)된 Media를 이 기록에 연결. 새 업로드 경로 아님 — 기존 Media를 뒤늦게 배선만 함.
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() mediaId?: number;
 }
+
+// TR-BE-006 흡수(P4) — 촬영 위치 수정(사용자 직접 확정). placeContentId는 PlaceCache 참조 규약 그대로.
+export class ConfirmItemLocationDto {
+  @IsString() @MaxLength(64) placeContentId!: string;
+}

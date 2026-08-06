@@ -130,6 +130,13 @@ model TripItem {
   order      Int     @default(0) // 여행기록 담당 record_order 대응 — 수동 재정렬용, capturedAt과 별개
   isExcluded Boolean @default(false) // 여행기록 담당 스키마 그대로 흡수(여행기록 담당 쪽도 실제로 세팅하는 곳 없음 — 항상 false, "삭제 아닌 제외" 동작은 P2에서 구현 여부 결정)
 
+  // ── TR-DATA-005 흡수(P4, additive) — 자동매핑(placeContentId) vs 사용자확정 구분 ──
+  // placeContentId는 그대로 "자동매핑 결과"(matched_place_id 대응, addItem()에서 세팅) 역할 유지.
+  // 사용자가 지도에서 직접 확정/수정하면 아래 두 필드만 갱신(TR-BE-006) — placeContentId는 안 건드림
+  // (원래 자동매칭 결과가 뭐였는지 감사 추적용으로 남겨둠, 여행기록 담당 설계의 matched/confirmed 분리 취지 그대로).
+  confirmedPlaceContentId String? // 사용자 확정 장소(여행기록 담당 confirmed_place_id 대응)
+  isManuallyEdited        Boolean @default(false) // 여행기록 담당 is_manually_edited 대응
+
   @@index([tripId, capturedAt])
   @@map("trip_items")
 }

@@ -26,10 +26,12 @@ export class TripItemDto {
   @ApiProperty({ nullable: true }) lat!: number | null;
   @ApiProperty({ nullable: true }) lng!: number | null;
   @ApiProperty({ nullable: true }) note!: string | null;
-  @ApiProperty({ nullable: true, description: '좌표 기반 자동 매칭된 TourAPI 장소 contentId' }) placeContentId!: string | null;
+  @ApiProperty({ nullable: true, description: '좌표 기반 자동 매칭된 PlaceCache contentId(TR-BE-005)' }) placeContentId!: string | null;
   @ApiProperty() createdAt!: string;
   @ApiProperty({ description: '수동 재정렬용 순번(TR-DATA-003) — capturedAt과 별개' }) order!: number;
   @ApiProperty({ nullable: true, description: 'TR-DATA-004 — 연결된 Media id(기존 /media/upload-url 플로우로 ready 처리된 것만)' }) mediaId!: string | null;
+  @ApiProperty({ nullable: true, description: 'TR-BE-006 — 사용자가 직접 확정한 장소(placeContentId=자동매칭과 별개)' }) confirmedPlaceContentId!: string | null;
+  @ApiProperty({ description: 'TR-BE-006 — 사용자가 위치를 직접 수정했는지' }) isManuallyEdited!: boolean;
 }
 
 export class TripTimelineResponseDto extends TripDto {
@@ -46,6 +48,6 @@ export class MatchedPlaceDto {
 }
 
 export class AddTripItemResponseDto extends TripItemDto {
-  @ApiProperty({ type: MatchedPlaceDto, nullable: true, description: 'lat/lng 로 500m 내 자동 매칭된 장소(없으면 null)' })
+  @ApiProperty({ type: MatchedPlaceDto, nullable: true, description: 'lat/lng 로 300m 내 자동 매칭된 장소(PlaceCache 기준, 없으면 null)' })
   matchedPlace!: MatchedPlaceDto | null;
 }

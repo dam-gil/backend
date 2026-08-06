@@ -8,7 +8,7 @@ import { TripsService } from './trips.service';
 @Module({
   imports: [
     JwtModule.register({}), // JwtAuthGuard
-    PlacesModule, // 위치 자동 장소매칭 (PlacesService)
+    PlacesModule, // 위치 자동 장소매칭 (PlaceCacheService — TR-BE-005 흡수, P4)
   ],
   controllers: [TripsController],
   providers: [TripsService, JwtAuthGuard],
