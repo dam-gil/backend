@@ -108,6 +108,12 @@
 - **#1 AI-SRV-003-gap-fk** — 🔵결정됨(2026-08-02), **일정 갱신(2026-08-03)**: 외래키(`@relation`) 스키마 전체 0건 — B1 설계 당시 "스칼라 필드로 유지, 각 모듈 구현 시 점진 추가"로 명시됐으나(`schema.prisma:4`) 실제로 추가된 적 없음. **당장은 스칼라 FK 정책을 유지(앱 레벨 무결성)한다.** 원래 "`prisma migrate` 전환 시점에 함께 도입" 예정이었으나, 그 전환(AI-SRV-017, 2026-08-03 완료)은 CI/CD 자동화+마이그레이션 메커니즘 전환에 범위를 좁혀 실행 — FK 도입 자체는 제약조건 추가 전 기존 데이터 유효성 검증이 필요한 별도 스키마 변경이라 이번엔 안 묶고 후속 태스크로 분리. 그 전까지의 안전판으로 "스키마 vs 계정삭제 purge" 대조 회귀 테스트를 후속 등록([갭#14](#갭-후속-목록-우선순위별-2026-07-31-검증)) — 새 테이블이 추가될 때 FK도 없고 purge 목록에도 안 들어가는 이중 누락을 막기 위함(과거 `Course`/`CourseEvent`/`BehaviorLog` purge 누락 사례, `COM-SRV-004` 참고).
 - **#11 COM-BE-004-gap-shared-search** — 🔵결정됨(2026-08-02): 여행기록이 좌표기반 자동매칭이라 키워드검색을 안 쓰는 건 설계상 정상이고, 여행기록과 AI(코스생성)는 이미 공통 `PlacesService` 게이트웨이 + 동일 contentid 로 같은 장소 데이터를 참조하고 있어 "공유" 의도 자체는 충족된 것으로 판단. **완료기준 문구("여행기록+AI가 동일 검색 API 사용")가 이 설계와 안 맞았을 뿐** — 기준 문구를 "공통 게이트웨이 공유"로 재정의하는 쪽으로 정리(여행기록에 키워드검색을 새로 추가하는 방향은 채택 안 함). 코드 변경 없음(결정·문서화만).
 
+### 🟠 TR-DATA 여행기록 흡수(`feature/travel-record-absorb`) — 머지 전 실검증 필요
+> 여행기록 담당(trip-record-backend, 별도 레포)의 TR-BE/TR-DATA 설계를 옵션 ③(additive 병합)으로 재구현 흡수 중. P0(PostGIS 인프라)·P1(Trip/TripItem additive 확장) 완료, 전용 브랜치에서 대기 — 이 샌드박스엔 Docker/Redis가 없어 아래 두 항목은 실제 인프라에서 재검증 전엔 main에 안 올림.
+- **#17 TR-DATA-P0-gap-postgis-unverified**: `20260806160000_tr_data_enable_postgis` 마이그레이션(`CREATE EXTENSION postgis`)을 실제 PostGIS 서버에서 검증 못함 — 로컬 PGlite(0.5.4)는 postgis contrib 자체가 없고 샌드박스에 Docker도 없음. 기존 마이그레이션 2개는 PGlite로 무회귀 재적용 확인했으나 이 마이그레이션만 미검증. **머지 조건**: Docker 되는 환경(로컬 `docker-compose.yml` 또는 실제 staging)에서 `prisma migrate deploy` 성공 확인 후 머지.
+- **#18 TR-DATA-P1-gap-queue-verify-redis**: `npm run queue:verify`(BullMQ/Redis 의존)를 로컬에 Redis가 없어 실행 못함(연결 무한 재시도로 행 — 강제 종료함). P1 스키마 변경이 큐 경로를 안 건드려서 무관할 가능성이 높지만 확정적 증거 없음. **머지 조건**: Redis 되는 환경에서 `queue:verify` 통과 확인 후 머지.
+- **#19 TR-DATA-gap-canonical-region-index**: P1 마이그레이션 diff 작성 중 발견 — PR #2(AI-DATA-001~004)에서 legacy `Region`→`TourRegion` 인덱스를 RENAME 하면서, 새 canonical `regions`/`region_aliases` 테이블 자체의 인덱스(`@@index([parentId])`/`@@index([regionId])`, schema.prisma엔 선언돼 있음)가 실제로는 한 번도 생성 안 된 드리프트로 확인됨. 기능 결함은 아니고(조회 성능만 영향) TR-DATA 흡수 범위 밖이라 별도 마이그레이션으로 처리 필요.
+
 ---
 
 ## 베이스라인
