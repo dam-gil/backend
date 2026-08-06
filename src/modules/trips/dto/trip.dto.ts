@@ -1,5 +1,6 @@
 import { MediaKind, TripStatus, Visibility } from '@prisma/client';
-import { ArrayMaxSize, IsArray, IsEnum, IsISO8601, IsNumber, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsEnum, IsISO8601, IsInt, IsNumber, IsOptional, IsPositive, IsString, MaxLength } from 'class-validator';
 
 export class CreateTripDto {
   @IsOptional() @IsString() @MaxLength(120) title?: string;
@@ -24,4 +25,7 @@ export class AddTripItemDto {
   @IsOptional() @IsNumber() lat?: number;
   @IsOptional() @IsNumber() lng?: number;
   @IsOptional() @IsString() @MaxLength(1000) note?: string;
+  // TR-DATA-004 흡수(P3) — 기존 presigned 플로우(POST /media/upload-url → .../complete)로 이미
+  // 처리 완료(ready)된 Media를 이 기록에 연결. 새 업로드 경로 아님 — 기존 Media를 뒤늦게 배선만 함.
+  @IsOptional() @Type(() => Number) @IsInt() @IsPositive() mediaId?: number;
 }

@@ -1,9 +1,12 @@
 /**
- * TR-DATA 여행기록 흡수 P2 검증(2026-08-06) — 다이어리/기록 CRUD NestJS 모듈화가 실제로 동작하는지
+ * TR-DATA 여행기록 흡수 P2/P3 검증(2026-08-06) — 다이어리/기록 CRUD NestJS 모듈화가 실제로 동작하는지
  * 실 Nest HTTP 서버(main.ts 와 동일 부트스트랩)로 검증한다(재구현 아님).
  * 커버 범위: TR-BE-002(상태전이) · TR-DATA-002(지역 태깅, 존재하지 않는 regionId 무시) ·
  * TR-DATA-003(record order 자동부여) · TR-BE-009(완성된 여행 기록삭제 금지) ·
- * TR-BE-001(소프트삭제 — 삭제 후 본인에게도 404, feed 미노출).
+ * TR-BE-001(소프트삭제 — 삭제 후 본인에게도 404, feed 미노출) ·
+ * TR-DATA-004(P3 — Media.tripItemId 배선: ready만 연결, 소유권/중복연결/kind불일치 거부,
+ * 기록삭제 시 detach만 하고 Media row는 안 지움). Media는 presigned 플로우가 아니라 prisma로
+ * 직접 시드(S3/업로드 자체는 이 검증 범위 밖 — MediaService 는 안 건드림).
  *
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있어야 함): npm run trips:verify
  */
@@ -34,6 +37,11 @@ function check(label: string, ok: boolean, detail?: string) {
   console.log(`${ok ? '✅ PASS' : '❌ FAIL'} — ${label}${detail ? ` (${detail})` : ''}`);
   if (ok) pass++;
   else fail++;
+}
+
+// AppThrottlerGuard BURST_LIMIT=5/2000ms — 연속 쓰기 검증 구간에서 429에 안 걸리게 페이싱
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function tokenFor(userId: number): string {
@@ -128,6 +136,53 @@ async function main() {
 
     const rawTrip = await prisma.trip.findUnique({ where: { id: BigInt(tripId) } });
     check('DB엔 실제로 남아있음(하드삭제 아님) + isDeleted=true', rawTrip !== null && rawTrip.isDeleted === true, `isDeleted=${rawTrip?.isDeleted}`);
+
+    // ── TR-DATA-004(P3): Media.tripItemId 배선 ──
+    // BURST_LIMIT=5/2000ms — 위 검증에서 이미 여러 요청을 씀. 윈도우 리셋 대기 후 각 요청 사이도 페이싱.
+    await sleep(2100);
+    const OTHER_USER = 90002;
+    const mediaTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'P3 미디어 검증용' } });
+    const mediaTripId = mediaTrip.json.id;
+    await sleep(450);
+
+    const readyImage = await prisma.media.create({ data: { ownerId: BigInt(TEST_USER), mime: 'image/jpeg', storageKey: 'verify/ready-image', status: 'ready' } });
+    const pendingImage = await prisma.media.create({ data: { ownerId: BigInt(TEST_USER), mime: 'image/jpeg', storageKey: 'verify/pending-image', status: 'pending' } });
+    const otherUsersMedia = await prisma.media.create({ data: { ownerId: BigInt(OTHER_USER), mime: 'image/jpeg', storageKey: 'verify/other-image', status: 'ready' } });
+    const readyVideo = await prisma.media.create({ data: { ownerId: BigInt(TEST_USER), mime: 'video/mp4', storageKey: 'verify/ready-video', status: 'ready' } });
+
+    const notReady = await hit(`/api/v1/trips/${mediaTripId}/items`, { method: 'POST', token, body: { kind: 'photo', capturedAt: new Date().toISOString(), mediaId: pendingImage.id } });
+    check('pending 미디어 연결은 409 MEDIA_NOT_READY', notReady.status === 409 && notReady.json?.error?.code === 'MEDIA_NOT_READY', `status=${notReady.status} code=${notReady.json?.error?.code}`);
+    await sleep(450);
+
+    const notOwned = await hit(`/api/v1/trips/${mediaTripId}/items`, { method: 'POST', token, body: { kind: 'photo', capturedAt: new Date().toISOString(), mediaId: otherUsersMedia.id } });
+    check('남의 미디어 연결은 403 FORBIDDEN', notOwned.status === 403 && notOwned.json?.error?.code === 'FORBIDDEN', `status=${notOwned.status} code=${notOwned.json?.error?.code}`);
+    await sleep(450);
+
+    const kindMismatch = await hit(`/api/v1/trips/${mediaTripId}/items`, { method: 'POST', token, body: { kind: 'photo', capturedAt: new Date().toISOString(), mediaId: readyVideo.id } });
+    check('kind=photo인데 video 미디어면 400 MEDIA_KIND_MISMATCH', kindMismatch.status === 400 && kindMismatch.json?.error?.code === 'MEDIA_KIND_MISMATCH', `status=${kindMismatch.status} code=${kindMismatch.json?.error?.code}`);
+    await sleep(450);
+
+    const attached = await hit(`/api/v1/trips/${mediaTripId}/items`, { method: 'POST', token, body: { kind: 'photo', capturedAt: new Date().toISOString(), mediaId: readyImage.id } });
+    check('ready 미디어 정상 연결 201', attached.status === 201 && attached.json?.mediaId === String(readyImage.id), `status=${attached.status} mediaId=${attached.json?.mediaId}`);
+    await sleep(450);
+
+    const dupAttach = await hit(`/api/v1/trips/${mediaTripId}/items`, { method: 'POST', token, body: { kind: 'photo', capturedAt: new Date().toISOString(), mediaId: readyImage.id } });
+    check('이미 연결된 미디어 재연결은 409 MEDIA_ALREADY_ATTACHED', dupAttach.status === 409 && dupAttach.json?.error?.code === 'MEDIA_ALREADY_ATTACHED', `status=${dupAttach.status} code=${dupAttach.json?.error?.code}`);
+    await sleep(2100);
+
+    const mediaTimeline = await hit(`/api/v1/trips/${mediaTripId}`, { token });
+    const timelineItem = mediaTimeline.json?.items?.find((i: any) => i.id === attached.json.id);
+    check('타임라인 items에도 mediaId 노출', timelineItem?.mediaId === String(readyImage.id), `mediaId=${timelineItem?.mediaId}`);
+    await sleep(450);
+
+    const delItem = await hit(`/api/v1/trips/${mediaTripId}/items/${attached.json.id}`, { method: 'DELETE', token });
+    check('기록 삭제 200', delItem.status === 200, `status=${delItem.status}`);
+
+    const mediaAfterDetach = await prisma.media.findUnique({ where: { id: readyImage.id } });
+    check('기록 삭제해도 Media row는 안 지워짐(detach만)', mediaAfterDetach !== null, `exists=${mediaAfterDetach !== null}`);
+    check('Media.tripItemId는 null로 해제됨', mediaAfterDetach?.tripItemId === null, `tripItemId=${mediaAfterDetach?.tripItemId}`);
+
+    await prisma.media.deleteMany({ where: { ownerId: { in: [BigInt(TEST_USER), BigInt(OTHER_USER)] } } });
   } finally {
     await app.close();
     await prisma.trip.deleteMany({ where: { userId: BigInt(TEST_USER) } });

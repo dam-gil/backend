@@ -29,6 +29,7 @@ export class TripItemDto {
   @ApiProperty({ nullable: true, description: '좌표 기반 자동 매칭된 TourAPI 장소 contentId' }) placeContentId!: string | null;
   @ApiProperty() createdAt!: string;
   @ApiProperty({ description: '수동 재정렬용 순번(TR-DATA-003) — capturedAt과 별개' }) order!: number;
+  @ApiProperty({ nullable: true, description: 'TR-DATA-004 — 연결된 Media id(기존 /media/upload-url 플로우로 ready 처리된 것만)' }) mediaId!: string | null;
 }
 
 export class TripTimelineResponseDto extends TripDto {

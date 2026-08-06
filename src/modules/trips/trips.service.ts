@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { TripStatus, Visibility } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlacesService } from '../places/places.service';
@@ -81,7 +81,11 @@ export class TripsService {
     return this.prisma.trip.findMany({ where: { userId, isDeleted: false }, orderBy: { startedAt: 'desc' } });
   }
 
-  /** 타임라인 — 여행 + 기록(촬영시각순, 제외되지 않은 기록만) + TR-DATA-002 태그된 지역 */
+  /**
+   * 타임라인 — 여행 + 기록(촬영시각순, 제외되지 않은 기록만) + TR-DATA-002 태그된 지역.
+   * TR-DATA-004 흡수(P3) — Media는 스칼라 FK(tripItemId, @relation 미도입 — B1 정책 그대로)라
+   * include 불가, 별도 조회 후 JS에서 머지(feed.service.ts 의 author/liked 조인과 동일 패턴).
+   */
   async timeline(userId: bigint, tripId: bigint) {
     const trip = await this.ownedTrip(userId, tripId);
     const [items, regions] = await Promise.all([
@@ -91,7 +95,13 @@ export class TripsService {
       }),
       this.prisma.tripRegion.findMany({ where: { tripId }, select: { regionId: true } }),
     ]);
-    return { ...trip, items, regionIds: regions.map((r) => r.regionId) };
+    const itemIds = items.map((i) => i.id);
+    const media = itemIds.length
+      ? await this.prisma.media.findMany({ where: { tripItemId: { in: itemIds } }, select: { id: true, tripItemId: true } })
+      : [];
+    const mediaIdByItemId = new Map(media.map((m) => [m.tripItemId, m.id]));
+    const itemsWithMedia = items.map((i) => ({ ...i, mediaId: mediaIdByItemId.get(i.id)?.toString() ?? null }));
+    return { ...trip, items: itemsWithMedia, regionIds: regions.map((r) => r.regionId) };
   }
 
   async update(userId: bigint, tripId: bigint, dto: UpdateTripDto) {
@@ -115,8 +125,10 @@ export class TripsService {
   }
 
   /**
-   * 기록 추가 + 위치 자동 장소매칭.
+   * 기록 추가 + 위치 자동 장소매칭 + TR-DATA-004 흡수(P3) 미디어 연결.
    * lat/lng 있으면 locationBasedList2(B2)로 반경 500m 최근접 관광지를 placeContentId 로 태깅.
+   * mediaId는 기존 presigned 플로우(POST /media/upload-url → .../complete)로 이미 ready 처리된
+   * Media만 연결 가능 — 새 업로드 경로 아님, MediaService/S3 쪽은 전혀 안 건드림.
    */
   async addItem(userId: bigint, tripId: bigint, dto: AddTripItemDto) {
     await this.ownedTrip(userId, tripId);
@@ -124,6 +136,24 @@ export class TripsService {
     // TR-DATA-003 record_order 대응 — 수동 재정렬용, capturedAt과 별개로 다음 순번 자동 부여
     const maxOrder = await this.prisma.tripItem.aggregate({ where: { tripId }, _max: { order: true } });
     const order = (maxOrder._max.order ?? 0) + 1;
+
+    let mediaId: bigint | undefined;
+    if (dto.mediaId != null) {
+      const media = await this.prisma.media.findUnique({ where: { id: BigInt(dto.mediaId) } });
+      if (!media) throw new NotFoundException({ code: 'MEDIA_NOT_FOUND', message: '미디어를 찾을 수 없음' });
+      if (media.ownerId !== userId) throw new ForbiddenException({ code: 'FORBIDDEN', message: '본인 미디어만 연결할 수 있음' });
+      if (media.status !== 'ready') {
+        throw new ConflictException({ code: 'MEDIA_NOT_READY', message: `미디어가 아직 처리 중이거나 실패함(${media.status})` });
+      }
+      if (media.tripItemId != null) {
+        throw new ConflictException({ code: 'MEDIA_ALREADY_ATTACHED', message: '이미 다른 기록에 연결된 미디어입니다' });
+      }
+      const derivedKind = media.mime?.startsWith('video/') ? 'video' : 'photo';
+      if (derivedKind !== dto.kind) {
+        throw new BadRequestException({ code: 'MEDIA_KIND_MISMATCH', message: `미디어 형식(${derivedKind})과 kind(${dto.kind})가 다릅니다` });
+      }
+      mediaId = media.id;
+    }
 
     let placeContentId: string | undefined;
     let matchedPlace: { contentId: string; title: string; dist: string } | null = null;
@@ -140,24 +170,32 @@ export class TripsService {
       }
     }
 
-    const item = await this.prisma.tripItem.create({
-      data: {
-        tripId,
-        kind: dto.kind,
-        capturedAt: new Date(dto.capturedAt),
-        lat: dto.lat,
-        lng: dto.lng,
-        note: dto.note,
-        placeContentId,
-        order,
-      },
+    const item = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.tripItem.create({
+        data: {
+          tripId,
+          kind: dto.kind,
+          capturedAt: new Date(dto.capturedAt),
+          lat: dto.lat,
+          lng: dto.lng,
+          note: dto.note,
+          placeContentId,
+          order,
+        },
+      });
+      if (mediaId != null) {
+        await tx.media.update({ where: { id: mediaId }, data: { tripItemId: created.id } });
+      }
+      return created;
     });
-    return { ...item, matchedPlace };
+    return { ...item, mediaId: mediaId?.toString() ?? null, matchedPlace };
   }
 
   /**
    * 개별 기록 삭제 (위치 삭제 포함 — 프라이버시).
    * TR-BE-009 흡수(P2) — 완성된 여행(status=completed)의 기록은 삭제 불가(409, 여행기록 담당 설계 그대로).
+   * TR-DATA-004 흡수(P3) — 연결된 Media가 있으면 tripItemId만 해제(detach), Media row·S3 원본은
+   * 안 지움(기존에도 TripItem 삭제가 S3를 안 건드렸음 — 그 정책 그대로 유지).
    */
   async removeItem(userId: bigint, tripId: bigint, itemId: bigint) {
     const trip = await this.ownedTrip(userId, tripId);
@@ -169,7 +207,10 @@ export class TripsService {
     }
     const item = await this.prisma.tripItem.findFirst({ where: { id: itemId, tripId } });
     if (!item) throw new NotFoundException({ code: 'NOT_FOUND', message: '기록을 찾을 수 없음' });
-    await this.prisma.tripItem.delete({ where: { id: itemId } });
+    await this.prisma.$transaction([
+      this.prisma.media.updateMany({ where: { tripItemId: itemId }, data: { tripItemId: null } }),
+      this.prisma.tripItem.delete({ where: { id: itemId } }),
+    ]);
     return { deleted: true };
   }
 }
