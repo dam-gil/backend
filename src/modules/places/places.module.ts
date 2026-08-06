@@ -14,6 +14,6 @@ import { PlaceMasterService } from './place-master.service';
   // PlaceMasterService — AI-DATA-002/003/004 통합(2026-08-04), 2026-08-06 courses.service.ts 에
   // 실배선(mustInclude/liked/start 사용자 선택 장소 → Place Master 연결, best-effort).
   providers: [PlacesService, PlaceCacheService, PlaceMasterService],
-  exports: [PlacesService, PlaceMasterService], // B4 자동 장소매칭 / CoursesModule 의 Place Master 연동
+  exports: [PlacesService, PlaceMasterService, PlaceCacheService], // B4 자동 장소매칭 / CoursesModule 의 Place Master 연동 / TripsModule 의 TR-BE-005 흡수(P4)
 })
 export class PlacesModule {}

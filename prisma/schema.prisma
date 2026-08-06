@@ -15,8 +15,15 @@ datasource db {
 // ── enums ──────────────────────────────────────────────
 enum Visibility {
   private // 기본값 (결정 D — MVP 2단계)
+  friends // TR-DATA-001 흡수(P1) — 여행기록 담당 FRIENDS 대응. 로직 미구현(여행기록 담당 쪽도 컨트롤러 분기 없음), 값만 추가
   public
-  // friends  ← 후순위 확장 시 값만 추가
+}
+
+// TR-DATA-001 흡수(P1) — 여행기록 담당 다이어리 상태머신(RECORDING→EDITING→COMPLETED, EDITING→RECORDING 허용) 그대로
+enum TripStatus {
+  recording
+  editing
+  completed
 }
 
 enum MediaKind {
@@ -94,9 +101,54 @@ model Trip {
   commentCount Int        @default(0)
   createdAt    DateTime   @default(now())
 
+  // ── TR-DATA-001 흡수(P1, additive) ──────────────────────
+  status    TripStatus @default(recording) // 상태전이 검증은 P2(서비스 레이어)에서
+  startDate DateTime?  @db.Date // 여행 "기간"(날짜만) — startedAt(액션 타임스탬프)과 별개, day_number 계산(P5)용
+  endDate   DateTime?  @db.Date
+  isDeleted Boolean    @default(false) // 컬럼만 추가 — 소프트삭제 전환 여부는 P2에서 결정
+  deletedAt DateTime?
+
+  // ── TR-BE-010 흡수(P5, additive) — 표지 편집. coverMediaId(기존 필드) 재사용, 꾸미기 필드만 추가 ──
+  coverTitleFont     String?
+  coverStickerLayout Json?
+
+  regions TripRegion[]
+
   @@index([userId, startedAt])
   @@index([visibility, publishedAt])
   @@map("trips")
+}
+
+// TR-BE-011 흡수(P5) — 장소별 꾸미기(원본 미디어와 분리 저장, TripItem/Media는 안 건드림).
+// B1 정책 그대로 스칼라 FK만(@relation 없음) — cascade는 account purge에서 명시 처리.
+model TripItemDecoration {
+  tripItemId    BigInt   @id
+  textContent   String?
+  font          String?
+  stickerLayout Json?
+  updatedAt     DateTime @updatedAt
+
+  @@map("trip_item_decorations")
+}
+
+// TR-BE-012 흡수(P5) — 일자별 코스(저장 방식). 기록 추가/삭제/위치확정마다 전체 재계산(여행기록 담당 설계 그대로).
+// place 스냅샷은 PlaceCache 참조(여행기록 담당의 로컬 스텁 대신 — P4와 동일 원칙).
+model TripDailyCourse {
+  id                BigInt   @id @default(autoincrement())
+  tripId            BigInt
+  dayNumber         Int
+  tripItemId        BigInt?
+  placeContentId    String?
+  placeNameSnapshot String?
+  visitOrder        Int
+  lat               Float?
+  lng               Float?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([tripId, dayNumber, visitOrder])
+  @@index([tripId, placeContentId])
+  @@map("trip_daily_courses")
 }
 
 model TripItem {
@@ -110,8 +162,54 @@ model TripItem {
   placeContentId String?
   createdAt      DateTime  @default(now())
 
+  // ── TR-DATA-003 흡수(P1, additive) ──────────────────────
+  order      Int     @default(0) // 여행기록 담당 record_order 대응 — 수동 재정렬용, capturedAt과 별개
+  isExcluded Boolean @default(false) // 여행기록 담당 스키마 그대로 흡수(여행기록 담당 쪽도 실제로 세팅하는 곳 없음 — 항상 false, "삭제 아닌 제외" 동작은 P2에서 구현 여부 결정)
+
+  // ── TR-DATA-005 흡수(P4, additive) — 자동매핑(placeContentId) vs 사용자확정 구분 ──
+  // placeContentId는 그대로 "자동매핑 결과"(matched_place_id 대응, addItem()에서 세팅) 역할 유지.
+  // 사용자가 지도에서 직접 확정/수정하면 아래 두 필드만 갱신(TR-BE-006) — placeContentId는 안 건드림
+  // (원래 자동매칭 결과가 뭐였는지 감사 추적용으로 남겨둠, 여행기록 담당 설계의 matched/confirmed 분리 취지 그대로).
+  confirmedPlaceContentId String? // 사용자 확정 장소(여행기록 담당 confirmed_place_id 대응)
+  isManuallyEdited        Boolean @default(false) // 여행기록 담당 is_manually_edited 대응
+
+  // ── TR-BE-014 흡수(P6, additive) — 기록 생성 멱등 dedup 키 ──
+  // DB레벨 unique(tripId, clientKey) — 동시 재시도로 Idempotency-Key 캐시 조회를 둘 다 놓쳐도
+  // 실제 중복 행 생성 자체를 막는 두번째 안전망(여행기록 담당 uq_trip_record_client_key 대응).
+  // Postgres는 NULL을 서로 다르다고 취급해서 clientKey 없는 일반 기록끼리는 절대 안 충돌.
+  clientKey String?
+
+  @@unique([tripId, clientKey])
   @@index([tripId, capturedAt])
   @@map("trip_items")
+}
+
+// TR-BE-014 흡수(P6) — Idempotency-Key 헤더 기반 응답 캐시(여행기록 담당 idempotency_keys 그대로).
+// scope는 "METHOD path"(예: "POST /api/v1/trips/:id/items") — 엔드포인트별 네임스페이스 분리.
+model IdempotencyKey {
+  idemKey      String   @id
+  userId       BigInt
+  statusCode   Int
+  responseBody Json
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+  @@map("idempotency_keys")
+}
+
+// TR-DATA-002 흡수(P1) — 다이어리:지역 N:M. 신규 canonical Region(String id)에 정렬(Place.regionId와 동일 체계).
+// 시드 전엔 운영에서 비활성(참조할 Region row가 없으면 그냥 안 씀) — 인지하고 진행.
+model TripRegion {
+  tripId    BigInt
+  regionId  String
+  createdAt DateTime @default(now())
+
+  trip   Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
+  region Region @relation(fields: [regionId], references: [id])
+
+  @@id([tripId, regionId])
+  @@index([regionId])
+  @@map("trip_regions")
 }
 
 model Media {
@@ -285,6 +383,7 @@ model Region {
   adjacentFrom RegionAdjacency[]       @relation("AdjFrom")
   adjacentTo   RegionAdjacency[]       @relation("AdjTo")
   places       Place[] // AI-DATA-002 ⑨ — 모든 장소가 동일한 region_id 를 참조
+  trips        TripRegion[] // TR-DATA-002 흡수(P1) — 다이어리:지역 태깅
 
   @@index([level])
   @@index([parentId])

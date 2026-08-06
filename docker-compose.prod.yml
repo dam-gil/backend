@@ -18,7 +18,7 @@
 name: triplog-backend
 services:
   db:
-    image: postgres:16-alpine
+    image: postgis/postgis:16-3.4 # TR-DATA (여행기록) 위치매칭 흡수 — 로컬 dev와 동일 이미지로 정렬(P0)
     restart: unless-stopped
     environment:
       POSTGRES_USER: triplog

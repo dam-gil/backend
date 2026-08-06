@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PlaceCache } from '@prisma/client';
+import { PlaceCache, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RegionsService } from '../regions/regions.service';
 import { haversineKm } from '../recommend/course-router';
 import { normalizeKakaoPlaceType, normalizeTourPlaceType } from './place-type.util';
+import { logStructured, maskSensitiveParams } from '../../common/logging/log-format';
 
 /**
  * COM-DATA-004 — PlacesService 가 TourAPI/카카오에서 받은 원시 응답을 지나가는 김에 PlaceCache 에
@@ -142,6 +143,59 @@ export class PlaceCacheService {
       .sort((a, b) => a.dist - b.dist)
       .slice(0, limit)
       .map((x) => x.c);
+  }
+
+  private postgisAvailable: boolean | null = null;
+
+  /** 이 Postgres 연결에 PostGIS extension이 켜져 있는지(캐시됨) — PGlite/plain postgres는 항상 false. */
+  async hasPostgis(): Promise<boolean> {
+    if (this.postgisAvailable != null) return this.postgisAvailable;
+    try {
+      const rows = await this.prisma.$queryRaw<{ exists: boolean }[]>(
+        Prisma.sql`SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'postgis') AS "exists"`,
+      );
+      this.postgisAvailable = rows[0]?.exists === true;
+    } catch (e) {
+      this.logger.debug(`PostGIS 가용성 확인 실패(폴백 처리): ${(e as Error).message}`);
+      this.postgisAvailable = false;
+    }
+    return this.postgisAvailable;
+  }
+
+  /**
+   * TR-BE-005 흡수(P4) — 기록 위치 자동매핑용 좁은반경 탐색. 여행기록 담당의 로컬 places 스텁 대신 내
+   * PlaceCache(COM-DATA-004 공용 참조)를 그대로 씀. PostGIS 있으면 ST_DWithin(인덱스 없이도
+   * 정확도는 동일, 속도만 차이), 없으면 기존 findNearby()의 JS haversine 폴백을 그대로 재사용 —
+   * capability 감지로 자동 분기라 PGlite 검증 환경은 항상 폴백 경로를 실제로 탄다.
+   * ⚠️ nearby()/findNearby()의 기존 500m/3000m 호출부(코스·탐색용)는 이 메서드와 무관 — 무변경.
+   */
+  async findNearbyForRecordMatch(lat: number, lng: number, radiusMeters: number, limit: number): Promise<PlaceCache[]> {
+    const usePostgis = await this.hasPostgis();
+    // AI-SRV-014 — 좌표는 로그에 원본 정밀도로 남기지 않음(2자리 절삭), 갭#4 재발 방지
+    logStructured(this.logger, 'debug', 'record_location_match', maskSensitiveParams({ lat, lng, radiusMeters, usePostgis }));
+
+    if (usePostgis) {
+      try {
+        return await this.prisma.$queryRaw<PlaceCache[]>(Prisma.sql`
+          SELECT *, ST_Distance(
+            ST_SetSRID(ST_MakePoint("lng", "lat"), 4326)::geography,
+            ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326)::geography
+          ) AS dist
+          FROM "place_cache"
+          WHERE "source" = 'tour' AND "lat" IS NOT NULL AND "lng" IS NOT NULL
+            AND ST_DWithin(
+              ST_SetSRID(ST_MakePoint("lng", "lat"), 4326)::geography,
+              ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326)::geography,
+              ${radiusMeters}
+            )
+          ORDER BY dist ASC
+          LIMIT ${limit}
+        `);
+      } catch (e) {
+        this.logger.warn(`PostGIS 쿼리 실패 → JS haversine 폴백: ${(e as Error).message}`);
+      }
+    }
+    return this.findNearby(lat, lng, radiusMeters, limit);
   }
 
   /** areaBased() 폴백 — regionId 로. 대상이 시도 행이면 소속 시군구 캐시도 같이 포함(코스생성 후보풀 커버리지). */

@@ -1,14 +1,37 @@
-import { MediaKind, Visibility } from '@prisma/client';
-import { IsEnum, IsISO8601, IsNumber, IsOptional, IsString, MaxLength } from 'class-validator';
+import { MediaKind, TripStatus, Visibility } from '@prisma/client';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsEnum,
+  IsISO8601,
+  IsInt,
+  IsNumber,
+  IsObject,
+  IsOptional,
+  IsPositive,
+  IsString,
+  MaxLength,
+} from 'class-validator';
 
 export class CreateTripDto {
   @IsOptional() @IsString() @MaxLength(120) title?: string;
   @IsOptional() @IsEnum(Visibility) visibility?: Visibility; // 기본 private (결정 D)
+  // TR-DATA-002 흡수(P2) — 다이어리:지역 태깅. 존재하지 않는 regionId는 조용히 무시(canonical Region 시드 전엔 사실상 비활성).
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) regionIds?: string[];
+  // TR-DATA-001 흡수(P5 배선) — 일자별 코스(TR-BE-012) day_number 계산에 필요. 안 주면 그 기능만 스킵(다른 CRUD는 그대로 동작).
+  @IsOptional() @IsISO8601() startDate?: string;
+  @IsOptional() @IsISO8601() endDate?: string;
 }
 
 export class UpdateTripDto {
   @IsOptional() @IsString() @MaxLength(120) title?: string;
   @IsOptional() @IsEnum(Visibility) visibility?: Visibility;
+}
+
+// TR-BE-002 흡수(P2) — 다이어리 상태 전이
+export class ChangeTripStatusDto {
+  @IsEnum(TripStatus) status!: TripStatus;
 }
 
 export class AddTripItemDto {
@@ -17,4 +40,40 @@ export class AddTripItemDto {
   @IsOptional() @IsNumber() lat?: number;
   @IsOptional() @IsNumber() lng?: number;
   @IsOptional() @IsString() @MaxLength(1000) note?: string;
+  // TR-DATA-004 흡수(P3) — 기존 presigned 플로우(POST /media/upload-url → .../complete)로 이미
+  // 처리 완료(ready)된 Media를 이 기록에 연결. 새 업로드 경로 아님 — 기존 Media를 뒤늦게 배선만 함.
+  @IsOptional() @Type(() => Number) @IsInt() @IsPositive() mediaId?: number;
+  // TR-BE-014 흡수(P6) — 재시도 중복 기록 방지용 dedup 키(클라이언트가 생성, 예: UUID). 필수 아님.
+  @IsOptional() @IsString() @MaxLength(100) clientKey?: string;
+}
+
+// TR-BE-006 흡수(P4) — 촬영 위치 수정(사용자 직접 확정). placeContentId는 PlaceCache 참조 규약 그대로.
+export class ConfirmItemLocationDto {
+  @IsString() @MaxLength(64) placeContentId!: string;
+}
+
+// TR-BE-010 흡수(P5) — 표지 편집. coverMediaId는 기존 필드(Trip.coverMediaId) 재사용.
+export class SetTripCoverDto {
+  @IsOptional() @Type(() => Number) @IsInt() @IsPositive() coverMediaId?: number;
+  @IsOptional() @IsString() @MaxLength(50) titleFont?: string;
+  @IsOptional() @IsObject() stickerLayout?: Record<string, unknown>;
+}
+
+// TR-BE-011 흡수(P5) — 장소별 꾸미기(원본 미디어와 분리 저장).
+export class SetItemDecorationDto {
+  @IsOptional() @IsString() @MaxLength(500) textContent?: string;
+  @IsOptional() @IsString() @MaxLength(50) font?: string;
+  @IsOptional() @IsObject() stickerLayout?: Record<string, unknown>;
+}
+
+// TR-BE-012 흡수(P5) — 일자별 코스 조회 쿼리
+export class GetDailyCourseQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @IsPositive() day?: number;
+}
+
+// TR-BE-013 흡수(P6) — 공개 여행 목록 조회 쿼리(비인증)
+export class ListPublicTripsQueryDto {
+  @IsOptional() @IsString() @MaxLength(64) regionId?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @IsPositive() limit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() offset?: number;
 }
