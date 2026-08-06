@@ -184,6 +184,9 @@ async function main() {
 
     await verifyWorker.close();
     await verifyQueue.obliterate({ force: true }); // 격리 큐는 검증 전용이라 흔적도 안 남김
+    await verifyQueue.close(); // Worker와 별개로 Queue 자신도 ioredis 연결을 물고 있음 — 안 닫으면
+    // 이벤트루프가 안 비어서 스크립트가 테스트를 전부 통과하고도 프로세스가 종료 안 되고 무한정 매달림
+    // (실측: 로그상 마지막 검증까지 다 찍히고 15/16 통과했는데도 프로세스가 안 죽는 현상의 원인).
   }
 
   // ── (B)④ 중복 작업 차단 — 진행 중엔 dedup, 완료 후엔 재생성 허용 ──────────────────────
