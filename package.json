@@ -22,6 +22,7 @@
     "region:preprocess": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/preprocess-regions.ts",
     "place:preprocess": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/preprocess-places.ts",
     "places:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-place-cache.ts",
+    "placemaster:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-place-master.ts",
     "resilience:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-resilience.ts",
     "ratelimit:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-rate-limit.ts",
     "engine:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-optimization-engine.ts",

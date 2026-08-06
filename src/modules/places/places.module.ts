@@ -11,9 +11,9 @@ import { PlaceMasterService } from './place-master.service';
 @Module({
   imports: [TourApiModule, KakaoLocalModule, RegionsModule], // RegionsModule — COM-DATA-004 PlaceCache 의 regionId 연결(RegionsService)
   controllers: [PlacesController, MetaController],
-  // PlaceMasterService — AI-DATA-002/003/004 통합(2026-08-04). 아직 어떤 컨트롤러/서비스도 주입해서
-  // 안 씀(courses.service.ts 연동은 공동 후속 과제로 분리, 07_NEXT_STEPS 참고) — DI 등록만 미리 해둠.
+  // PlaceMasterService — AI-DATA-002/003/004 통합(2026-08-04), 2026-08-06 courses.service.ts 에
+  // 실배선(mustInclude/liked/start 사용자 선택 장소 → Place Master 연결, best-effort).
   providers: [PlacesService, PlaceCacheService, PlaceMasterService],
-  exports: [PlacesService], // B4 여행기록 자동 장소매칭에서 재사용
+  exports: [PlacesService, PlaceMasterService], // B4 자동 장소매칭 / CoursesModule 의 Place Master 연동
 })
 export class PlacesModule {}

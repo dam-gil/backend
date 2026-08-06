@@ -1,7 +1,10 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { RegionSource } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlacesService } from '../places/places.service';
+import { PlaceMasterService } from '../places/place-master.service';
+import { NormalizedPlace, normalizeTourPlace, normalizeKakaoPlace } from '../places/place-normalizer';
 import { buildDegradedNotice } from '../../common/resilience/degraded-notice';
 import { classifyPlace, deriveAxesFromCategory, isExcludedCandidate, seasonOf } from '../recommend/tag-rules';
 import { CourseCandidate, laneOf, scoreCourseCandidate, targetMoodVector } from '../recommend/course-score';
@@ -44,6 +47,7 @@ export class CoursesService {
     private readonly prisma: PrismaService,
     private readonly places: PlacesService,
     private readonly config: ConfigService,
+    private readonly placeMaster: PlaceMasterService,
   ) {}
 
   private toCourseCandidate(item: Record<string, any>, overview?: string | null, laneOverride?: string): CourseCandidate {
@@ -202,6 +206,55 @@ export class CoursesService {
     return out;
   }
 
+  /**
+   * AI-DATA-001 canonical Region 조회(운영에선 비어있을 수 있음 — 크래시 금지, 못 찾으면 null만 반환).
+   * 시·군·구 매핑이 있으면 그걸로, 없으면 시·도 단위로 폴백(scripts/preprocess-regions.ts 와 동일 규칙).
+   */
+  private async resolveCanonicalRegionId(areaCode: number, sigunguCode?: string | number | null): Promise<string | null> {
+    try {
+      if (sigunguCode != null && sigunguCode !== '') {
+        const sgg = await this.prisma.regionExternalMapping.findUnique({
+          where: { source_externalCode: { source: RegionSource.tour, externalCode: `${areaCode}_${sigunguCode}` } },
+        });
+        if (sgg) return sgg.regionId;
+      }
+      const sido = await this.prisma.regionExternalMapping.findUnique({
+        where: { source_externalCode: { source: RegionSource.tour, externalCode: String(areaCode) } },
+      });
+      return sido?.regionId ?? null;
+    } catch (e) {
+      this.logger.warn(`resolveCanonicalRegionId 실패(무시, regionId 없이 진행): ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  /**
+   * AI-DATA-003/004 실배선(2026-08-06) — 사용자가 실제 선택한 장소(mustInclude/liked/start)만
+   * Place Master 에 연결한다(코스 pool·카카오 cafe/food lane 은 이번 범위 밖 — 07_NEXT_STEPS 참고).
+   * mustInclude/liked/start 는 resolveKeyword() 가 TourAPI 검색으로만 채우므로 현재는 항상 tour: 소스
+   * (카카오 분기는 향후 대비 방어적으로만 유지). **best-effort** — 여기서 무슨 일이 나도 절대 밖으로
+   * 안 던짐(catch 후 로그만) 이므로 이 메서드의 성공/실패는 코스 생성 결과에 어떤 영향도 없다.
+   */
+  private async linkSelectedPlacesToMaster(candidates: CourseCandidate[], areaCode: number): Promise<void> {
+    try {
+      const normalized: NormalizedPlace[] = await Promise.all(
+        candidates.map(async (c) => {
+          const item = c.item;
+          const contentId = String(item.contentid ?? '');
+          if (contentId.startsWith('kakao_')) {
+            const regionId = await this.resolveCanonicalRegionId(areaCode);
+            return normalizeKakaoPlace(item, { regionId, lane: c.lane === 'cafe' ? 'cafe' : 'food' });
+          }
+          const regionId = await this.resolveCanonicalRegionId(areaCode, item.sigungucode);
+          return normalizeTourPlace(item, { regionId });
+        }),
+      );
+      await this.placeMaster.ensurePlaces(normalized);
+    } catch (e) {
+      this.logger.warn(`Place Master 연결 실패(무시, 코스 생성은 계속): ${(e as Error).message}`);
+    }
+  }
+
   /** Stage0 콜드스타트 판정 + (콜드스타트면) 유사 지역 안내문구. 목표 지역 자체는 절대 대체하지 않음. */
   private async coldStartNotice(areaCode: number, candidates: CourseCandidate[]): Promise<string | undefined> {
     const [tripCount, courseCount] = await Promise.all([
@@ -247,6 +300,11 @@ export class CoursesService {
       Promise.all((dto.mustInclude ?? []).map((k) => this.resolveKeyword(k, degraded))).then((r) => r.filter((c): c is CourseCandidate => !!c)),
       dto.start ? this.resolveKeyword(dto.start, degraded) : Promise.resolve(null),
     ]);
+
+    // AI-DATA-003/004 — 사용자가 선택한 장소만 Place Master 에 연결(best-effort, 반환값 미사용 —
+    // 실패해도 아래 코스 조립에 어떤 영향도 없음).
+    const selectedCandidates = [...likedCandidates, ...mustIncludeCandidates, ...(startCandidate ? [startCandidate] : [])];
+    if (selectedCandidates.length) await this.linkSelectedPlacesToMaster(selectedCandidates, dto.area);
 
     const kakaoAnchor = this.pickKakaoAnchor(startCandidate, mustIncludeCandidates, candidates);
     const kakaoCandidates = kakaoAnchor
