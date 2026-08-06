@@ -23,7 +23,7 @@ name: triplog-staging
 #      docker compose -f docker-compose.staging.yml down -v      (DB 볼륨까지 완전 정리 — 다음 실행은 새 DB)
 services:
   db:
-    image: postgres:16-alpine
+    image: postgis/postgis:16-3.4 # TR-DATA (여행기록) 위치매칭 흡수 — 로컬 dev와 동일 이미지로 정렬(P0)
     container_name: triplog-staging-db
     restart: unless-stopped
     environment:

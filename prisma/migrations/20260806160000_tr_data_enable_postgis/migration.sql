@@ -1,0 +1,12 @@
+-- TR-DATA 여행기록 흡수 P0 — PostGIS extension 활성화(2026-08-06)
+--
+-- 로컬 dev(docker-compose.yml)는 이미 postgis/postgis:16-3.4 이미지로 떠 있어서 필요 없지만,
+-- staging/prod(docker-compose.staging.yml / docker-compose.prod.yml)는 이번에 plain
+-- postgres:16-alpine → postgis/postgis:16-3.4 로 이미지를 바꿨을 뿐, 기존 pgdata 볼륨에는
+-- 이미 데이터가 있어서 이미지의 initdb 스크립트(postgis 자동 생성)가 다시 안 돈다(빈 데이터
+-- 디렉터리에서만 실행됨) — 그래서 extension 생성 자체는 이 마이그레이션으로 명시.
+--
+-- ⚠️ 순서 의존성: 이 마이그레이션은 실제로 postgis/postgis 이미지로 떠 있는 서버에만 적용 가능
+-- (extension 제어 파일이 이미지에 포함돼 있어야 함) — plain postgres:16-alpine 컨테이너에는
+-- 실패함. staging/prod 배포 시 이미지 교체(컨테이너 재생성)가 먼저, 이 마이그레이션 적용이 그 다음.
+CREATE EXTENSION IF NOT EXISTS postgis;
