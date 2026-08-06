@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, U
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { AddTripItemDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
+import { AddTripItemDto, ChangeTripStatusDto, CreateTripDto, UpdateTripDto } from './dto/trip.dto';
 import { TripsService } from './trips.service';
 import { DeletedResponseDto } from '../../common/dto/deleted-response.dto';
 import { AddTripItemResponseDto, TripDto, TripTimelineResponseDto } from './dto/trip-response.dto';
@@ -42,6 +42,14 @@ export class TripsController {
   @Patch(':id/end')
   end(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.trips.end(u.id, BigInt(id));
+  }
+
+  @ApiOperation({ summary: '여행 상태 전이(RECORDING↔EDITING→COMPLETED)' })
+  @ApiResponse({ status: 200, type: TripDto })
+  @ApiResponse({ status: 409, description: '허용되지 않는 상태 전이' })
+  @Patch(':id/status')
+  changeStatus(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: ChangeTripStatusDto) {
+    return this.trips.changeStatus(u.id, BigInt(id), dto);
   }
 
   @ApiOperation({ summary: '여행 정보 수정(제목·공개범위)' })

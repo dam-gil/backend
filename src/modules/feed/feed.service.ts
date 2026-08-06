@@ -10,10 +10,10 @@ export class FeedService {
     private readonly blockFilter: BlockFilterService,
   ) {}
 
-  /** 개인 피드 — 내 모든 여행(공개범위 무관), 최근 생성순. */
+  /** 개인 피드 — 내 모든 여행(공개범위 무관, 삭제된 여행 제외), 최근 생성순. */
   async me(userId: bigint, page = 1, limit = 20) {
     const trips = await this.prisma.trip.findMany({
-      where: { userId },
+      where: { userId, isDeleted: false },
       orderBy: { createdAt: 'desc' },
       skip: (page - 1) * limit,
       take: limit + 1,
@@ -33,6 +33,7 @@ export class FeedService {
     const where: Prisma.TripWhereInput = {
       visibility: 'public',
       publishedAt: { not: null },
+      isDeleted: false,
       ...(opts.area != null ? { areaCode: opts.area } : {}),
       ...(blocked.length ? { userId: { notIn: blocked } } : {}),
     };

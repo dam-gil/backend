@@ -17,7 +17,7 @@ export class SocialService {
    */
   private async visibleTrip(userId: bigint, tripId: bigint) {
     const trip = await this.prisma.trip.findUnique({ where: { id: tripId } });
-    if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
+    if (!trip || trip.isDeleted) throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
     if (trip.userId !== userId) {
       if (trip.visibility !== 'public') {
         throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
