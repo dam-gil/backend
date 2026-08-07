@@ -18,20 +18,20 @@
 name: triplog-backend
 services:
   db:
-    # 2026-08-07 임시 롤백(3차): baosystems + custom-format(pg_dump -Fc/pg_restore) 조합은 기술적으로
-    # 완전히 성공(arm64 네이티브, \restrict 문제 없음, 22테이블 스키마 정상) — 그러나 courses 테이블이
-    # 기준값 4가 아니라 2로 복원됨(COUNT(*)로 재확인, 통계 오차 아님). 원인: 덤프를 뜬 시점에 app이
-    # 아직 살아있었음(직전 롤백 후 서비스 복구용으로 app+db를 띄워둔 채로 이번 덤프를 생성) — 덤프
-    # 생성과 app 정지 사이의 짧은 틈에 실제 쓰기가 발생했을 가능성. 데이터 손실 위험이라 즉시 원본으로
-    # 롤백. 다음 시도는 **app을 먼저 정지한 뒤(쓰기 완전 차단) 그 상태에서 새로 덤프**해야 함.
-    image: postgres:16-alpine
+    # 2026-08-07: postgis/postgis:16-3.4(amd64 전용) → ghcr.io/baosystems/postgis(멀티아치, arm64 네이티브
+    # 확인됨) + custom-format(pg_dump -Fc/pg_restore, \restrict 메타커맨드 버전 스큐 무관) 조합으로 전환.
+    # 이전 두 차례 시도에서 이미지 아키텍처 문제·복원 방식 문제 둘 다 해결 확인(로컬 리허설 통과) —
+    # 이번엔 app을 먼저 정지해 쓰기를 완전히 차단한 뒤 그 시점 기준값+덤프를 동시에 캡처해서 재적용.
+    image: ghcr.io/baosystems/postgis:16-3.4
     restart: unless-stopped
     environment:
       POSTGRES_USER: triplog
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: triplog
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # pgdata_postgis — 원본 pgdata(alpine, en_US.utf8 musl 콜레이션) 재사용 안 함. 원본 볼륨은
+      # 롤백용으로 그대로 보존.
+      - pgdata_postgis:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U triplog"]
       interval: 5s
@@ -77,4 +77,4 @@ services:
         condition: service_healthy
 
 volumes:
-  pgdata:
+  pgdata_postgis:
