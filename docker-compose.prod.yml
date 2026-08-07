@@ -18,26 +18,19 @@
 name: triplog-backend
 services:
   db:
-    # 2026-08-07: postgis/postgis:16-3.4(Docker Hub)는 amd64 전용 단일 아치 이미지라 이 EC2(t4g.small,
-    # arm64)에서 "exec format error"로 크래시 루프함(1차 전환 시도에서 실측, 그 자리에서 postgres:16-alpine
-    # 으로 즉시 롤백해 서비스 복구함). ghcr.io/baosystems/postgis 는 진짜 멀티아치(amd64+arm64) 이미지
-    # 라 로컬(Apple Silicon)·CI(GitHub Actions, amd64)·운영(arm64) 전부 같은 태그로 네이티브 아키텍처가
-    # 자동 선택됨 — 로컬에서 실제로 `docker image inspect`로 arm64 네이티브 확인 + migrate deploy(postgis
-    # extension)+trips:verify 통과까지 검증 완료(prod 재적용은 별도 단계).
-    #
-    # ⚠️ 이 파일은 아직 postgres:16-alpine(원본, 볼륨 triplog-backend_pgdata) 을 실제로 서빙 중인 운영
-    # 컨테이너와 다름 — DB 교체(재시도)는 별도의 명시적 단계로 진행하며, rsync 만으로는 실행 중인
-    # 컨테이너가 안 바뀜(`docker compose up -d db` 를 실제로 돌려야 반영됨).
-    image: ghcr.io/baosystems/postgis:16-3.4
+    # 2026-08-07 임시 롤백(2차): baosystems 이미지(arm64 네이티브 확인됨)로 fresh init까진 성공했으나
+    # pg_dump(원본 pg_dump 16.14 산출물)에 최신 \restrict/\unrestrict 메타커맨드가 들어있는데 이 이미지의
+    # psql(16.4)이 이를 인식 못 해 복원이 사실상 실패함(public 스키마에 앱 테이블이 안 생기고 postgis
+    # 확장 테이블만 존재) — 원인 조사 후 재시도 예정. 그때까지 검증된 postgres:16-alpine + 원본 볼륨
+    # (triplog-backend_pgdata, 무변경)으로 원복. baosystems 자체는 계속 최종 목표 이미지로 유효함.
+    image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: triplog
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: triplog
     volumes:
-      # pgdata_postgis — 원본 pgdata(alpine, en_US.utf8 musl 콜레이션) 재사용 안 함, fresh init 후
-      # pg_dump 복원 예정(별도 단계). 원본 볼륨은 롤백용으로 그대로 보존.
-      - pgdata_postgis:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U triplog"]
       interval: 5s
@@ -83,4 +76,4 @@ services:
         condition: service_healthy
 
 volumes:
-  pgdata_postgis:
+  pgdata:
