@@ -3,7 +3,16 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { S3Service } from '../../integrations/s3/s3.service';
 import { MediaProcessor } from './media.processor';
 import { CreateUploadDto } from './dto/media.dto';
-import { MAGIC_BYTES, MAX_BYTES, MIME_EXT, S3_PRESIGN_TTL_SECONDS, mediaKind } from './media.constants';
+import {
+  MAGIC_BYTES,
+  MAX_BYTES,
+  MIME_EXT,
+  PRIVATE_MEDIA_CACHE_CONTROL,
+  PUBLIC_MEDIA_CACHE_CONTROL,
+  PUBLIC_S3_PRESIGN_TTL_SECONDS,
+  S3_PRESIGN_TTL_SECONDS,
+  mediaKind,
+} from './media.constants';
 
 const MAGIC_BYTES_TO_READ = 16;
 
@@ -91,17 +100,23 @@ export class MediaService {
    * 파생 키를 다시 계산할 뿐 별도 DB 컬럼은 없음(processor 의 저장 규칙과 동일하게 맞춰야 함).
    * TR-SRV-006: 소유자는 항상 허용. 비소유자는 이 미디어가 속한 Trip이 public && !isDeleted 일
    * 때만 허용(공개 다이어리 열람) — 그 외(private/friends/삭제됨/어디에도 안 속함)는 403.
+   * TR-SRV-005: 비소유자 분기는 이 시점에 이미 "이 Trip은 public" 이 확정된 뒤라 추가 쿼리 없이 그대로
+   * 공개 TTL/Cache-Control 적용. 소유자 분기는 그 소유자의 트립이 실제론 public 이어도(추가 조회 없이는
+   * 알 수 없음) 항상 비공개 값 사용 — 확인 안 된 걸 공개로 내보내는 쪽보다 안전한 방향으로 고정.
    */
   async get(userId: bigint, mediaId: bigint) {
     const media = await this.prisma.media.findUnique({ where: { id: mediaId } });
     if (!media) throw new NotFoundException({ code: 'NOT_FOUND', message: '미디어를 찾을 수 없음' });
-    if (media.ownerId !== userId) {
+    const isOwner = media.ownerId === userId;
+    if (!isOwner) {
       const trip = await this.resolveTripForMedia(media.id, media.tripItemId);
       // friends 는 아직 로직이 없어(P1) 소유자 외엔 private 과 동일하게 차단 — 'public' 만 명시 허용.
       if (!trip || trip.isDeleted || trip.visibility !== 'public') {
         throw new ForbiddenException({ code: 'FORBIDDEN', message: '권한 없음' });
       }
     }
+    const ttl = isOwner ? S3_PRESIGN_TTL_SECONDS : PUBLIC_S3_PRESIGN_TTL_SECONDS;
+    const cacheControl = isOwner ? PRIVATE_MEDIA_CACHE_CONTROL : PUBLIC_MEDIA_CACHE_CONTROL;
 
     const isReady = media.status === 'ready';
     const isImage = !!media.mime && mediaKind(media.mime) === 'image';
@@ -112,10 +127,10 @@ export class MediaService {
       status: media.status,
       mime: media.mime,
       durationSec: media.durationSec,
-      url: isReady ? await this.s3.presignGet(media.storageKey, S3_PRESIGN_TTL_SECONDS) : null,
-      thumbUrl: media.thumbKey ? await this.s3.presignGet(media.thumbKey, S3_PRESIGN_TTL_SECONDS) : null,
-      detailUrl: isReady && isImage ? await this.s3.presignGet(`${base}/detail.jpg`, S3_PRESIGN_TTL_SECONDS) : null,
-      listUrl: isReady && isImage ? await this.s3.presignGet(`${base}/list.jpg`, S3_PRESIGN_TTL_SECONDS) : null,
+      url: isReady ? await this.s3.presignGet(media.storageKey, ttl, cacheControl) : null,
+      thumbUrl: media.thumbKey ? await this.s3.presignGet(media.thumbKey, ttl, cacheControl) : null,
+      detailUrl: isReady && isImage ? await this.s3.presignGet(`${base}/detail.jpg`, ttl, cacheControl) : null,
+      listUrl: isReady && isImage ? await this.s3.presignGet(`${base}/list.jpg`, ttl, cacheControl) : null,
     };
   }
 
