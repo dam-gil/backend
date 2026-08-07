@@ -3,7 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { S3Service } from '../../integrations/s3/s3.service';
 import { MediaProcessor } from './media.processor';
 import { CreateUploadDto } from './dto/media.dto';
-import { MAGIC_BYTES, MAX_BYTES, MIME_EXT, mediaKind } from './media.constants';
+import { MAGIC_BYTES, MAX_BYTES, MIME_EXT, S3_PRESIGN_TTL_SECONDS, mediaKind } from './media.constants';
 
 const MAGIC_BYTES_TO_READ = 16;
 
@@ -89,11 +89,19 @@ export class MediaService {
    * 3) 상태/재생 URL 조회 — 버킷이 비공개라 presigned GET 으로 발급(TR-SRV-001).
    * 사진은 detail/list 파생 사이즈(TR-SRV-003)도 함께 내려줌 — storageKey(원본, 무변경) 기준으로
    * 파생 키를 다시 계산할 뿐 별도 DB 컬럼은 없음(processor 의 저장 규칙과 동일하게 맞춰야 함).
+   * TR-SRV-006: 소유자는 항상 허용. 비소유자는 이 미디어가 속한 Trip이 public && !isDeleted 일
+   * 때만 허용(공개 다이어리 열람) — 그 외(private/friends/삭제됨/어디에도 안 속함)는 403.
    */
   async get(userId: bigint, mediaId: bigint) {
     const media = await this.prisma.media.findUnique({ where: { id: mediaId } });
     if (!media) throw new NotFoundException({ code: 'NOT_FOUND', message: '미디어를 찾을 수 없음' });
-    if (media.ownerId !== userId) throw new ForbiddenException({ code: 'FORBIDDEN', message: '권한 없음' });
+    if (media.ownerId !== userId) {
+      const trip = await this.resolveTripForMedia(media.id, media.tripItemId);
+      // friends 는 아직 로직이 없어(P1) 소유자 외엔 private 과 동일하게 차단 — 'public' 만 명시 허용.
+      if (!trip || trip.isDeleted || trip.visibility !== 'public') {
+        throw new ForbiddenException({ code: 'FORBIDDEN', message: '권한 없음' });
+      }
+    }
 
     const isReady = media.status === 'ready';
     const isImage = !!media.mime && mediaKind(media.mime) === 'image';
@@ -104,10 +112,30 @@ export class MediaService {
       status: media.status,
       mime: media.mime,
       durationSec: media.durationSec,
-      url: isReady ? await this.s3.presignGet(media.storageKey) : null,
-      thumbUrl: media.thumbKey ? await this.s3.presignGet(media.thumbKey) : null,
-      detailUrl: isReady && isImage ? await this.s3.presignGet(`${base}/detail.jpg`) : null,
-      listUrl: isReady && isImage ? await this.s3.presignGet(`${base}/list.jpg`) : null,
+      url: isReady ? await this.s3.presignGet(media.storageKey, S3_PRESIGN_TTL_SECONDS) : null,
+      thumbUrl: media.thumbKey ? await this.s3.presignGet(media.thumbKey, S3_PRESIGN_TTL_SECONDS) : null,
+      detailUrl: isReady && isImage ? await this.s3.presignGet(`${base}/detail.jpg`, S3_PRESIGN_TTL_SECONDS) : null,
+      listUrl: isReady && isImage ? await this.s3.presignGet(`${base}/list.jpg`, S3_PRESIGN_TTL_SECONDS) : null,
     };
+  }
+
+  /**
+   * 미디어가 속한 Trip 조회(있으면) — 역참조 경로가 두 갈래라 둘 다 확인해야 함:
+   * ① tripItemId 로 연결된 일반 기록 미디어, ② setCover() 로 tripItemId 없이 바로 지정된 표지 미디어
+   * (Trip.coverMediaId). 하나만 확인하면 공개 다이어리의 표지(또는 반대로 일반 기록)가 정당한
+   * 비소유자에게도 403 나는 회귀가 생김.
+   */
+  private async resolveTripForMedia(mediaId: bigint, tripItemId: bigint | null) {
+    if (tripItemId != null) {
+      const item = await this.prisma.tripItem.findUnique({ where: { id: tripItemId }, select: { tripId: true } });
+      if (item) {
+        const trip = await this.prisma.trip.findUnique({
+          where: { id: item.tripId },
+          select: { visibility: true, isDeleted: true },
+        });
+        if (trip) return trip;
+      }
+    }
+    return this.prisma.trip.findFirst({ where: { coverMediaId: mediaId }, select: { visibility: true, isDeleted: true } });
   }
 }

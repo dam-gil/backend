@@ -15,6 +15,7 @@ import {
   UpdateTripDto,
 } from './dto/trip.dto';
 import { haversineKm } from '../recommend/course-router';
+import { S3_PRESIGN_TTL_SECONDS } from '../media/media.constants';
 
 // TR-BE-002 흡수(P2) — 여행기록 담당 상태머신 그대로: RECORDING→EDITING, EDITING→RECORDING|COMPLETED, COMPLETED→EDITING
 const ALLOWED_STATUS_TRANSITIONS: Record<TripStatus, TripStatus[]> = {
@@ -364,7 +365,9 @@ export class TripsService {
       ? await this.prisma.media.findMany({ where: { id: { in: coverMediaIds }, status: 'ready' }, select: { id: true, storageKey: true } })
       : [];
     const coverUrlById = new Map(
-      await Promise.all(coverMedia.map(async (m) => [m.id.toString(), await this.s3.presignGet(m.storageKey)] as const)),
+      await Promise.all(
+        coverMedia.map(async (m) => [m.id.toString(), await this.s3.presignGet(m.storageKey, S3_PRESIGN_TTL_SECONDS)] as const),
+      ),
     );
 
     return trips.map((t) => ({ ...t, coverUrl: t.coverMediaId != null ? (coverUrlById.get(t.coverMediaId.toString()) ?? null) : null }));
@@ -399,8 +402,8 @@ export class TripsService {
         return {
           ...i,
           mediaId: m ? m.id.toString() : null,
-          mediaUrl: m ? await this.s3.presignGet(m.storageKey) : null,
-          thumbUrl: m?.thumbKey ? await this.s3.presignGet(m.thumbKey) : null,
+          mediaUrl: m ? await this.s3.presignGet(m.storageKey, S3_PRESIGN_TTL_SECONDS) : null,
+          thumbUrl: m?.thumbKey ? await this.s3.presignGet(m.thumbKey, S3_PRESIGN_TTL_SECONDS) : null,
         };
       }),
     );
@@ -408,7 +411,7 @@ export class TripsService {
     let coverUrl: string | null = null;
     if (trip.coverMediaId != null) {
       const cover = await this.prisma.media.findFirst({ where: { id: trip.coverMediaId, status: 'ready' }, select: { storageKey: true } });
-      coverUrl = cover ? await this.s3.presignGet(cover.storageKey) : null;
+      coverUrl = cover ? await this.s3.presignGet(cover.storageKey, S3_PRESIGN_TTL_SECONDS) : null;
     }
 
     return { ...trip, items: itemsWithMedia, regionIds: regions.map((r) => r.regionId), coverUrl };
