@@ -79,24 +79,35 @@ export class MediaService {
 
     await this.prisma.media.update({ where: { id: mediaId }, data: { status: 'encoding' } });
 
-    // 로컬: 인라인 비동기 처리(Redis 없음). 운영: BullMQ 큐잉으로 교체(§11.7).
+    // 현재는 로컬·운영 모두 인라인 비동기 처리 — BullMQ 워커 전환(TR-BE-004)은 별도 후속 과제.
     void this.processor.process(mediaId);
 
     return { mediaId: mediaId.toString(), status: 'encoding' };
   }
 
-  /** 3) 상태/재생 URL 조회 — 버킷이 비공개라 presigned GET 으로 발급(TR-SRV-001). */
+  /**
+   * 3) 상태/재생 URL 조회 — 버킷이 비공개라 presigned GET 으로 발급(TR-SRV-001).
+   * 사진은 detail/list 파생 사이즈(TR-SRV-003)도 함께 내려줌 — storageKey(원본, 무변경) 기준으로
+   * 파생 키를 다시 계산할 뿐 별도 DB 컬럼은 없음(processor 의 저장 규칙과 동일하게 맞춰야 함).
+   */
   async get(userId: bigint, mediaId: bigint) {
     const media = await this.prisma.media.findUnique({ where: { id: mediaId } });
     if (!media) throw new NotFoundException({ code: 'NOT_FOUND', message: '미디어를 찾을 수 없음' });
     if (media.ownerId !== userId) throw new ForbiddenException({ code: 'FORBIDDEN', message: '권한 없음' });
+
+    const isReady = media.status === 'ready';
+    const isImage = !!media.mime && mediaKind(media.mime) === 'image';
+    const base = media.storageKey.replace(/\/original\.[^/]+$/, '');
+
     return {
       id: media.id.toString(),
       status: media.status,
       mime: media.mime,
       durationSec: media.durationSec,
-      url: media.status === 'ready' ? await this.s3.presignGet(media.storageKey) : null,
+      url: isReady ? await this.s3.presignGet(media.storageKey) : null,
       thumbUrl: media.thumbKey ? await this.s3.presignGet(media.thumbKey) : null,
+      detailUrl: isReady && isImage ? await this.s3.presignGet(`${base}/detail.jpg`) : null,
+      listUrl: isReady && isImage ? await this.s3.presignGet(`${base}/list.jpg`) : null,
     };
   }
 }
