@@ -18,19 +18,22 @@
 name: triplog-backend
 services:
   db:
-    # 2026-08-07 임시 롤백(2차): baosystems 이미지(arm64 네이티브 확인됨)로 fresh init까진 성공했으나
-    # pg_dump(원본 pg_dump 16.14 산출물)에 최신 \restrict/\unrestrict 메타커맨드가 들어있는데 이 이미지의
-    # psql(16.4)이 이를 인식 못 해 복원이 사실상 실패함(public 스키마에 앱 테이블이 안 생기고 postgis
-    # 확장 테이블만 존재) — 원인 조사 후 재시도 예정. 그때까지 검증된 postgres:16-alpine + 원본 볼륨
-    # (triplog-backend_pgdata, 무변경)으로 원복. baosystems 자체는 계속 최종 목표 이미지로 유효함.
-    image: postgres:16-alpine
+    # 2026-08-07: postgis/postgis:16-3.4(amd64 전용)에서 ghcr.io/baosystems/postgis(진짜 멀티아치)로
+    # 전환. 1차 시도(arm64 pull)는 성공, 하지만 plain-text pg_dump(원본 pg_dump 16.14 산출물)의
+    # \restrict/\unrestrict 메타커맨드를 이 이미지의 psql(16.4)이 인식 못 해 복원 실패 → **custom-format
+    # 덤프(pg_dump -Fc)+pg_restore로 전환**(psql 메타커맨드 자체가 안 쓰이는 바이너리 포맷이라 버전
+    # 스큐 무관) — 로컬에서 실데이터로 alpine→dump(-Fc)→baosystems 복원→migrate→trips:verify(58/59)
+    # end-to-end 리허설 통과 확인 후 재적용.
+    image: ghcr.io/baosystems/postgis:16-3.4
     restart: unless-stopped
     environment:
       POSTGRES_USER: triplog
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: triplog
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # pgdata_postgis — 원본 pgdata(alpine, en_US.utf8 musl 콜레이션) 재사용 안 함, fresh init 후
+      # pg_dump -Fc 논리복원. 원본 볼륨은 롤백용으로 그대로 보존.
+      - pgdata_postgis:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U triplog"]
       interval: 5s
@@ -76,4 +79,4 @@ services:
         condition: service_healthy
 
 volumes:
-  pgdata:
+  pgdata_postgis:
