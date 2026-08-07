@@ -18,7 +18,10 @@
 name: triplog-backend
 services:
   db:
-    image: postgis/postgis:16-3.4 # TR-DATA (여행기록) 위치매칭 흡수 — 로컬 dev와 동일 이미지로 정렬(P0)
+    # 2026-08-07 임시 롤백: postgis/postgis:16-3.4 로 전환 시도 중 이 태그가 arm64(t4g.small) 매니페스트를
+    # 못 찾고 amd64 가 당겨져서(exec format error) 컨테이너가 크래시 루프함 — 원인 조사 후 재시도 예정.
+    # 그때까지 실제로 검증된 이 이미지로 원복(원본 볼륨 triplog-backend_pgdata 도 무변경으로 그대로 사용).
+    image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: triplog
