@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgis/postgis:16-3.4 # TR-DATA(P0) PostGIS 마이그레이션/ST_DWithin 검증에 필요 — postgres:16-alpine/으론 CREATE EXTENSION postgis 실패(기존 이슈, TR 무관)
+        image: ghcr.io/baosystems/postgis:16-3.4 # TR-DATA(P0) PostGIS 마이그레이션/ST_DWithin 검증에 필요 — postgres:16-alpine/으론 CREATE EXTENSION postgis 실패(기존 이슈, TR 무관). postgis/postgis 는 amd64 전용이라 arm64(운영 EC2)에서 크래시(2026-08-07 실측) — 멀티아치라 로컬/운영과 동일 이미지로 통일
         env:
           POSTGRES_USER: triplog
           POSTGRES_PASSWORD: triplog
@@ -78,7 +78,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgis/postgis:16-3.4 # 위와 동일 — staging-verify도 같은 마이그레이션을 돌림
+        image: ghcr.io/baosystems/postgis:16-3.4 # 위와 동일 — staging-verify도 같은 마이그레이션을 돌림
         env:
           POSTGRES_USER: triplog
           POSTGRES_PASSWORD: triplog
@@ -149,7 +149,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgis/postgis:16-3.4 # 위와 동일 — heavy-verify도 같은 마이그레이션을 돌림(queue:verify 포함)
+        image: ghcr.io/baosystems/postgis:16-3.4 # 위와 동일 — heavy-verify도 같은 마이그레이션을 돌림(queue:verify 포함)
         env:
           POSTGRES_USER: triplog
           POSTGRES_PASSWORD: triplog

@@ -2,7 +2,13 @@
 # docker 미설치 시: postgres/redis/minio 를 개별 설치해도 됨(.env 접속정보만 맞추면 동일).
 services:
   postgres:
-    image: postgis/postgis:16-3.4      # PostGIS 포함 (좌표 반경 검색 대비)
+    # postgis/postgis:16-3.4(Docker Hub)는 amd64 전용 단일 아치 이미지 — arm64(Apple Silicon 로컬,
+    # EC2 t4g.small)에서 "exec format error"로 크래시함(2026-08-07 실측, prod ③ 1차 시도에서 발견).
+    # ghcr.io/baosystems/postgis 는 진짜 멀티아치(amd64+arm64) OCI 이미지 인덱스라 로컬/CI/운영
+    # 어디서든 같은 태그로 네이티브 아키텍처가 자동 선택됨 — 커스텀 Dockerfile 빌드 방식도 검토했으나
+    # GitHub Actions 의 `services:` 컨테이너가 커스텀 빌드를 지원 안 해서(사전빌드 이미지 pull만 가능)
+    # CI 일관성을 위해 이 멀티아치 이미지로 통일.
+    image: ghcr.io/baosystems/postgis:16-3.4
     environment:
       POSTGRES_USER: triplog
       POSTGRES_PASSWORD: triplog
