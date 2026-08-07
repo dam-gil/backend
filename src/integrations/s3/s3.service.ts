@@ -42,9 +42,18 @@ export class S3Service {
     });
   }
 
-  /** 비공개 버킷 조회용 presigned GET (TR-SRV-001 — publicUrl 은 공개 버킷 가정이라 대체). */
-  presignGet(key: string, expiresIn = 300): Promise<string> {
-    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), { expiresIn });
+  /**
+   * 비공개 버킷 조회용 presigned GET (TR-SRV-001 — publicUrl 은 공개 버킷 가정이라 대체).
+   * TR-SRV-005: cacheControl 을 넘기면 `ResponseCacheControl`로 서명에 실려 S3/minio가 응답에
+   * 그 Cache-Control 헤더를 그대로 실어줌 — 브라우저가 같은(정확히 동일한) URL을 다시 요청할 때만
+   * 캐시 히트(URL 자체가 발급마다 서명이 달라 회전하므로 효과는 그 재요청 창 안에서만 발생).
+   */
+  presignGet(key: string, expiresIn = 300, cacheControl?: string): Promise<string> {
+    return getSignedUrl(
+      this.client,
+      new GetObjectCommand({ Bucket: this.bucket, Key: key, ResponseCacheControl: cacheControl }),
+      { expiresIn },
+    );
   }
 
   async putObject(key: string, body: Buffer, contentType: string): Promise<void> {

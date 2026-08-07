@@ -31,6 +31,24 @@ export const MAX_BYTES: Record<MediaKind, number> = {
 export const S3_PRESIGN_TTL_SECONDS = 300;
 
 /**
+ * TR-SRV-005 — 공개 다이어리(visibility='public', !isDeleted) 미디어 전용 presign TTL. 이미 누구나
+ * 볼 수 있는 콘텐츠라 URL이 오래 살아도 006 관점의 유출이 아님 — 길게 둬서 같은 URL 재사용 창(=캐시
+ * 효과가 발생하는 유일한 구간)을 늘린다. 비공개 미디어(S3_PRESIGN_TTL_SECONDS)는 절대 이 값을 쓰지
+ * 않음 — 006 접근제어의 짧은 유출창 유지가 우선.
+ */
+export const PUBLIC_S3_PRESIGN_TTL_SECONDS = 3600;
+
+/**
+ * TR-SRV-005 — presigned GET 응답 Cache-Control. ready 상태 미디어의 storageKey/thumbKey 등은
+ * 그 시점 이후 다시 안 바뀌므로(불변) immutable 사용 가능. 비공개는 반드시 `private`(공유 캐시 금지
+ * — 006 접근제어 유지, 절대 `public`으로 안 나감), 공개는 `public`(이미 누구나 보는 콘텐츠라 CDN·
+ * 공유 캐시에 얹혀도 무해). max-age 는 각 TTL과 맞춤 — presign 자체가 만료된 뒤엔 캐시된 응답이
+ * 남아있어도 어차피 그 정확한 URL로 재요청할 일이 없어지므로 TTL보다 길게 둘 이유가 없다.
+ */
+export const PRIVATE_MEDIA_CACHE_CONTROL = `private, max-age=${S3_PRESIGN_TTL_SECONDS}, immutable`;
+export const PUBLIC_MEDIA_CACHE_CONTROL = `public, max-age=${PUBLIC_S3_PRESIGN_TTL_SECONDS}, immutable`;
+
+/**
  * TR-SRV-007 — 정리 스크립트(scripts/media-cleanup.ts)의 유예기간. `Media.orphanedAt` 이 이
  * 시간만큼 지나야 정리 대상이 됨 — 실수 detach·업로드 중단 등을 복구할 여지를 둔다.
  */
