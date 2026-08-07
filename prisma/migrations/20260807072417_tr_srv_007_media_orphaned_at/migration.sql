@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "media" ADD COLUMN     "orphanedAt" TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP;

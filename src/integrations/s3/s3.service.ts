@@ -6,6 +6,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
+  ListObjectVersionsCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -96,6 +97,43 @@ export class S3Service {
       }
       token = list.IsTruncated ? list.NextContinuationToken : undefined;
     } while (token);
+    return deleted;
+  }
+
+  /**
+   * prefix 아래 모든 객체의 **모든 버전 + delete marker**까지 영구 삭제(TR-SRV-007 — 계정삭제 purge 전용).
+   * 일반 `deletePrefix()`는 버킷에 버저닝이 켜져 있으면 delete marker만 남기고 실제 데이터는
+   * noncurrent 버전으로 보존됨(미디어 정리 스크립트의 "실수 삭제 복구" 목적엔 맞는 동작) — 하지만
+   * 계정삭제는 프라이버시 요구사항상 완전삭제여야 하므로, VersionId 를 명시해 진짜로 지운다.
+   * 버저닝이 꺼져있는 버킷/환경에서도 안전하게 동작(ListObjectVersions 는 버저닝 여부와 무관하게
+   * 항상 쓸 수 있고, 버저닝 없으면 VersionId="null" 하나만 옴 — 그대로 지워도 정상적인 완전삭제).
+   */
+  async deletePrefixAllVersions(prefix: string): Promise<number> {
+    let deleted = 0;
+    let keyMarker: string | undefined;
+    let versionIdMarker: string | undefined;
+    do {
+      const list = await this.client.send(
+        new ListObjectVersionsCommand({
+          Bucket: this.bucket,
+          Prefix: prefix,
+          KeyMarker: keyMarker,
+          VersionIdMarker: versionIdMarker,
+        }),
+      );
+      const objects = [...(list.Versions ?? []), ...(list.DeleteMarkers ?? [])].map((v) => ({
+        Key: v.Key!,
+        VersionId: v.VersionId,
+      }));
+      if (objects.length) {
+        await this.client.send(
+          new DeleteObjectsCommand({ Bucket: this.bucket, Delete: { Objects: objects, Quiet: true } }),
+        );
+        deleted += objects.length;
+      }
+      keyMarker = list.IsTruncated ? list.NextKeyMarker : undefined;
+      versionIdMarker = list.IsTruncated ? list.NextVersionIdMarker : undefined;
+    } while (keyMarker);
     return deleted;
   }
 }

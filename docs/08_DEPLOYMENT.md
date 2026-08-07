@@ -16,7 +16,7 @@
 | 키페어 | `triplog-key` (로컬 `~/.ssh/triplog-key.pem`, git 밖) |
 | 보안그룹 | `triplog-ec2-sg` — SSH(22) 관리자 IP만, HTTP(80)/HTTPS(443) 개방 |
 | S3 백업 버킷 | `triplog-backups-205474063205` (비공개, 버저닝, SSE-AES256, 라이프사이클 14일) |
-| S3 미디어 버킷 | `triplog-media-205474063205`(ap-northeast-2, TR-SRV-001, 2026-08-04) — Block Public Access 전부 ON, SSE-S3(AES256), 버저닝 없음 |
+| S3 미디어 버킷 | `triplog-media-205474063205`(ap-northeast-2, TR-SRV-001, 2026-08-04) — Block Public Access 전부 ON, SSE-S3(AES256). ⚠️ 버저닝 아직 미적용 — TR-SRV-007(미디어 정리·백업) 배포 시 버저닝 활성화 + noncurrent 버전 3일 lifecycle 규칙 필요(정리 스크립트가 지운 파일을 짧은 기간 복구 가능하게 하는 용도, 계정삭제 purge는 `deletePrefixAllVersions()`로 버저닝 여부와 무관하게 항상 완전삭제라 프라이버시엔 영향 없음) |
 | IAM | `triplog-ec2-backup-role` → 인스턴스 프로파일 `triplog-ec2-backup-profile`(EC2에 연결됨). inline policy 2개: `triplog-s3-backup-access`(백업 버킷 전용) + `triplog-s3-media-access`(미디어 버킷 전용, TR-SRV-001 신규 추가) — 각각 자기 버킷에만 `s3:ListBucket`/`PutObject`/`GetObject`/`DeleteObject`, 정적 액세스키 없음(전부 인스턴스 역할) |
 | 태그 | 전부 `Project=triplog` — 계정 내 다른 프로젝트(stockpia 등) 리소스와 분리 |
 
@@ -32,10 +32,15 @@ EC2 (~/triplog-backend/)
 ├─ docker-compose.prod.yml     # app + db(postgres:16-alpine) 2개만
 ├─ .env                        # 서버에만 존재, git 밖(시크릿)
 └─ scripts/deploy/
-   ├─ backup-postgres.sh       # 일일 백업(cron)
-   ├─ install-backup-cron.sh   # 백업 스크립트+cron 설치
-   └─ restore-postgres.sh      # 복원 리허설/실복구
+   ├─ backup-postgres.sh              # 일일 백업(cron)
+   ├─ install-backup-cron.sh          # 백업 스크립트+cron 설치
+   ├─ restore-postgres.sh             # 복원 리허설/실복구
+   └─ install-media-cleanup-cron.sh   # TR-SRV-007 — 미디어 정리(scripts/media-cleanup.ts) cron 설치
 ```
+
+**TR-SRV-007 배포 시 적용 필요** (코드는 머지돼도 아래 두 가지는 별도 인프라 작업):
+1. `triplog-media-205474063205` 버킷 버저닝 활성화 + noncurrent 버전 3일 후 만료되는 lifecycle 규칙 추가(§1 표 참고).
+2. `sudo ./scripts/deploy/install-media-cleanup-cron.sh` 로 정리 cron 등록(매일 04:00 KST, `backup-postgres.sh`의 03:00 KST 다음 시간대).
 
 - `db` 컨테이너는 named volume(`triplog-backend_pgdata`)로 영속화, 외부 미노출(호스트 포트 매핑 없음).
 - `app` 컨테이너는 `127.0.0.1:3100`에만 바인딩 — 외부에서 3100 직접 접근 불가, Caddy가 80/443에서 리버스 프록시.

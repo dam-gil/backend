@@ -51,9 +51,12 @@ export class AccountService {
     ]);
 
     // S3 미디어 하드삭제 (트랜잭션 밖 — 외부 I/O). 실패해도 DB purge 는 진행.
+    // TR-SRV-007 — 버킷 버저닝(정리 스크립트의 복구용) 켜져 있어도 탈퇴 유저 데이터는 노출 버전이
+    // 아니라 전 버전+delete marker까지 영구 삭제해야 프라이버시 요구사항 충족(deletePrefix 는 버저닝
+    // 환경에서 delete marker만 남겨 noncurrent 버전으로 복구 가능한 상태를 만들어버림).
     let s3Deleted = 0;
     try {
-      s3Deleted = await this.s3.deletePrefix(`media/${userId}/`);
+      s3Deleted = await this.s3.deletePrefixAllVersions(`media/${userId}/`);
     } catch (e) {
       this.logger.error(`S3 미디어 삭제 실패(계속 진행): ${(e as Error).message}`);
     }
