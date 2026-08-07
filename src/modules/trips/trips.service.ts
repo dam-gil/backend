@@ -224,7 +224,8 @@ export class TripsService {
           },
         });
         if (mediaId != null) {
-          await tx.media.update({ where: { id: mediaId }, data: { tripItemId: created.id } });
+          // TR-SRV-007 — 실제 연결되는 순간 정리 대상 후보에서 해제(orphanedAt: null)
+          await tx.media.update({ where: { id: mediaId }, data: { tripItemId: created.id, orphanedAt: null } });
         }
         return created;
       });
@@ -277,8 +278,9 @@ export class TripsService {
     }
     const item = await this.prisma.tripItem.findFirst({ where: { id: itemId, tripId } });
     if (!item) throw new NotFoundException({ code: 'NOT_FOUND', message: '기록을 찾을 수 없음' });
+    // TR-SRV-007 — detach 되는 미디어는 이 시점부터 정리 유예기간 카운트 시작(orphanedAt: now())
     await this.prisma.$transaction([
-      this.prisma.media.updateMany({ where: { tripItemId: itemId }, data: { tripItemId: null } }),
+      this.prisma.media.updateMany({ where: { tripItemId: itemId }, data: { tripItemId: null, orphanedAt: new Date() } }),
       this.prisma.tripItemDecoration.deleteMany({ where: { tripItemId: itemId } }),
       this.prisma.tripItem.delete({ where: { id: itemId } }),
     ]);
@@ -291,7 +293,7 @@ export class TripsService {
    * 미디어 연결 검증은 addItem()의 mediaId 검증과 동일 규칙(소유권 + ready 상태).
    */
   async setCover(userId: bigint, tripId: bigint, dto: SetTripCoverDto) {
-    await this.ownedTrip(userId, tripId);
+    const trip = await this.ownedTrip(userId, tripId);
 
     let coverMediaId: bigint | undefined;
     if (dto.coverMediaId != null) {
@@ -304,13 +306,28 @@ export class TripsService {
       coverMediaId = media.id;
     }
 
-    return this.prisma.trip.update({
-      where: { id: tripId },
-      data: {
-        ...(coverMediaId != null ? { coverMediaId } : {}),
-        ...(dto.titleFont !== undefined ? { coverTitleFont: dto.titleFont } : {}),
-        ...(dto.stickerLayout !== undefined ? { coverStickerLayout: dto.stickerLayout as Prisma.InputJsonValue } : {}),
-      },
+    // TR-SRV-007 — 새 표지는 정리 후보에서 해제, 밀려나는 이전 표지는 이 시점부터 유예기간 시작
+    // (tripItemId 로 어딘가 붙어있진 않은지 방어적으로 확인 — 정상 흐름에선 표지 미디어는 tripItemId
+    // 가 없지만, 혹시라도 있으면 그쪽 참조가 우선이라 orphanedAt 을 건드리지 않는다).
+    const previousCoverMediaId = trip.coverMediaId;
+    return this.prisma.$transaction(async (tx) => {
+      if (coverMediaId != null) {
+        await tx.media.update({ where: { id: coverMediaId }, data: { orphanedAt: null } });
+      }
+      if (previousCoverMediaId != null && previousCoverMediaId !== coverMediaId) {
+        await tx.media.updateMany({
+          where: { id: previousCoverMediaId, tripItemId: null },
+          data: { orphanedAt: new Date() },
+        });
+      }
+      return tx.trip.update({
+        where: { id: tripId },
+        data: {
+          ...(coverMediaId != null ? { coverMediaId } : {}),
+          ...(dto.titleFont !== undefined ? { coverTitleFont: dto.titleFont } : {}),
+          ...(dto.stickerLayout !== undefined ? { coverStickerLayout: dto.stickerLayout as Prisma.InputJsonValue } : {}),
+        },
+      });
     });
   }
 

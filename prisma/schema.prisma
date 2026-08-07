@@ -224,6 +224,13 @@ model Media {
   status      MediaStatus @default(pending)
   createdAt   DateTime    @default(now())
 
+  // TR-SRV-007 흡수(additive) — "지금 아무 데도 안 붙어있게 된 시점"의 타임스탬프. 생성 시 기본
+  // now()(아직 어디에도 안 붙었으니 후보), addItem()/setCover() 로 실제 연결되는 순간 null 로 해제,
+  // removeItem() detach·setCover() 로 밀려난 이전 표지 시점에 다시 now() 로 세팅. 정리 스크립트가
+  // 이 값 기준으로 유예기간을 재므로(createdAt 기준이면 "오래전 업로드해서 몇 달 잘 쓰던 미디어가
+  // 어제 막 detach된" 경우에도 유예 없이 바로 삭제 대상이 되는 안전 구멍이 생김 — 그래서 별도 컬럼).
+  orphanedAt DateTime? @default(now())
+
   @@map("media")
 }
 

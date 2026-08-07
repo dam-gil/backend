@@ -31,6 +31,14 @@ export const MAX_BYTES: Record<MediaKind, number> = {
 export const S3_PRESIGN_TTL_SECONDS = 300;
 
 /**
+ * TR-SRV-007 — 정리 스크립트(scripts/media-cleanup.ts)의 유예기간. `Media.orphanedAt` 이 이
+ * 시간만큼 지나야 정리 대상이 됨 — 실수 detach·업로드 중단 등을 복구할 여지를 둔다.
+ */
+export const PENDING_GRACE_HOURS = 24; // status pending/encoding — 업로드 후 complete() 안 하고 방치
+export const ORPHAN_GRACE_DAYS = 7; // status ready/failed — 어디에도 안 붙어있게 된 지 오래된 것
+export const TRIP_DELETED_GRACE_DAYS = 30; // 소프트삭제된 다이어리 소속 미디어(트립 자체는 안 지움, 미디어만)
+
+/**
  * 실제 업로드된 바이트의 매직넘버 검사 — Content-Type 헤더는 클라이언트가 자유롭게 주장할 수
  * 있는 값이라(presigned PUT은 Content-Type을 서명 대상에 안 넣음), 헤더만 믿으면 확장자를 속인
  * 실행파일 등을 못 거른다. 파일 앞부분 시그니처로 실제 포맷을 이중 확인한다.

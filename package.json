@@ -28,7 +28,8 @@
     "engine:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-optimization-engine.ts",
     "queue:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-async-queue.ts",
     "trips:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-trip-p2.ts",
-    "env:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-env-profiles.ts"
+    "env:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-env-profiles.ts",
+    "media:cleanup": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/media-cleanup.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",
