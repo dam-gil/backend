@@ -25,15 +25,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: triplog
     volumes:
-      # 2026-08-07 postgres:16-alpine(musl) → postgis/postgis:16-3.4(glibc) 전환 시 볼륨 키를
-      # pgdata → pgdata_postgis 로 새로 만듦(같은 이름 재사용 안 함) — 기존 alpine 클러스터가
-      # en_US.utf8 콜레이션으로 initdb 돼 있었는데, musl과 glibc는 같은 로케일 이름이어도 실제
-      # 정렬 규칙이 달라서 볼륨을 그대로 재사용(이미지만 교체)하면 텍스트 컬럼 인덱스가 재색인
-      # 전까지 옛 정렬 기준으로 남아 조회가 틀릴 위험이 있음. 새 볼륨에 postgis 이미지로 fresh
-      # initdb + pg_dump 논리복원(en_US.utf8을 glibc 기준으로 다시 생성)으로 전환 — 이렇게 하면
-      # 인덱스가 처음부터 올바른 콜레이션으로 만들어짐. 옛 볼륨(triplog-backend_pgdata)은 롤백용으로
-      # 그대로 보존(비우거나 지우지 않음), 필요해지면 volumes 키를 pgdata 로 되돌리면 즉시 복귀.
-      - pgdata_postgis:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U triplog"]
       interval: 5s
@@ -79,4 +71,4 @@ services:
         condition: service_healthy
 
 volumes:
-  pgdata_postgis:
+  pgdata:
