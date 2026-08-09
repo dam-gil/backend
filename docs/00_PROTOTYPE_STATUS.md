@@ -1,6 +1,6 @@
-# Triplog 프로토타입 — 현재 상황
+# Damgil 프로토타입 — 현재 상황
 
-> 작성 기준일: 2026-07-05 · 대상: `triplog/prototype/`
+> 작성 기준일: 2026-07-05 · 대상: `damgil/prototype/`
 > 한 줄 요약: **핵심 루프(검색→상세→축제/코스)가 실데이터로 동작하는 실행형 프로토타입이 완성·검증됨.** 지도·기록·추천은 미구현(다음 단계).
 
 ---
@@ -77,7 +77,7 @@ prototype/
 ## 5. 실행 방법
 
 ```bash
-cd /Users/westhnu/tourist/triplog/prototype
+cd /Users/westhnu/tourist/damgil/prototype
 node server.js              # 기본 http://localhost:8088
 # 포트 바꾸려면: PORT=9000 node server.js
 ```

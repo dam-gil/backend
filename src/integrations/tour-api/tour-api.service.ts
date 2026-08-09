@@ -5,7 +5,7 @@ import { RetryableError, withRetry } from '../../common/resilience/retry';
 import { ExternalApiStatsService } from '../../common/external-stats/external-api-stats.service';
 
 const BASE = 'https://apis.data.go.kr/B551011/KorService2';
-const COMMON = { MobileOS: 'ETC', MobileApp: 'Triplog', _type: 'json' };
+const COMMON = { MobileOS: 'ETC', MobileApp: 'Damgil', _type: 'json' };
 const TIMEOUT_MS = 5000; // AI-SRV-012 — 8s→5s(재시도 예산 확보)
 
 /** 외부 관광 API 오류 (클라이언트로 원문이 새지 않게 내부 예외로 변환) */

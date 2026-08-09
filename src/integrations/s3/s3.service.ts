@@ -23,7 +23,7 @@ export class S3Service {
 
   constructor(config: ConfigService) {
     const endpoint = config.get<string>('S3_ENDPOINT');
-    this.bucket = config.get<string>('S3_BUCKET') ?? 'triplog-media';
+    this.bucket = config.get<string>('S3_BUCKET') ?? 'damgil-media';
     const accessKeyId = config.get<string>('S3_ACCESS_KEY');
     const secretAccessKey = config.get<string>('S3_SECRET_KEY');
     this.client = new S3Client({

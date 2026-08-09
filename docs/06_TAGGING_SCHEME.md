@@ -1,4 +1,4 @@
-# Triplog — 다축(Multi-axis) 장소 태깅 & 추천 매핑
+# Damgil — 다축(Multi-axis) 장소 태깅 & 추천 매핑
 
 > 기준일: 2026-07-12 · 근거: TourAPI `categoryCode2`·`areaBasedList2`·`detailIntro2` 전국 실측
 > 목적: 관광지를 **여러 축(테마·환경·동행·시간·계절·비용·접근...)으로 태깅**해, B8 추천이 다차원 점수를 매길 수 있게 한다.

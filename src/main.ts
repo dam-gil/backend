@@ -57,6 +57,6 @@ async function bootstrap() {
 
   const port = Number(config.get('PORT')) || 3000;
   await app.listen(port);
-  new Logger('Bootstrap').log(`Triplog API up on http://localhost:${port} [APP_ENV=${appEnv}]  (health: /health · docs: /docs)`);
+  new Logger('Bootstrap').log(`Damgil API up on http://localhost:${port} [APP_ENV=${appEnv}]  (health: /health · docs: /docs)`);
 }
 bootstrap();

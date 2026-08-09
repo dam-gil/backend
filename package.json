@@ -1,7 +1,7 @@
 {
-  "name": "triplog-backend",
+  "name": "damgil-backend",
   "version": "0.1.0",
-  "description": "Triplog 백엔드 (NestJS)",
+  "description": "Damgil 백엔드 (NestJS)",
   "private": true,
   "scripts": {
     "build": "nest build",

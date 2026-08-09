@@ -1,4 +1,4 @@
-# Triplog — 실행 투두 (순서대로 해결용)
+# Damgil — 실행 투두 (순서대로 해결용)
 
 > 위에서 아래로 진행. 각 항목은 **완료 조건**을 만족하면 `[x]` 체크.
 > 근거: 제품 기획([planning/](./planning/)) · 결정 로그([planning/00_OVERVIEW §8](./planning/00_OVERVIEW.md)) · 백엔드 설계([04_BACKEND_DESIGN](./04_BACKEND_DESIGN.md)) · API 현황([01_API_STATUS](./01_API_STATUS.md))

@@ -1,4 +1,4 @@
-# Triplog — 데이터/API 현황 문서
+# Damgil — 데이터/API 현황 문서
 
 > 작성 기준일: 2026-07-05 · 검증 방식: 실제 호출(`test_apis.sh` + 추가 curl)
 > 인증키: `.env`의 `accesskey` (공공데이터포털 data.go.kr 공통 일반 인증키)
@@ -22,7 +22,7 @@
 ## 2. TourAPI 4.0 (KorService2) — 실측 결과
 
 **Base URL:** `https://apis.data.go.kr/B551011/KorService2`
-**공통 파라미터:** `serviceKey`, `MobileOS=ETC`, `MobileApp=Triplog`, `_type=json`
+**공통 파라미터:** `serviceKey`, `MobileOS=ETC`, `MobileApp=Damgil`, `_type=json`
 
 | # | 오퍼레이션 | 용도(기획 매핑) | 실측 | 대표 응답 필드 |
 | --- | --- | --- | --- | --- |
@@ -94,7 +94,7 @@ searchFestival2(2026) → totalCount:481, 예: "가족의 달 어린이 축제"
 
 ## 5. 다국어/오디오 자산 (기존 프로젝트 연계)
 
-경주 파일럿(`gyeongju-audio-walk`)에서 확보된 자산 — Triplog로 흡수 가능:
+경주 파일럿(`gyeongju-audio-walk`)에서 확보된 자산 — Damgil로 흡수 가능:
 - Odii TourAPI(`/B551011/Odii`)로 경주 유적 39개 × 4개 언어(ko/en/jp/cn2) 메타 확보 (`gyeongju-data.json`)
 - 위치기반 스토리·오디오(MP3) URL 확인 (반경 300m 감지 권장)
 - 상세는 상위 프로젝트 `PROGRESS.md` 참조

@@ -36,7 +36,7 @@ export class MediaProcessor {
     const media = await this.prisma.media.findUnique({ where: { id: mediaId } });
     if (!media) return;
 
-    const dir = await mkdtemp(join(tmpdir(), 'triplog-media-'));
+    const dir = await mkdtemp(join(tmpdir(), 'damgil-media-'));
     try {
       const buf = await this.s3.getObjectBuffer(media.storageKey);
       const inPath = join(dir, 'in');

@@ -1,4 +1,4 @@
-# Triplog — 백엔드 설계 문서 (NestJS)
+# Damgil — 백엔드 설계 문서 (NestJS)
 
 > 대상: 서버/백엔드 담당 · 스택: **Node.js + NestJS + Prisma + PostgreSQL/PostGIS**
 > 근거: 제품 기획([planning/](./planning/)) · 데이터 검증([01_API_STATUS](./01_API_STATUS.md)) · 실현성([02_FEASIBILITY](./02_FEASIBILITY.md)) · 결정 로그([planning/00_OVERVIEW §8](./planning/00_OVERVIEW.md))
