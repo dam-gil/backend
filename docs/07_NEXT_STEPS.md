@@ -1,4 +1,4 @@
-# Triplog — 내 다음 작업 + Swagger 사용법
+# Damgil — 내 다음 작업 + Swagger 사용법
 
 > 기준일: 2026-07-29(B1~B9) · 대상: 담당자(개발/기획) 본인용
 > 현재: 백엔드 **B1~B9 완료**(B8은 블랭크 유저 반영까지·B9는 5케이스 실측검증+`POST /courses` API 노출+카카오 카페·맛집 레인까지 완료) + **AWS EC2 배포 완료**(2026-07-28, [08_DEPLOYMENT.md](./08_DEPLOYMENT.md)) + **카카오 Local·로그인 연동 완료**(2026-07-29) + **HTTPS·로깅/관측·계정삭제 purge 완전화 완료**(2026-07-31, COM-SRV-001~005). GitHub `dam-gil/backend`, 공용 Swagger `https://dam-gil.duckdns.org/docs`(직접 IP `http://43.201.230.238/docs`도 병행).
@@ -56,7 +56,7 @@ Swagger UI = **API 문서 + 실행 콘솔**. 코드 몰라도 브라우저에서
 
 ### C-1. 서버 켜기 (안 떠 있으면)
 ```bash
-cd triplog/backend
+cd damgil/backend
 node scripts/dev-db.mjs &   # :5432 DB
 node scripts/dev-s3.mjs &   # :9000 S3(미디어용)
 npm run start:dev           # :3100

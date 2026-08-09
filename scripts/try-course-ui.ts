@@ -26,7 +26,7 @@ const prisma = new PrismaClient({ datasourceUrl: `${process.env.DATABASE_URL}&pg
 
 async function callTour(op: string, params: Record<string, string | number | undefined>) {
   if (!KEY) throw new Error('.env 에 TOUR_API_KEY 가 없음');
-  const qs = new URLSearchParams({ serviceKey: KEY, MobileOS: 'ETC', MobileApp: 'Triplog', _type: 'json' });
+  const qs = new URLSearchParams({ serviceKey: KEY, MobileOS: 'ETC', MobileApp: 'Damgil', _type: 'json' });
   for (const [k, v] of Object.entries(params)) if (v != null && v !== '') qs.set(k, String(v));
   const res = await fetch(`${TOUR_BASE}/${op}?${qs.toString()}`, { signal: AbortSignal.timeout(20000) });
   const json = JSON.parse(await res.text());

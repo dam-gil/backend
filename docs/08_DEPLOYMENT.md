@@ -1,4 +1,4 @@
-# Triplog 백엔드 배포 (AWS EC2 단일 인스턴스)
+# Damgil 백엔드 배포 (AWS EC2 단일 인스턴스)
 
 > 기준일: 2026-08-04(TR-SRV-001 미디어 S3 반영) · 대상: `triplog/backend/` 배포 전반
 > 방식: **AWS EC2 1대에 앱+PostgreSQL+Redis 를 Docker Compose로.** 관리형 RDS/ElastiCache 안 씀(최소요금).
