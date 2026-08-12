@@ -10,12 +10,19 @@ import {
   ConfirmItemLocationDto,
   CreateTripDto,
   ListPublicTripsQueryDto,
+  ListTripsQueryDto,
+  PublishTripDto,
   SetItemDecorationDto,
   SetTripCoverDto,
   UpdateTripDto,
 } from './dto/trip.dto';
 import { haversineKm } from '../recommend/course-router';
-import { PUBLIC_MEDIA_CACHE_CONTROL, PUBLIC_S3_PRESIGN_TTL_SECONDS } from '../media/media.constants';
+import { PRIVATE_MEDIA_CACHE_CONTROL, PUBLIC_MEDIA_CACHE_CONTROL, PUBLIC_S3_PRESIGN_TTL_SECONDS, S3_PRESIGN_TTL_SECONDS } from '../media/media.constants';
+import { SIDO_SEED } from '../regions/region-seed-data';
+
+// MP-BE-003 흡수(P2) — Trip.areaCode(TourAPI 시도 코드) → 시도명. TripRegion/Region(canonical, AI-DATA-001
+// 장소·코스추천 태깅용)과는 다른 목적이라 재사용 안 함(대부분 미시딩 상태이기도 함).
+const SIDO_NAME_BY_AREA_CODE = new Map(SIDO_SEED.map((s) => [s.areaCode, s.name]));
 
 // TR-BE-002 흡수(P2) — 여행기록 담당 상태머신 그대로: RECORDING→EDITING, EDITING→RECORDING|COMPLETED, COMPLETED→EDITING
 const ALLOWED_STATUS_TRANSITIONS: Record<TripStatus, TripStatus[]> = {
@@ -94,15 +101,125 @@ export class TripsService {
     return this.prisma.trip.update({ where: { id: tripId }, data: { status: dto.status } });
   }
 
+  /**
+   * MP-BE-013/014 흡수(P2) — 원자적 게시. PUT visibility + PATCH status 2번 호출로 나뉘어 있던 걸
+   * 하나로 합치고(호출 사이 크래시로 반쪽 상태가 남는 준-버그 제거), 게시 전 참조 미디어 정합성(013)을
+   * 검증해 실패하면 이 시점까지 쓰기가 전혀 없어 자연히 무변경 — $transaction 은 방어적 원자성 보장용.
+   * 검증 대상 media_id: coverMediaId(있으면) · TripItem에 연결된 media(있으면) ·
+   * DiaryEditorState.editorState의 IMAGE 객체가 참조하는 mediaId(있으면, 본인 소유인지도 확인).
+   * 기록/꾸미기가 media 없이 텍스트만 있어도(§ 필수조건 아님) 통과 — 참조된 것만 ready 확인.
+   */
+  async publish(userId: bigint, tripId: bigint, dto: PublishTripDto) {
+    const trip = await this.ownedTrip(userId, tripId);
+    if (!ALLOWED_STATUS_TRANSITIONS[trip.status].includes('completed')) {
+      throw new ConflictException({
+        code: 'INVALID_STATUS_TRANSITION',
+        message: `${trip.status} 상태에서 completed(으)로 변경할 수 없습니다.`,
+      });
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const issues: { type: string; mediaId: string; context: string }[] = [];
+
+      if (trip.coverMediaId != null) {
+        const cover = await tx.media.findUnique({ where: { id: trip.coverMediaId }, select: { status: true } });
+        if (!cover || cover.status !== 'ready') {
+          issues.push({ type: 'MEDIA_NOT_READY', mediaId: trip.coverMediaId.toString(), context: 'cover' });
+        }
+      }
+
+      const items = await tx.tripItem.findMany({ where: { tripId, isExcluded: false }, select: { id: true } });
+      const itemIds = items.map((i) => i.id);
+      if (itemIds.length) {
+        const itemMedia = await tx.media.findMany({ where: { tripItemId: { in: itemIds } }, select: { id: true, status: true } });
+        for (const m of itemMedia) {
+          if (m.status !== 'ready') issues.push({ type: 'MEDIA_NOT_READY', mediaId: m.id.toString(), context: 'item' });
+        }
+      }
+
+      const editorStates = await tx.diaryEditorState.findMany({ where: { tripId }, select: { editorState: true } });
+      const referencedMediaIds = new Set<string>();
+      for (const es of editorStates) {
+        const objects = (es.editorState as { objects?: { objectType?: string; mediaId?: string }[] } | null)?.objects ?? [];
+        for (const obj of objects) {
+          if (obj?.objectType === 'IMAGE' && obj?.mediaId) referencedMediaIds.add(String(obj.mediaId));
+        }
+      }
+      if (referencedMediaIds.size) {
+        const refMedia = await tx.media.findMany({
+          where: { id: { in: [...referencedMediaIds].map((id) => BigInt(id)) } },
+          select: { id: true, ownerId: true, status: true },
+        });
+        for (const idStr of referencedMediaIds) {
+          const m = refMedia.find((x) => x.id.toString() === idStr);
+          if (!m) issues.push({ type: 'MEDIA_NOT_FOUND', mediaId: idStr, context: 'editorState' });
+          else if (m.ownerId !== userId) issues.push({ type: 'MEDIA_NOT_OWNED', mediaId: idStr, context: 'editorState' });
+          else if (m.status !== 'ready') issues.push({ type: 'MEDIA_NOT_READY', mediaId: idStr, context: 'editorState' });
+        }
+      }
+
+      if (issues.length) {
+        throw new ConflictException({ code: 'PUBLISH_VALIDATION_FAILED', message: '게시 전 검증 실패', detail: { issues } });
+      }
+
+      return tx.trip.update({
+        where: { id: tripId },
+        data: {
+          status: 'completed',
+          visibility: dto.visibility,
+          publishedAt: dto.visibility === 'public' ? new Date() : null, // 기존 update() 의 public/private 관례 그대로
+        },
+      });
+    });
+  }
+
   /** 여행 END */
   async end(userId: bigint, tripId: bigint) {
     await this.ownedTrip(userId, tripId);
     return this.prisma.trip.update({ where: { id: tripId }, data: { endedAt: new Date() } });
   }
 
-  /** 내 여행 목록 (최근 시작순, 삭제된 여행 제외) */
-  list(userId: bigint) {
-    return this.prisma.trip.findMany({ where: { userId, isDeleted: false }, orderBy: { startedAt: 'desc' } });
+  /**
+   * MP-BE-003 흡수(P2) — 내 다이어리 목록. editStatus 필터(DRAFT|COMPLETED, P1과 동일 매핑),
+   * 정렬(updated=Trip.updatedAt 기본 | created=createdAt), page/pageSize 페이지네이션.
+   * 대표이미지는 목록용 썸네일(thumbKey, 원본 아님)만 006 규칙대로 비공개 TTL/Cache-Control로 presign.
+   */
+  async list(userId: bigint, query: ListTripsQueryDto) {
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 20;
+    const where: Prisma.TripWhereInput = {
+      userId,
+      isDeleted: false,
+      ...(query.editStatus === 'DRAFT' ? { status: { in: ['recording', 'editing'] } } : {}),
+      ...(query.editStatus === 'COMPLETED' ? { status: 'completed' } : {}),
+    };
+    const orderBy: Prisma.TripOrderByWithRelationInput = query.sort === 'created' ? { createdAt: 'desc' } : { updatedAt: 'desc' };
+
+    const [trips, total] = await Promise.all([
+      this.prisma.trip.findMany({ where, orderBy, skip: (page - 1) * pageSize, take: pageSize }),
+      this.prisma.trip.count({ where }),
+    ]);
+
+    const coverMediaIds = trips.map((t) => t.coverMediaId).filter((id): id is bigint => id != null);
+    const coverMedia = coverMediaIds.length
+      ? await this.prisma.media.findMany({ where: { id: { in: coverMediaIds }, status: 'ready' }, select: { id: true, thumbKey: true } })
+      : [];
+    const coverThumbById = new Map(
+      await Promise.all(
+        coverMedia
+          .filter((m): m is typeof m & { thumbKey: string } => !!m.thumbKey)
+          .map(async (m) => [m.id.toString(), await this.s3.presignGet(m.thumbKey, S3_PRESIGN_TTL_SECONDS, PRIVATE_MEDIA_CACHE_CONTROL)] as const),
+      ),
+    );
+
+    const items = trips.map((t) => ({
+      ...t,
+      regionName: t.areaCode != null ? (SIDO_NAME_BY_AREA_CODE.get(t.areaCode) ?? null) : null,
+      coverThumbUrl: t.coverMediaId != null ? (coverThumbById.get(t.coverMediaId.toString()) ?? null) : null,
+      editStatus: t.status === 'completed' ? 'COMPLETED' : 'DRAFT',
+    }));
+
+    return { items, total, hasNext: page * pageSize < total };
   }
 
   /**

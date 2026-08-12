@@ -42,6 +42,8 @@ export class DiaryEditorStateService {
    * CAS로 방어(사전 비교는 빠른실패용, 실제 방어는 이 count===0 체크) — 두 요청이 동시에 같은
    * revision을 읽어도 DB 레벨에서 한쪽만 성공하고 나머지는 count=0으로 걸러져 409.
    * completed 다이어리는 트립 상태만 검사(§4) — completed→editing 재전환되면 자동으로 다시 저장 가능.
+   * MP-BE-003 흡수(P2) — 같은 트랜잭션 안에서 Trip.updatedAt도 touch(최근수정순 반영). Trip 자체
+   * 필드는 안 바뀌지만 @updatedAt은 update() 호출 자체로 갱신됨(data:{} 로도 충분).
    */
   async autosave(userId: bigint, tripId: bigint, dto: AutosaveEditorStateDto) {
     const trip = await this.ownedTrip(userId, tripId);
@@ -50,44 +52,50 @@ export class DiaryEditorStateService {
     }
     const dayNumber = dto.dayNumber;
 
-    const existing = await this.prisma.diaryEditorState.findUnique({
-      where: { tripId_dayNumber: { tripId, dayNumber } },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.diaryEditorState.findUnique({
+        where: { tripId_dayNumber: { tripId, dayNumber } },
+      });
 
-    if (!existing) {
-      if (dto.revision !== 0) {
-        throw new ConflictException({ code: 'EDITOR_STATE_CONFLICT', message: '아직 저장된 적 없는 상태(revision은 0이어야 함)', detail: { serverRevision: 0 } });
+      let result: { dayNumber: number; revision: number; updatedAt: Date };
+
+      if (!existing) {
+        if (dto.revision !== 0) {
+          throw new ConflictException({ code: 'EDITOR_STATE_CONFLICT', message: '아직 저장된 적 없는 상태(revision은 0이어야 함)', detail: { serverRevision: 0 } });
+        }
+        result = await tx.diaryEditorState.create({
+          data: { tripId, dayNumber, editorState: dto.editorState as object, revision: 1 },
+        });
+      } else {
+        if (dto.revision !== existing.revision) {
+          throw new ConflictException({
+            code: 'EDITOR_STATE_CONFLICT',
+            message: '다른 세션에서 먼저 저장됨',
+            detail: { serverRevision: existing.revision },
+          });
+        }
+
+        const casResult = await tx.diaryEditorState.updateMany({
+          where: { id: existing.id, revision: existing.revision }, // 원자적 CAS — WHERE 절에 revision 포함
+          data: { editorState: dto.editorState as object, revision: { increment: 1 } },
+        });
+
+        if (casResult.count === 0) {
+          // 그 사이 다른 요청이 먼저 커밋됨 — 진짜 최신 revision 재조회해서 반환(MP-BE-017)
+          const latest = await tx.diaryEditorState.findUniqueOrThrow({ where: { id: existing.id } });
+          throw new ConflictException({
+            code: 'EDITOR_STATE_CONFLICT',
+            message: '다른 세션에서 먼저 저장됨',
+            detail: { serverRevision: latest.revision },
+          });
+        }
+
+        result = await tx.diaryEditorState.findUniqueOrThrow({ where: { id: existing.id } });
       }
-      const created = await this.prisma.diaryEditorState.create({
-        data: { tripId, dayNumber, editorState: dto.editorState as object, revision: 1 },
-      });
-      return { dayNumber: created.dayNumber, revision: created.revision, updatedAt: created.updatedAt };
-    }
 
-    if (dto.revision !== existing.revision) {
-      throw new ConflictException({
-        code: 'EDITOR_STATE_CONFLICT',
-        message: '다른 세션에서 먼저 저장됨',
-        detail: { serverRevision: existing.revision },
-      });
-    }
+      await tx.trip.update({ where: { id: tripId }, data: {} }); // MP-BE-003 — 최근수정순 touch
 
-    const result = await this.prisma.diaryEditorState.updateMany({
-      where: { id: existing.id, revision: existing.revision }, // 원자적 CAS — WHERE 절에 revision 포함
-      data: { editorState: dto.editorState as object, revision: { increment: 1 } },
+      return { dayNumber: result.dayNumber, revision: result.revision, updatedAt: result.updatedAt };
     });
-
-    if (result.count === 0) {
-      // 그 사이 다른 요청이 먼저 커밋됨 — 진짜 최신 revision 재조회해서 반환(MP-BE-017)
-      const latest = await this.prisma.diaryEditorState.findUniqueOrThrow({ where: { id: existing.id } });
-      throw new ConflictException({
-        code: 'EDITOR_STATE_CONFLICT',
-        message: '다른 세션에서 먼저 저장됨',
-        detail: { serverRevision: latest.revision },
-      });
-    }
-
-    const updated = await this.prisma.diaryEditorState.findUniqueOrThrow({ where: { id: existing.id } });
-    return { dayNumber: updated.dayNumber, revision: updated.revision, updatedAt: updated.updatedAt };
   }
 }
