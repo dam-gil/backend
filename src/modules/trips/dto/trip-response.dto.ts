@@ -54,11 +54,33 @@ export class AddTripItemResponseDto extends TripItemDto {
   matchedPlace!: MatchedPlaceDto | null;
 }
 
-// TR-BE-011 흡수(P5) — 장소별 꾸미기(원본 미디어와 분리 저장).
+// TR-BE-011 흡수(P5) — 장소별 꾸미기(원본 미디어와 분리 저장). MP-BE 흡수(P1) 이후 legacy —
+// 신규 편집 기능은 DiaryEditorState(아래) 사용, 얘는 기록 1개 단위 옛 꾸미기 그대로 유지.
 export class TripItemDecorationDto {
   @ApiProperty({ example: '1' }) tripItemId!: string;
   @ApiProperty({ nullable: true }) textContent!: string | null;
   @ApiProperty({ nullable: true }) font!: string | null;
   @ApiProperty({ nullable: true, type: Object }) stickerLayout!: Record<string, unknown> | null;
   @ApiProperty() updatedAt!: string;
+}
+
+// MP-BE-005/006/008/017 흡수(P1) — 일자별 편집 캔버스(canonical). TripItemDecoration과 공존(대체 아님).
+export class DiaryEditorStateDto {
+  @ApiProperty() dayNumber!: number;
+  @ApiProperty({ type: Object, description: '{ objects: EditorObject[] } — TEXT/STICKER/IMAGE' }) editorState!: Record<string, unknown>;
+  @ApiProperty({ description: '낙관적 동시성 버전 — 다음 autosave 요청에 그대로 실어야 함' }) revision!: number;
+  @ApiProperty() updatedAt!: string;
+}
+
+export class AutosaveEditorStateResponseDto {
+  @ApiProperty() dayNumber!: number;
+  @ApiProperty() revision!: number;
+  @ApiProperty() updatedAt!: string;
+}
+
+export class DiaryEditorStateListResponseDto {
+  @ApiProperty({ example: 'DRAFT', description: 'DRAFT | COMPLETED — Trip.status 매핑값(저장 필드 아님, MP-BE-005)' })
+  editStatus!: string;
+  @ApiProperty({ type: [DiaryEditorStateDto] })
+  days!: DiaryEditorStateDto[];
 }

@@ -131,6 +131,26 @@ model TripItemDecoration {
   @@map("trip_item_decorations")
 }
 
+// MP-BE-005/006/008/017 흡수(P1) — 일자별 편집 캔버스(TEXT/STICKER/IMAGE 객체 자유배치). 위
+// TripItemDecoration(기록 1개 단위, legacy로 명시)과는 단위가 다른 별도 canonical 모델 — 공존.
+// B1 정책 그대로 스칼라 FK만(@relation 없음) — cascade는 account purge에서 명시 처리.
+model DiaryEditorState {
+  id          BigInt   @id @default(autoincrement())
+  tripId      BigInt
+  dayNumber   Int // MP-BE-005/006 완료조건이 명시적으로 "일자별"이라 nullable로 안 둠 — Postgres
+  // unique 제약은 NULL을 서로 다른 값으로 취급해 dayNumber nullable이면 같은 트립에 "전체" 행이
+  // 여러 개 생겨도 막지 못함(실제로 구현 중 Prisma 타입에서 이 문제가 드러나 여기서 고정, 설계안 §1
+  // 대비 변경 — "다이어리 전체" 단위는 이번 스코프(005/006/008/009/017)에 없어 필요 없음).
+  editorState Json // { objects: [...] } — TEXT/STICKER/IMAGE discriminated union, DTO 레벨에서 검증
+  revision    Int      @default(1)
+  updatedAt   DateTime @updatedAt
+  createdAt   DateTime @default(now())
+
+  @@unique([tripId, dayNumber])
+  @@index([tripId])
+  @@map("diary_editor_states")
+}
+
 // TR-BE-012 흡수(P5) — 일자별 코스(저장 방식). 기록 추가/삭제/위치확정마다 전체 재계산(여행기록 담당 설계 그대로).
 // place 스냅샷은 PlaceCache 참조(여행기록 담당의 로컬 스텁 대신 — P4와 동일 원칙).
 model TripDailyCourse {
@@ -230,6 +250,10 @@ model Media {
   // 이 값 기준으로 유예기간을 재므로(createdAt 기준이면 "오래전 업로드해서 몇 달 잘 쓰던 미디어가
   // 어제 막 detach된" 경우에도 유예 없이 바로 삭제 대상이 되는 안전 구멍이 생김 — 그래서 별도 컬럼).
   orphanedAt DateTime? @default(now())
+
+  // MP-BE-009 흡수(P1, additive) — { x, y, width, height, scale, rotation }. 원본(storageKey)과
+  // 완전히 분리 저장 — 원본은 절대 재작성/삭제하지 않고, crop만 독립적으로 재수정 가능.
+  cropData Json?
 
   @@map("media")
 }

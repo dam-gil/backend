@@ -76,6 +76,8 @@ export class AccountService {
       // TR-DATA(P5) — trip_daily_courses/trip_item_decorations 전부 스칼라 FK(cascade 없음),
       // 여기서 명시 삭제 안 하면 orphan 남음(과거 Course/CourseEvent 누락과 동일 유형, 갭#14 재발 방지)
       ops.push(this.prisma.tripDailyCourse.deleteMany({ where: { tripId: { in: ownTripIds } } }));
+      // MP 흡수(P1) — diary_editor_states도 tripId 스칼라 FK(cascade 없음), 위와 동일 이유로 명시 삭제 필요
+      ops.push(this.prisma.diaryEditorState.deleteMany({ where: { tripId: { in: ownTripIds } } }));
       if (ownTripItemIds.length) {
         ops.push(this.prisma.tripItemDecoration.deleteMany({ where: { tripItemId: { in: ownTripItemIds } } }));
       }
