@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsEnum,
+  IsIn,
   IsISO8601,
   IsInt,
   IsNumber,
@@ -11,7 +12,10 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  Min,
   MaxLength,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 
 export class CreateTripDto {
@@ -69,6 +73,44 @@ export class SetItemDecorationDto {
 // TR-BE-012 흡수(P5) — 일자별 코스 조회 쿼리
 export class GetDailyCourseQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() day?: number;
+}
+
+// MP-BE-008 흡수(P1) — 일자별 편집 캔버스 객체(확장 가능 스키마). objectType 별로 필요한 필드만 채움.
+// TripItemDecoration(legacy, 기록 1개 단위)과는 별개 — DiaryEditorState.editorState.objects[] 형태.
+export class EditorObjectDto {
+  @IsString() @MaxLength(100) objectId!: string;
+  @IsIn(['TEXT', 'STICKER', 'IMAGE']) objectType!: 'TEXT' | 'STICKER' | 'IMAGE';
+  @IsNumber() x!: number;
+  @IsNumber() y!: number;
+  @IsNumber() width!: number;
+  @IsNumber() height!: number;
+  @IsNumber() rotation!: number;
+  @IsInt() layer!: number;
+
+  // TEXT
+  @ValidateIf((o) => o.objectType === 'TEXT') @IsString() @MaxLength(500) text?: string;
+  @ValidateIf((o) => o.objectType === 'TEXT') @IsString() @MaxLength(50) fontFamily?: string;
+  @ValidateIf((o) => o.objectType === 'TEXT') @IsNumber() fontSize?: number;
+  @ValidateIf((o) => o.objectType === 'TEXT') @IsIn(['left', 'center', 'right']) align?: 'left' | 'center' | 'right';
+
+  // STICKER
+  @ValidateIf((o) => o.objectType === 'STICKER') @IsString() @MaxLength(100) stickerId?: string;
+
+  // IMAGE — crop은 여기 없음(Media.cropData 참조, MP-BE-009 흡수 판단)
+  @ValidateIf((o) => o.objectType === 'IMAGE') @IsString() @MaxLength(100) mediaId?: string;
+}
+
+export class EditorStateDto {
+  @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => EditorObjectDto) objects!: EditorObjectDto[];
+}
+
+// MP-BE-006/017 흡수(P1) — 자동저장. revision은 클라가 마지막으로 읽은 값(신규 저장이면 0).
+// 실제 동시성 방어는 서비스의 updateMany({where:{id,revision}}) CAS — 이 revision 필드는 그
+// 비교값을 클라가 실어보내는 용도(사전 비교는 빠른실패용일 뿐, 최종 방어는 DB 레벨 CAS).
+export class AutosaveEditorStateDto {
+  @Type(() => Number) @IsInt() @IsPositive() dayNumber!: number;
+  @Type(() => Number) @IsInt() @Min(0) revision!: number;
+  @ValidateNested() @Type(() => EditorStateDto) editorState!: EditorStateDto;
 }
 
 // TR-BE-013 흡수(P6) — 공개 여행 목록 조회 쿼리(비인증)

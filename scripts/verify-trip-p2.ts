@@ -18,9 +18,15 @@
  * TR-BE-014(P6 — 멱등키): Idempotency-Key 헤더 재시도 시 동일 응답 재반환 + DB엔 실제로 1건만
  * (중복 기록 생성 안 됨), clientKey(헤더 없이 body만으로도) 재요청 시 unique(tripId,clientKey)로
  * DB레벨 dedup 실효 확인.
+ * MP 흡수 P1(MP-BE-005/006/008/009/017 — 일자별 편집 캔버스): 저장 전 조회 시 빈 배열, autosave
+ * 생성/정상갱신, 오래된 revision으로 저장 시도 시 409(EDITOR_STATE_CONFLICT + detail.serverRevision),
+ * 동시 저장 경합 시 하나만 성공하고 나머지는 정확한 최신 revision을 담은 409(CAS가 실제로 원자적인지
+ * 직접 경쟁시켜 확인), Idempotency-Key 재시도 시 동일 응답(재증가 안 됨), 완료된 다이어리는 저장
+ * 차단(DIARY_COMPLETED) 후 editing으로 되돌리면 다시 저장 가능(Trip.status 매핑, 신규 필드 없음),
+ * media crop은 원본과 분리 저장되고 재조회 시 그대로 복원.
  * 계정삭제(DELETE /api/v1/account) 실행까지 해서 신규 테이블(trip_daily_courses/
- * trip_item_decorations/idempotency_keys) 전부에 orphan이 안 남는 것도 직접 확인(갭#14 패턴
- * 재발 방지 — 이 검증은 스크립트 마지막에 실행되므로 TEST_USER 전체가 이후 소멸됨).
+ * trip_item_decorations/idempotency_keys/diary_editor_states) 전부에 orphan이 안 남는 것도 직접
+ * 확인(갭#14 패턴 재발 방지 — 이 검증은 스크립트 마지막에 실행되므로 TEST_USER 전체가 이후 소멸됨).
  *
  * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있어야 함): npm run trips:verify
  */
@@ -456,6 +462,167 @@ async function main() {
     check('clientKey 기준 DB에도 정확히 1건만(unique 제약 실효)', itemsWithClientKey.length === 1, `count=${itemsWithClientKey.length}`);
     await sleep(450);
 
+    // ── MP 흡수 P1(MP-BE-005/006/008/009/017): 일자별 편집 캔버스 ──
+    await sleep(2100);
+    const editorTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'P1 편집캔버스 검증용' } });
+    const editorTripId = editorTrip.json.id;
+    await sleep(450);
+    await hit(`/api/v1/trips/${editorTripId}/status`, { method: 'PATCH', token, body: { status: 'editing' } });
+    await sleep(450);
+
+    // MP-BE-005: 저장 전 조회는 빈 배열 + editStatus=DRAFT(Trip.status=editing 매핑, 신규 필드 아님)
+    const editorEmpty = await hit(`/api/v1/trips/${editorTripId}/editor`, { token });
+    check(
+      '편집 캔버스 저장 전 조회는 days=[] + editStatus=DRAFT',
+      editorEmpty.status === 200 && editorEmpty.json?.editStatus === 'DRAFT' && Array.isArray(editorEmpty.json?.days) && editorEmpty.json.days.length === 0,
+      `body=${JSON.stringify(editorEmpty.json)}`,
+    );
+    await sleep(450);
+
+    // MP-BE-008: TEXT/STICKER/IMAGE 객체가 한 캔버스에 자유배치(확장 가능 스키마)
+    const day1Objects = [
+      { objectId: 'o1', objectType: 'TEXT', x: 0, y: 0, width: 100, height: 40, rotation: 0, layer: 1, text: '1일차', fontFamily: 'Pretendard', fontSize: 24, align: 'left' },
+      { objectId: 'o2', objectType: 'STICKER', x: 50, y: 50, width: 30, height: 30, rotation: 15, layer: 2, stickerId: 'heart' },
+    ];
+    const autosave1 = await hit(`/api/v1/trips/${editorTripId}/editor/autosave`, {
+      method: 'POST',
+      token,
+      body: { dayNumber: 1, revision: 0, editorState: { objects: day1Objects } },
+    });
+    check('MP-BE-006 최초 autosave 201/200 + revision=1', autosave1.status === 200 && autosave1.json?.revision === 1, `status=${autosave1.status} body=${JSON.stringify(autosave1.json)}`);
+    await sleep(450);
+
+    const editorAfterSave = await hit(`/api/v1/trips/${editorTripId}/editor`, { token });
+    const savedDay1 = editorAfterSave.json?.days?.find((d: any) => d.dayNumber === 1);
+    check(
+      'MP-BE-005 재조회 시 TEXT/STICKER 객체 그대로 복원',
+      savedDay1?.editorState?.objects?.length === 2 && savedDay1.editorState.objects[0].objectType === 'TEXT' && savedDay1.editorState.objects[1].objectType === 'STICKER',
+      `days=${JSON.stringify(editorAfterSave.json?.days)}`,
+    );
+    await sleep(450);
+
+    // MP-BE-006/017: 정확한 revision으로 재저장 → 성공(revision 증가)
+    const autosave2 = await hit(`/api/v1/trips/${editorTripId}/editor/autosave`, {
+      method: 'POST',
+      token,
+      body: { dayNumber: 1, revision: 1, editorState: { objects: [{ ...day1Objects[0], text: '1일차 수정' }] } },
+    });
+    check('정확한 revision으로 재저장 성공 + revision=2', autosave2.status === 200 && autosave2.json?.revision === 2, `status=${autosave2.status} body=${JSON.stringify(autosave2.json)}`);
+    await sleep(450);
+
+    // MP-BE-017: 오래된 revision(=1, 서버는 이미 2)으로 저장 시도 → 409 + detail.serverRevision
+    const staleRevision = await hit(`/api/v1/trips/${editorTripId}/editor/autosave`, {
+      method: 'POST',
+      token,
+      body: { dayNumber: 1, revision: 1, editorState: { objects: day1Objects } },
+    });
+    check(
+      '오래된 revision 저장 시도는 409 EDITOR_STATE_CONFLICT + serverRevision=2',
+      staleRevision.status === 409 && staleRevision.json?.error?.code === 'EDITOR_STATE_CONFLICT' && staleRevision.json?.error?.detail?.serverRevision === 2,
+      `status=${staleRevision.status} error=${JSON.stringify(staleRevision.json?.error)}`,
+    );
+    await sleep(450);
+
+    // MP-BE-006: Idempotency-Key 재시도 시 동일 응답(재증가 안 됨) — IdempotencyInterceptor 재사용 확인
+    const editorIdemKey = `verify-editor-idem-${Date.now()}`;
+    const idemAutosaveFirst = await hit(`/api/v1/trips/${editorTripId}/editor/autosave`, {
+      method: 'POST',
+      token,
+      idempotencyKey: editorIdemKey,
+      body: { dayNumber: 1, revision: 2, editorState: { objects: day1Objects } },
+    });
+    await sleep(450);
+    const idemAutosaveRetry = await hit(`/api/v1/trips/${editorTripId}/editor/autosave`, {
+      method: 'POST',
+      token,
+      idempotencyKey: editorIdemKey,
+      body: { dayNumber: 1, revision: 2, editorState: { objects: day1Objects } },
+    });
+    check(
+      'autosave Idempotency-Key 재시도 시 동일 응답(revision 재증가 안 됨)',
+      idemAutosaveRetry.json?.revision === idemAutosaveFirst.json?.revision,
+      `first=${idemAutosaveFirst.json?.revision} retry=${idemAutosaveRetry.json?.revision}`,
+    );
+    await sleep(450);
+    const revisionAfterIdemRetry = idemAutosaveFirst.json?.revision; // 지금 서버의 실제 revision(=3)
+
+    // MP-BE-017: 동시 저장 경합 — CAS가 실제로 원자적인지 두 요청을 동시에 발사해 확인.
+    // 하나만 성공(200, revision+1)하고 나머지는 409 + 그 "이긴 쪽"의 새 revision을 정확히 담아야 함.
+    await sleep(2100);
+    const [raceA, raceB] = await Promise.all([
+      hit(`/api/v1/trips/${editorTripId}/editor/autosave`, {
+        method: 'POST',
+        token,
+        body: { dayNumber: 1, revision: revisionAfterIdemRetry, editorState: { objects: [{ ...day1Objects[0], text: 'race-A' }] } },
+      }),
+      hit(`/api/v1/trips/${editorTripId}/editor/autosave`, {
+        method: 'POST',
+        token,
+        body: { dayNumber: 1, revision: revisionAfterIdemRetry, editorState: { objects: [{ ...day1Objects[0], text: 'race-B' }] } },
+      }),
+    ]);
+    const raceResults = [raceA, raceB];
+    const raceWinners = raceResults.filter((r) => r.status === 200);
+    const raceLosers = raceResults.filter((r) => r.status === 409);
+    check('동시 저장 경합 시 정확히 하나만 성공(CAS 원자성)', raceWinners.length === 1 && raceLosers.length === 1, `statuses=${raceResults.map((r) => r.status).join(',')}`);
+    if (raceWinners.length === 1 && raceLosers.length === 1) {
+      check(
+        '패자의 409 detail.serverRevision이 승자의 새 revision과 정확히 일치',
+        raceLosers[0].json?.error?.detail?.serverRevision === raceWinners[0].json?.revision,
+        `loserServerRevision=${raceLosers[0].json?.error?.detail?.serverRevision} winnerRevision=${raceWinners[0].json?.revision}`,
+      );
+    }
+    await sleep(2100);
+
+    // MP-BE-017: 완료된 다이어리는 저장 차단(Trip.status=completed 매핑, DIARY_COMPLETED) → editing 복귀 시 재허용
+    const currentRevision = raceWinners.length === 1 ? raceWinners[0].json.revision : revisionAfterIdemRetry;
+    await hit(`/api/v1/trips/${editorTripId}/status`, { method: 'PATCH', token, body: { status: 'completed' } });
+    await sleep(450);
+    const blockedByCompleted = await hit(`/api/v1/trips/${editorTripId}/editor/autosave`, {
+      method: 'POST',
+      token,
+      body: { dayNumber: 1, revision: currentRevision, editorState: { objects: day1Objects } },
+    });
+    check(
+      '완료된 다이어리는 autosave 409 DIARY_COMPLETED',
+      blockedByCompleted.status === 409 && blockedByCompleted.json?.error?.code === 'DIARY_COMPLETED',
+      `status=${blockedByCompleted.status} error=${JSON.stringify(blockedByCompleted.json?.error)}`,
+    );
+    await sleep(450);
+    const editorStatusWhenCompleted = await hit(`/api/v1/trips/${editorTripId}/editor`, { token });
+    check('완료 상태에선 editStatus=COMPLETED로 매핑', editorStatusWhenCompleted.json?.editStatus === 'COMPLETED', `editStatus=${editorStatusWhenCompleted.json?.editStatus}`);
+    await sleep(450);
+
+    await hit(`/api/v1/trips/${editorTripId}/status`, { method: 'PATCH', token, body: { status: 'editing' } });
+    await sleep(450);
+    const unblockedAfterReopen = await hit(`/api/v1/trips/${editorTripId}/editor/autosave`, {
+      method: 'POST',
+      token,
+      body: { dayNumber: 1, revision: currentRevision, editorState: { objects: day1Objects } },
+    });
+    check('editing으로 재전환하면 autosave 다시 허용(신규 필드 없이 Trip.status만으로 매핑)', unblockedAfterReopen.status === 200, `status=${unblockedAfterReopen.status}`);
+    await sleep(450);
+
+    // MP-BE-009: crop은 원본과 분리 저장, 재조회 시 그대로 복원, 원본(storageKey)은 불변
+    const cropMedia = await prisma.media.create({ data: { ownerId: BigInt(TEST_USER), mime: 'image/jpeg', storageKey: 'verify/crop-original', status: 'ready' } });
+    const cropSet = await hit(`/api/v1/media/${cropMedia.id}/crop`, {
+      method: 'PATCH',
+      token,
+      body: { x: 0.1, y: 0.2, width: 0.6, height: 0.6, scale: 1.5, rotation: 90 },
+    });
+    check('crop 저장 200 + 값 반영', cropSet.status === 200 && cropSet.json?.cropData?.scale === 1.5, `status=${cropSet.status} body=${JSON.stringify(cropSet.json)}`);
+    await sleep(450);
+
+    const cropGet = await hit(`/api/v1/media/${cropMedia.id}`, { token });
+    check(
+      'crop 재조회 시 그대로 복원',
+      cropGet.json?.cropData?.x === 0.1 && cropGet.json?.cropData?.rotation === 90,
+      `cropData=${JSON.stringify(cropGet.json?.cropData)}`,
+    );
+    const cropMediaRow = await prisma.media.findUnique({ where: { id: cropMedia.id } });
+    check('crop 저장 후에도 원본 storageKey 불변', cropMediaRow?.storageKey === 'verify/crop-original', `storageKey=${cropMediaRow?.storageKey}`);
+    await sleep(450);
+
     // ── 계정삭제 purge — 신규 테이블(trip_daily_courses/trip_item_decorations/idempotency_keys) orphan 방지 확인 ──
     // update도 명시 — 이전 실행에서 이미 tombstone(deletedAt 설정)된 상태로 남아있으면 upsert의 빈
     // update:{}로는 안 풀려서 deleteAccount()가 매번 404를 냄(반복 실행 시 재현됐던 스크립트 버그).
@@ -473,6 +640,8 @@ async function main() {
     check('계정삭제 후 trip_daily_courses orphan 없음', dailyAfterPurge.length === 0, `count=${dailyAfterPurge.length}`);
     const idemKeysAfterPurge = await prisma.idempotencyKey.findMany({ where: { userId: BigInt(TEST_USER) } });
     check('계정삭제 후 idempotency_keys orphan 없음', idemKeysAfterPurge.length === 0, `count=${idemKeysAfterPurge.length}`);
+    const editorStatesAfterPurge = await prisma.diaryEditorState.findMany({ where: { tripId: BigInt(editorTripId) } });
+    check('계정삭제 후 diary_editor_states orphan 없음', editorStatesAfterPurge.length === 0, `count=${editorStatesAfterPurge.length}`);
 
     await prisma.placeCache.deleteMany({ where: { contentId: P5_PLACE_ID } });
   } finally {

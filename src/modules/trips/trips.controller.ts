@@ -1,9 +1,10 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Put, Query, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, UseGuards, UseInterceptors } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import {
   AddTripItemDto,
+  AutosaveEditorStateDto,
   ChangeTripStatusDto,
   ConfirmItemLocationDto,
   CreateTripDto,
@@ -14,8 +15,17 @@ import {
 } from './dto/trip.dto';
 import { TripsService } from './trips.service';
 import { IdempotencyInterceptor } from './idempotency.interceptor';
+import { DiaryEditorStateService } from './diary-editor-state.service';
 import { DeletedResponseDto } from '../../common/dto/deleted-response.dto';
-import { AddTripItemResponseDto, TripDto, TripItemDecorationDto, TripItemDto, TripTimelineResponseDto } from './dto/trip-response.dto';
+import {
+  AddTripItemResponseDto,
+  AutosaveEditorStateResponseDto,
+  DiaryEditorStateListResponseDto,
+  TripDto,
+  TripItemDecorationDto,
+  TripItemDto,
+  TripTimelineResponseDto,
+} from './dto/trip-response.dto';
 
 // 실제 경로: /api/v1/trips ...  (모두 인증 필요)
 @ApiTags('trips')
@@ -23,7 +33,10 @@ import { AddTripItemResponseDto, TripDto, TripItemDecorationDto, TripItemDto, Tr
 @Controller('trips')
 @UseGuards(JwtAuthGuard)
 export class TripsController {
-  constructor(private readonly trips: TripsService) {}
+  constructor(
+    private readonly trips: TripsService,
+    private readonly editorState: DiaryEditorStateService,
+  ) {}
 
   @ApiOperation({ summary: '여행 시작(visibility=public 이면 즉시 공개 피드에 노출)' })
   @ApiResponse({ status: 201, type: TripDto })
@@ -117,7 +130,7 @@ export class TripsController {
     return this.trips.setCover(u.id, BigInt(id), dto);
   }
 
-  @ApiOperation({ summary: '장소별 꾸미기 저장(원본 미디어와 분리 저장)' })
+  @ApiOperation({ summary: '[레거시] 장소별 꾸미기 저장(원본 미디어와 분리 저장) — 신규 편집 캔버스는 :id/editor 참고' })
   @ApiResponse({ status: 200, type: TripItemDecorationDto })
   @Put(':id/items/:itemId/decoration')
   setItemDecoration(
@@ -129,7 +142,7 @@ export class TripsController {
     return this.trips.setItemDecoration(u.id, BigInt(id), BigInt(itemId), dto);
   }
 
-  @ApiOperation({ summary: '장소별 꾸미기 조회(재진입 시 편집 상태 복원, 없으면 null)' })
+  @ApiOperation({ summary: '[레거시] 장소별 꾸미기 조회(재진입 시 편집 상태 복원, 없으면 null) — 신규 편집 캔버스는 :id/editor 참고' })
   @ApiResponse({ status: 200, type: TripItemDecorationDto, description: '꾸민 적 없으면 null' })
   @Get(':id/items/:itemId/decoration')
   getItemDecoration(
@@ -145,5 +158,28 @@ export class TripsController {
   @Get(':id/daily-course')
   getDailyCourse(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Query() query: GetDailyCourseQueryDto) {
     return this.trips.getDailyCourse(u.id, BigInt(id), query.day);
+  }
+
+  @ApiOperation({
+    summary: '일자별 편집 캔버스 조회(재진입 시 복원 + 현재 편집 가능여부) — canonical, decoration 대체(MP-BE-005)',
+    description: 'editStatus는 Trip.status 매핑값(DRAFT|COMPLETED)이며 저장 필드가 아니라 요청 시점 계산값',
+  })
+  @ApiResponse({ status: 200, type: DiaryEditorStateListResponseDto })
+  @Get(':id/editor')
+  getEditorState(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    return this.editorState.list(u.id, BigInt(id));
+  }
+
+  @ApiOperation({
+    summary: '일자별 편집 캔버스 자동저장(revision 낙관적 동시성 + Idempotency-Key 중복방지) — MP-BE-006/017',
+    description: '오래된 revision으로 저장 시도·완료된 다이어리 저장 시도는 409 (detail.serverRevision 포함)',
+  })
+  @ApiResponse({ status: 200, type: AutosaveEditorStateResponseDto })
+  @ApiResponse({ status: 409, description: 'EDITOR_STATE_CONFLICT(오래된 revision) | DIARY_COMPLETED(완료된 다이어리)' })
+  @HttpCode(HttpStatus.OK) // 자원 생성이 아니라 멱등 upsert 성격 — 201 대신 200(설계 계약 그대로)
+  @UseInterceptors(IdempotencyInterceptor)
+  @Post(':id/editor/autosave')
+  autosaveEditorState(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: AutosaveEditorStateDto) {
+    return this.editorState.autosave(u.id, BigInt(id), dto);
   }
 }

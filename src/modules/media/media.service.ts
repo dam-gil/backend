@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { PrismaService } from '../../prisma/prisma.service';
 import { S3Service } from '../../integrations/s3/s3.service';
 import { MediaProcessor } from './media.processor';
-import { CreateUploadDto } from './dto/media.dto';
+import { CreateUploadDto, SetMediaCropDto } from './dto/media.dto';
 import {
   MAGIC_BYTES,
   MAX_BYTES,
@@ -127,11 +127,30 @@ export class MediaService {
       status: media.status,
       mime: media.mime,
       durationSec: media.durationSec,
+      cropData: media.cropData, // MP-BE-009 — 완료 다이어리에서도 항상 동일 crop 기준으로 표시
+
       url: isReady ? await this.s3.presignGet(media.storageKey, ttl, cacheControl) : null,
       thumbUrl: media.thumbKey ? await this.s3.presignGet(media.thumbKey, ttl, cacheControl) : null,
       detailUrl: isReady && isImage ? await this.s3.presignGet(`${base}/detail.jpg`, ttl, cacheControl) : null,
       listUrl: isReady && isImage ? await this.s3.presignGet(`${base}/list.jpg`, ttl, cacheControl) : null,
     };
+  }
+
+  /**
+   * MP-BE-009 흡수(P1) — crop을 원본(storageKey)과 완전히 분리 저장(재수정 가능, 원본 불변).
+   * 어떤 다이어리/일자의 캔버스를 통해 보든 동일하게 표시되도록 media 단위로 독립 저장 —
+   * DiaryEditorState.editorState 안에는 안 넣음(설계안 §1-2 판단 그대로).
+   */
+  async setCrop(userId: bigint, mediaId: bigint, dto: SetMediaCropDto) {
+    const media = await this.prisma.media.findUnique({ where: { id: mediaId } });
+    if (!media) throw new NotFoundException({ code: 'NOT_FOUND', message: '미디어를 찾을 수 없음' });
+    if (media.ownerId !== userId) throw new ForbiddenException({ code: 'FORBIDDEN', message: '권한 없음' });
+
+    const updated = await this.prisma.media.update({
+      where: { id: mediaId },
+      data: { cropData: { x: dto.x, y: dto.y, width: dto.width, height: dto.height, scale: dto.scale, rotation: dto.rotation } },
+    });
+    return { id: updated.id.toString(), cropData: updated.cropData };
   }
 
   /**

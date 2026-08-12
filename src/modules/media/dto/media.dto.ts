@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsPositive } from 'class-validator';
+import { IsIn, IsInt, IsNumber, IsPositive } from 'class-validator';
 import { ALLOWED_MIMES } from '../media.constants';
 
 export class CreateUploadDto {
@@ -10,4 +10,14 @@ export class CreateUploadDto {
   @IsInt()
   @IsPositive()
   bytes!: number;
+}
+
+// MP-BE-009 흡수(P1) — 원본(storageKey)과 분리 저장되는 crop. 원본은 이 요청으로 절대 변경 안 됨.
+export class SetMediaCropDto {
+  @IsNumber() x!: number;
+  @IsNumber() y!: number;
+  @IsNumber() width!: number;
+  @IsNumber() height!: number;
+  @IsNumber() scale!: number;
+  @IsNumber() rotation!: number;
 }
