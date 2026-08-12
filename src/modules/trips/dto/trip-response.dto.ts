@@ -18,6 +18,20 @@ export class TripDto {
   @ApiProperty({ nullable: true }) endDate!: string | null;
   @ApiProperty({ nullable: true, description: 'TR-BE-010 — 표지 제목 폰트' }) coverTitleFont!: string | null;
   @ApiProperty({ nullable: true, type: Object, description: 'TR-BE-010 — 표지 스티커 레이아웃(자유 JSON)' }) coverStickerLayout!: Record<string, unknown> | null;
+  @ApiProperty({ description: 'MP-BE-003 — Trip 자체 필드 변경 시점(+편집 캔버스 autosave 시점도 반영, 하위 항목 전부는 아님)' }) updatedAt!: string;
+}
+
+// MP-BE-003 흡수(P2) — 내 다이어리 목록 1건(8필드: id·coverThumbUrl·title·regionName·startDate/endDate·editStatus·visibility·updatedAt)
+export class TripListItemDto extends TripDto {
+  @ApiProperty({ nullable: true, description: 'SIDO_SEED(areaCode→시도명) 매핑값, 없으면 null' }) regionName!: string | null;
+  @ApiProperty({ nullable: true, description: '대표이미지 썸네일(200px) presigned URL — 006 접근제어 유지, 없으면 null' }) coverThumbUrl!: string | null;
+  @ApiProperty({ example: 'DRAFT', description: 'DRAFT | COMPLETED — Trip.status 매핑값(저장 필드 아님, P1과 동일)' }) editStatus!: string;
+}
+
+export class TripListResponseDto {
+  @ApiProperty({ type: [TripListItemDto] }) items!: TripListItemDto[];
+  @ApiProperty() total!: number;
+  @ApiProperty() hasNext!: boolean;
 }
 
 export class TripItemDto {

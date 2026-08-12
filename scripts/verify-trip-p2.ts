@@ -24,6 +24,13 @@
  * 직접 경쟁시켜 확인), Idempotency-Key 재시도 시 동일 응답(재증가 안 됨), 완료된 다이어리는 저장
  * 차단(DIARY_COMPLETED) 후 editing으로 되돌리면 다시 저장 가능(Trip.status 매핑, 신규 필드 없음),
  * media crop은 원본과 분리 저장되고 재조회 시 그대로 복원.
+ * MP 흡수 P2(MP-BE-003/013/014 — 목록·게시): 목록 8필드(id·coverThumbUrl·title·regionName·
+ * startDate/endDate·editStatus·visibility·updatedAt) + editStatus 필터 + 정렬(updated/created,
+ * Trip.updatedAt이 autosave에서도 touch되는 것까지) + 페이지네이션(total/hasNext) 정확성.
+ * 원자적 게시(PATCH :id/publish): 참조 media(표지·기록·편집캔버스) 중 미ready 있으면 게시 전
+ * 409(detail.issues에 원인), 이 경우 status/visibility/publishedAt 전부 무변경(트랜잭션 롤백 확인),
+ * 꾸미기·편집캔버스가 아예 없어도 완료 가능(불필요한 필수조건 없음), 정상 게시는 status=completed+
+ * visibility+publishedAt 한 번에 반영 + PUBLIC 게시만 feed/공개상세에 노출되는 것까지 확인.
  * 계정삭제(DELETE /api/v1/account) 실행까지 해서 신규 테이블(trip_daily_courses/
  * trip_item_decorations/idempotency_keys/diary_editor_states) 전부에 orphan이 안 남는 것도 직접
  * 확인(갭#14 패턴 재발 방지 — 이 검증은 스크립트 마지막에 실행되므로 TEST_USER 전체가 이후 소멸됨).
@@ -156,7 +163,11 @@ async function main() {
     check('삭제된 여행은 본인에게도 404', getAfterDelete.status === 404, `status=${getAfterDelete.status}`);
 
     const list = await hit('/api/v1/trips', { token });
-    check('삭제된 여행은 목록에서 제외', Array.isArray(list.json) && !list.json.some((t: any) => t.id === tripId), `listIds=${list.json?.map((t: any) => t.id)}`);
+    check(
+      '삭제된 여행은 목록에서 제외(MP-BE-003 — {items,total,hasNext} 응답형태)',
+      Array.isArray(list.json?.items) && !list.json.items.some((t: any) => t.id === tripId),
+      `itemIds=${list.json?.items?.map((t: any) => t.id)}`,
+    );
 
     const rawTrip = await prisma.trip.findUnique({ where: { id: BigInt(tripId) } });
     check('DB엔 실제로 남아있음(하드삭제 아님) + isDeleted=true', rawTrip !== null && rawTrip.isDeleted === true, `isDeleted=${rawTrip?.isDeleted}`);
@@ -621,6 +632,159 @@ async function main() {
     );
     const cropMediaRow = await prisma.media.findUnique({ where: { id: cropMedia.id } });
     check('crop 저장 후에도 원본 storageKey 불변', cropMediaRow?.storageKey === 'verify/crop-original', `storageKey=${cropMediaRow?.storageKey}`);
+    await sleep(450);
+
+    // ── MP 흡수 P2(MP-BE-003): 목록 필터·정렬·페이지네이션 ──
+    await sleep(2100);
+    const listTripA = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'MP2 목록 A(서울)' } });
+    await sleep(450);
+    const listTripB = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'MP2 목록 B(부산, 완료)' } });
+    await sleep(450);
+    const listTripC = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'MP2 목록 C(지역없음)' } });
+    await sleep(450);
+
+    // areaCode는 API로 노출된 필드가 아님(AI-DATA 태깅 파이프라인이 채우는 값) — 시드만 직접 prisma로
+    await prisma.trip.update({ where: { id: BigInt(listTripA.json.id) }, data: { areaCode: 1 } }); // 서울특별시
+    await prisma.trip.update({ where: { id: BigInt(listTripB.json.id) }, data: { areaCode: 6 } }); // 부산광역시
+    await sleep(450);
+
+    // 대표이미지: setCover()로 실제 API 경로 태워 coverThumbUrl 파생 확인
+    const listCoverMedia = await prisma.media.create({
+      data: { ownerId: BigInt(TEST_USER), mime: 'image/jpeg', storageKey: 'verify/list-cover-original', thumbKey: 'verify/list-cover-thumb', status: 'ready' },
+    });
+    await hit(`/api/v1/trips/${listTripA.json.id}/cover`, { method: 'PUT', token, body: { coverMediaId: listCoverMedia.id } });
+    await sleep(450);
+
+    // B는 완료로 전환(editStatus=COMPLETED 필터/표기 확인용) — 이 changeStatus 호출은 게시(014)와 무관한 별도 경로
+    await hit(`/api/v1/trips/${listTripB.json.id}/status`, { method: 'PATCH', token, body: { status: 'editing' } });
+    await sleep(450);
+    await hit(`/api/v1/trips/${listTripB.json.id}/status`, { method: 'PATCH', token, body: { status: 'completed' } });
+    await sleep(450);
+
+    // A를 나중에 제목 수정 → updatedAt이 B/C보다 최신이 되게(정렬 검증용, createdAt 순서는 A가 가장 오래됨)
+    await hit(`/api/v1/trips/${listTripA.json.id}`, { method: 'PUT', token, body: { title: 'MP2 목록 A(수정됨)' } });
+    await sleep(450);
+
+    const listDefault = await hit('/api/v1/trips?pageSize=100', { token });
+    const listA = listDefault.json?.items?.find((t: any) => t.id === listTripA.json.id);
+    check(
+      'MP-BE-003 8필드 반환(id/coverThumbUrl/title/regionName/startDate/endDate/editStatus/visibility) + updatedAt',
+      listA &&
+        'id' in listA &&
+        'coverThumbUrl' in listA &&
+        'title' in listA &&
+        'regionName' in listA &&
+        'startDate' in listA &&
+        'endDate' in listA &&
+        'editStatus' in listA &&
+        'visibility' in listA &&
+        'updatedAt' in listA,
+      `listA=${JSON.stringify(listA)}`,
+    );
+    check('regionName이 SIDO_SEED 매핑값(서울특별시)', listA?.regionName === '서울특별시', `regionName=${listA?.regionName}`);
+    check('regionName 없는 트립은 null(C)', listDefault.json?.items?.find((t: any) => t.id === listTripC.json.id)?.regionName === null);
+    check('coverThumbUrl presign됨(thumbKey 기반)', typeof listA?.coverThumbUrl === 'string' && listA.coverThumbUrl.includes('list-cover-thumb'), `coverThumbUrl=${listA?.coverThumbUrl}`);
+    await sleep(450);
+
+    const listDraftOnly = await hit('/api/v1/trips?editStatus=DRAFT&pageSize=100', { token });
+    check(
+      'editStatus=DRAFT 필터 — 완료된 B는 제외',
+      listDraftOnly.json?.items?.some((t: any) => t.id === listTripA.json.id) && !listDraftOnly.json?.items?.some((t: any) => t.id === listTripB.json.id),
+      `ids=${listDraftOnly.json?.items?.map((t: any) => t.id)}`,
+    );
+    const listCompletedOnly = await hit('/api/v1/trips?editStatus=COMPLETED&pageSize=100', { token });
+    check(
+      'editStatus=COMPLETED 필터 — B만 포함, A/C 제외',
+      listCompletedOnly.json?.items?.some((t: any) => t.id === listTripB.json.id) && !listCompletedOnly.json?.items?.some((t: any) => t.id === listTripA.json.id),
+      `ids=${listCompletedOnly.json?.items?.map((t: any) => t.id)}`,
+    );
+    await sleep(450);
+
+    const listSortUpdated = await hit('/api/v1/trips?sort=updated&pageSize=100', { token });
+    const listSortCreated = await hit('/api/v1/trips?sort=created&pageSize=100', { token });
+    const idxAUpdated = listSortUpdated.json?.items?.findIndex((t: any) => t.id === listTripA.json.id);
+    const idxCUpdated = listSortUpdated.json?.items?.findIndex((t: any) => t.id === listTripC.json.id);
+    const idxACreated = listSortCreated.json?.items?.findIndex((t: any) => t.id === listTripA.json.id);
+    const idxCCreated = listSortCreated.json?.items?.findIndex((t: any) => t.id === listTripC.json.id);
+    check('sort=updated — 나중에 수정한 A가 C보다 앞', idxAUpdated < idxCUpdated, `idxA=${idxAUpdated} idxC=${idxCUpdated}`);
+    check('sort=created — 나중에 만든 C가 A보다 앞(A가 가장 오래전 생성)', idxCCreated < idxACreated, `idxA=${idxACreated} idxC=${idxCCreated}`);
+    await sleep(2100); // BURST_LIMIT=5/2000ms — 위에서 이미 GET /trips 5연속(listDefault~listSortCreated) 소모, 윈도우 리셋
+
+    const listPage1 = await hit('/api/v1/trips?pageSize=1&page=1', { token });
+    check('페이지네이션 pageSize=1 → items 1건', listPage1.json?.items?.length === 1, `count=${listPage1.json?.items?.length}`);
+    check('페이지네이션 total이 실제 총계 이상(pageSize=100으로 받은 개수 이하 아님)', listPage1.json?.total >= 3, `total=${listPage1.json?.total}`);
+    check('페이지네이션 hasNext=true(더 있음)', listPage1.json?.hasNext === true, `hasNext=${listPage1.json?.hasNext}`);
+    const lastPage = Math.ceil(listPage1.json.total / 1);
+    const listLastPage = await hit(`/api/v1/trips?pageSize=1&page=${lastPage}`, { token });
+    check('마지막 페이지는 hasNext=false', listLastPage.json?.hasNext === false, `hasNext=${listLastPage.json?.hasNext} page=${lastPage}`);
+    await sleep(450);
+
+    // ── MP 흡수 P2(MP-BE-013/014): 원자적 게시(검증+상태전이) ──
+    const publishTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'MP2 게시 검증용' } });
+    const publishTripId = publishTrip.json.id;
+    await sleep(450);
+    await hit(`/api/v1/trips/${publishTripId}/status`, { method: 'PATCH', token, body: { status: 'editing' } });
+    await sleep(450);
+
+    // 아직 encoding 상태인(미ready) 미디어를 표지로 지정 — PUT :id/cover 자체가 이미 ready만 허용해서
+    // (setCover() 의 기존 가드) API로는 이 상태를 못 만듦 → 013 검증이 실제로 방어하는 상황(정상
+    // 흐름에선 발생 안 하지만, 방어적 검증이 진짜 동작하는지 확인하려면) 직접 prisma로 시드해야 함.
+    const notReadyMedia = await prisma.media.create({ data: { ownerId: BigInt(TEST_USER), mime: 'image/jpeg', storageKey: 'verify/publish-not-ready', status: 'encoding' } });
+    await prisma.trip.update({ where: { id: BigInt(publishTripId) }, data: { coverMediaId: notReadyMedia.id } });
+    await sleep(450);
+
+    const publishBlocked = await hit(`/api/v1/trips/${publishTripId}/publish`, { method: 'PATCH', token, body: { visibility: 'public' } });
+    check(
+      'MP-BE-013 미ready 미디어 참조 시 게시 차단(409 + 원인 명시)',
+      publishBlocked.status === 409 &&
+        publishBlocked.json?.error?.code === 'PUBLISH_VALIDATION_FAILED' &&
+        publishBlocked.json?.error?.detail?.issues?.some((i: any) => i.type === 'MEDIA_NOT_READY' && i.context === 'cover'),
+      `status=${publishBlocked.status} error=${JSON.stringify(publishBlocked.json?.error)}`,
+    );
+    await sleep(450);
+
+    const tripAfterBlockedPublish = await prisma.trip.findUnique({ where: { id: BigInt(publishTripId) } });
+    check(
+      'MP-BE-014 게시 실패 시 status/visibility/publishedAt 전부 무변경(롤백)',
+      tripAfterBlockedPublish?.status === 'editing' && tripAfterBlockedPublish?.visibility === 'private' && tripAfterBlockedPublish?.publishedAt === null,
+      `status=${tripAfterBlockedPublish?.status} visibility=${tripAfterBlockedPublish?.visibility} publishedAt=${tripAfterBlockedPublish?.publishedAt}`,
+    );
+    await sleep(450);
+
+    // 별도 트립(표지·꾸미기·편집캔버스 전혀 없음)으로 정상 게시 경로 — "꾸미기 없어도 완료 가능" 동시 증명.
+    // setCover({})는 coverMediaId 생략 시 기존 값을 안 지우므로(existing 로직) 위 트립 재사용 안 함.
+    const publishOkTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'MP2 게시 정상(꾸미기 없음)' } });
+    const publishOkTripId = publishOkTrip.json.id;
+    await sleep(450);
+    await hit(`/api/v1/trips/${publishOkTripId}/status`, { method: 'PATCH', token, body: { status: 'editing' } });
+    await sleep(450);
+    const publishOk = await hit(`/api/v1/trips/${publishOkTripId}/publish`, { method: 'PATCH', token, body: { visibility: 'public' } });
+    check(
+      'MP-BE-013 정상(참조 미디어 없음) — 편집캔버스·꾸미기 없어도 게시 통과',
+      publishOk.status === 200 && publishOk.json?.status === 'completed' && publishOk.json?.visibility === 'public',
+      `status=${publishOk.status} body=${JSON.stringify(publishOk.json)}`,
+    );
+    check('MP-BE-014 게시 성공 시 publishedAt 반영(PUBLIC)', typeof publishOk.json?.publishedAt === 'string', `publishedAt=${publishOk.json?.publishedAt}`);
+    await sleep(450);
+
+    const publishedFeedCheck = await hit(`/api/v1/public/trips/${publishOkTripId}`); // 비인증
+    check('MP-BE-014 게시(PUBLIC) 후 공개 상세로 노출(feed 정합)', publishedFeedCheck.status === 200, `status=${publishedFeedCheck.status}`);
+    await sleep(450);
+
+    // PRIVATE 게시 — feed/공개상세에 안 노출되는 것까지 확인
+    const publishPrivateTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'MP2 비공개 게시 검증용' } });
+    await sleep(450);
+    await hit(`/api/v1/trips/${publishPrivateTrip.json.id}/status`, { method: 'PATCH', token, body: { status: 'editing' } });
+    await sleep(450);
+    const publishPrivateOk = await hit(`/api/v1/trips/${publishPrivateTrip.json.id}/publish`, { method: 'PATCH', token, body: { visibility: 'private' } });
+    check(
+      'PRIVATE 게시도 원자적으로 completed+visibility 반영',
+      publishPrivateOk.status === 200 && publishPrivateOk.json?.status === 'completed' && publishPrivateOk.json?.visibility === 'private',
+      `status=${publishPrivateOk.status} body=${JSON.stringify(publishPrivateOk.json)}`,
+    );
+    await sleep(450);
+    const publishPrivateFeedCheck = await hit(`/api/v1/public/trips/${publishPrivateTrip.json.id}`);
+    check('PRIVATE 게시는 공개 상세에서 404(feed 정합)', publishPrivateFeedCheck.status === 404, `status=${publishPrivateFeedCheck.status}`);
     await sleep(450);
 
     // ── 계정삭제 purge — 신규 테이블(trip_daily_courses/trip_item_decorations/idempotency_keys) orphan 방지 확인 ──

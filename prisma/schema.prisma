@@ -100,6 +100,8 @@ model Trip {
   likeCount    Int        @default(0)
   commentCount Int        @default(0)
   createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt // MP-BE-003 흡수(P2, additive) — "최근수정순" 기준(안 A: Trip 자체 필드
+  // 변경 시점만, 하위 테이블은 명시적으로 touch한 경우만 — DiaryEditorStateService.autosave() 참고)
 
   // ── TR-DATA-001 흡수(P1, additive) ──────────────────────
   status    TripStatus @default(recording) // 상태전이 검증은 P2(서비스 레이어)에서

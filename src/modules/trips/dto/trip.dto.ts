@@ -119,3 +119,17 @@ export class ListPublicTripsQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() limit?: number;
   @IsOptional() @Type(() => Number) @IsInt() offset?: number;
 }
+
+// MP-BE-003 흡수(P2) — 내 다이어리 목록 조회 쿼리. editStatus는 P1과 동일 매핑(DRAFT=recording|editing,
+// COMPLETED=completed, 신규 필드 아님). sort 기본값은 서비스에서 'updated'로 처리.
+export class ListTripsQueryDto {
+  @IsOptional() @IsIn(['DRAFT', 'COMPLETED']) editStatus?: 'DRAFT' | 'COMPLETED';
+  @IsOptional() @IsIn(['updated', 'created']) sort?: 'updated' | 'created';
+  @IsOptional() @Type(() => Number) @IsInt() @IsPositive() page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @IsPositive() pageSize?: number;
+}
+
+// MP-BE-014 흡수(P2) — 원자적 게시. friends는 이 액션의 대상이 아님(PUBLIC/PRIVATE 둘 중 하나 선택).
+export class PublishTripDto {
+  @IsIn(['private', 'public']) visibility!: 'private' | 'public';
+}

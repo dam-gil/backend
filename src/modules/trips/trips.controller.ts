@@ -9,6 +9,8 @@ import {
   ConfirmItemLocationDto,
   CreateTripDto,
   GetDailyCourseQueryDto,
+  ListTripsQueryDto,
+  PublishTripDto,
   SetItemDecorationDto,
   SetTripCoverDto,
   UpdateTripDto,
@@ -24,6 +26,7 @@ import {
   TripDto,
   TripItemDecorationDto,
   TripItemDto,
+  TripListResponseDto,
   TripTimelineResponseDto,
 } from './dto/trip-response.dto';
 
@@ -45,11 +48,14 @@ export class TripsController {
     return this.trips.create(u.id, dto);
   }
 
-  @ApiOperation({ summary: '내 여행 목록(최근 시작순)' })
-  @ApiResponse({ status: 200, type: [TripDto] })
+  @ApiOperation({
+    summary: '내 다이어리 목록(editStatus 필터 + 정렬 + 페이지네이션) — MP-BE-003',
+    description: 'sort 기본값 updated(Trip.updatedAt desc), page/pageSize 기본 1/20',
+  })
+  @ApiResponse({ status: 200, type: TripListResponseDto })
   @Get()
-  list(@CurrentUser() u: AuthUser) {
-    return this.trips.list(u.id);
+  list(@CurrentUser() u: AuthUser, @Query() query: ListTripsQueryDto) {
+    return this.trips.list(u.id, query);
   }
 
   @ApiOperation({ summary: '여행 타임라인(여행 정보 + 기록 목록, 촬영시각순)' })
@@ -80,6 +86,17 @@ export class TripsController {
   @Put(':id')
   update(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateTripDto) {
     return this.trips.update(u.id, BigInt(id), dto);
+  }
+
+  @ApiOperation({
+    summary: '원자적 게시(공개범위 선택 + 완료 전환을 한 번에) — MP-BE-013/014',
+    description: '게시 전 참조 미디어(표지·기록·편집 캔버스) ready 검증, 실패 시 전부 무변경(트랜잭션 롤백)',
+  })
+  @ApiResponse({ status: 200, type: TripDto })
+  @ApiResponse({ status: 409, description: 'INVALID_STATUS_TRANSITION | PUBLISH_VALIDATION_FAILED(detail.issues)' })
+  @Patch(':id/publish')
+  publish(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: PublishTripDto) {
+    return this.trips.publish(u.id, BigInt(id), dto);
   }
 
   @ApiOperation({ summary: '여행 삭제(소프트 삭제 — 기록은 유지, 삭제 후 본인에게도 404)' })
