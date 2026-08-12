@@ -31,6 +31,13 @@ enum MediaKind {
   video
 }
 
+// MP-BE-007 흡수(P3) — trip_record(여행 중 촬영/기록에 연결) | gallery_upload(마이페이지 편집 중
+// 갤러리에서 추가, tripItemId 없이 tripId로만 트립에 귀속). 기존 업로드는 전부 trip_record(DEFAULT).
+enum MediaSourceType {
+  trip_record
+  gallery_upload
+}
+
 enum MediaStatus {
   pending
   encoding
@@ -56,6 +63,9 @@ model User {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @default(now()) @updatedAt
   deletedAt    DateTime?
+
+  // MP-BE-001/002 흡수(P3, additive, nullable — 백필 불필요) — 마이페이지 소개글.
+  bio String?
 
   @@unique([provider, providerId])
   @@map("users")
@@ -245,6 +255,13 @@ model Media {
   bytes       BigInt?
   status      MediaStatus @default(pending)
   createdAt   DateTime    @default(now())
+
+  // MP-BE-007 흡수(P3, additive) — 갤러리 업로드(tripItemId 없이 editor_state의 IMAGE 객체로만
+  // 참조됨)가 소속 트립을 직접 참조하는 경로. resolveTripForMedia()의 3번째 경로(006 접근제어)가
+  // 이 필드를 봄 — 없으면 갤러리 사진은 tripItemId/coverMediaId 둘 다 안 걸려 공개 다이어리에서도
+  // 절대 못 봄(갭). trip_record(기존 전부)는 계속 null로 두고 tripItemId 경유로만 해석(무회귀).
+  tripId     BigInt?
+  sourceType MediaSourceType @default(trip_record)
 
   // TR-SRV-007 흡수(additive) — "지금 아무 데도 안 붙어있게 된 시점"의 타임스탬프. 생성 시 기본
   // now()(아직 어디에도 안 붙었으니 후보), addItem()/setCover() 로 실제 연결되는 순간 null 로 해제,

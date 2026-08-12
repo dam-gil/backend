@@ -5,9 +5,11 @@ import {
   IsOptional,
   IsString,
   Length,
+  Matches,
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { PROFILE_NAME_MAX_LENGTH, PROFILE_NAME_MIN_LENGTH, PROFILE_NAME_PATTERN } from '../../users/users.constants';
 
 /** 약관 동의 (필수: terms/privacy/age14 는 true 여야 가입 가능 — 서비스에서 검증) */
 export class AgreementsDto {
@@ -24,7 +26,11 @@ export class AgreementsDto {
 export class SignupDto {
   @IsEmail() email!: string;
   @IsString() @MinLength(8) password!: string;
-  @IsString() @Length(1, 40) nickname!: string;
+  // MP-BE-002 흡수(P3) — updateMe()와 동일 규칙(가입/수정 시점 이름 규칙 정합)
+  @IsString()
+  @Length(PROFILE_NAME_MIN_LENGTH, PROFILE_NAME_MAX_LENGTH, { message: `이름은 ${PROFILE_NAME_MIN_LENGTH}~${PROFILE_NAME_MAX_LENGTH}자여야 합니다.` })
+  @Matches(PROFILE_NAME_PATTERN, { message: '이름에 허용되지 않는 문자가 포함되어 있습니다(한글/영문/숫자/공백만 허용).' })
+  nickname!: string;
 
   @ValidateNested()
   @Type(() => AgreementsDto)

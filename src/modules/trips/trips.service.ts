@@ -174,9 +174,17 @@ export class TripsService {
   }
 
   /** 여행 END */
+  /**
+   * MP-BE-004 흡수(P3) — 여행종료 → 편집(DRAFT=editing) 전이. recording일 때만 editing으로 전이하고
+   * (멱등 — 이미 editing/completed면 status 그대로, endedAt만 갱신), visibility는 절대 안 건드림
+   * (Trip.visibility @default(private)가 이미 기본 비공개를 보장 — public 전환은 오직 P2 publish()로만).
+   */
   async end(userId: bigint, tripId: bigint) {
-    await this.ownedTrip(userId, tripId);
-    return this.prisma.trip.update({ where: { id: tripId }, data: { endedAt: new Date() } });
+    const trip = await this.ownedTrip(userId, tripId);
+    return this.prisma.trip.update({
+      where: { id: tripId },
+      data: { endedAt: new Date(), ...(trip.status === 'recording' ? { status: 'editing' } : {}) },
+    });
   }
 
   /**

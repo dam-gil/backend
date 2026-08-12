@@ -24,7 +24,13 @@ export class MediaService {
     private readonly processor: MediaProcessor,
   ) {}
 
-  /** 1) presigned 업로드 URL 발급 + Media(pending) 생성 — mime 은 DTO 화이트리스트(TR-SRV-002)로 이미 검증됨 */
+  /**
+   * 1) presigned 업로드 URL 발급 + Media(pending) 생성 — mime 은 DTO 화이트리스트(TR-SRV-002)로 이미 검증됨.
+   * MP-BE-007 흡수(P3) — sourceType='gallery_upload'면 tripId 필수 + 소유권 확인(§2-4 ownedTrip과
+   * 동일 패턴, 로컬 중복정의 — DiaryEditorStateService와 동일 이유). 갤러리 미디어는 tripItemId 없이
+   * 이 tripId로만 트립에 귀속되고, editor_state의 IMAGE 객체가 mediaId로 참조한다(§4-2 대로 crop과
+   * 배치는 분리 유지, 여긴 "어느 트립 소속인지"만).
+   */
   async createUploadUrl(userId: bigint, dto: CreateUploadDto) {
     const kind = mediaKind(dto.mime);
     if (dto.bytes > MAX_BYTES[kind]) {
@@ -33,10 +39,26 @@ export class MediaService {
         message: `${kind} 최대 ${MAX_BYTES[kind] / 1024 / 1024}MB 초과 신고값`,
       });
     }
+
+    let tripId: bigint | undefined;
+    if (dto.sourceType === 'gallery_upload') {
+      tripId = BigInt(dto.tripId!);
+      const trip = await this.prisma.trip.findFirst({ where: { id: tripId, userId, isDeleted: false } });
+      if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
+    }
+
     const ext = MIME_EXT[dto.mime];
     // mediaId 를 키에 쓰기 위해 먼저 생성 후 storageKey 확정
     const media = await this.prisma.media.create({
-      data: { ownerId: userId, mime: dto.mime, bytes: BigInt(dto.bytes), status: 'pending', storageKey: '' },
+      data: {
+        ownerId: userId,
+        mime: dto.mime,
+        bytes: BigInt(dto.bytes),
+        status: 'pending',
+        storageKey: '',
+        sourceType: dto.sourceType ?? 'trip_record',
+        tripId,
+      },
     });
     const storageKey = `media/${userId}/${media.id}/original.${ext}`;
     await this.prisma.media.update({ where: { id: media.id }, data: { storageKey } });
@@ -100,6 +122,8 @@ export class MediaService {
    * 파생 키를 다시 계산할 뿐 별도 DB 컬럼은 없음(processor 의 저장 규칙과 동일하게 맞춰야 함).
    * TR-SRV-006: 소유자는 항상 허용. 비소유자는 이 미디어가 속한 Trip이 public && !isDeleted 일
    * 때만 허용(공개 다이어리 열람) — 그 외(private/friends/삭제됨/어디에도 안 속함)는 403.
+   * MP-BE-007 흡수(P3): 갤러리 업로드(Media.tripId, tripItemId 없음)도 동일 규칙 — resolveTripForMedia()
+   * 3번째 경로가 tripId를 직접 봐서 트립을 찾음(006 무약화, 갤러리라고 예외 없음).
    * TR-SRV-005: 비소유자 분기는 이 시점에 이미 "이 Trip은 public" 이 확정된 뒤라 추가 쿼리 없이 그대로
    * 공개 TTL/Cache-Control 적용. 소유자 분기는 그 소유자의 트립이 실제론 public 이어도(추가 조회 없이는
    * 알 수 없음) 항상 비공개 값 사용 — 확인 안 된 걸 공개로 내보내는 쪽보다 안전한 방향으로 고정.
@@ -109,7 +133,7 @@ export class MediaService {
     if (!media) throw new NotFoundException({ code: 'NOT_FOUND', message: '미디어를 찾을 수 없음' });
     const isOwner = media.ownerId === userId;
     if (!isOwner) {
-      const trip = await this.resolveTripForMedia(media.id, media.tripItemId);
+      const trip = await this.resolveTripForMedia(media.id, media.tripItemId, media.tripId);
       // friends 는 아직 로직이 없어(P1) 소유자 외엔 private 과 동일하게 차단 — 'public' 만 명시 허용.
       if (!trip || trip.isDeleted || trip.visibility !== 'public') {
         throw new ForbiddenException({ code: 'FORBIDDEN', message: '권한 없음' });
@@ -154,12 +178,13 @@ export class MediaService {
   }
 
   /**
-   * 미디어가 속한 Trip 조회(있으면) — 역참조 경로가 두 갈래라 둘 다 확인해야 함:
+   * 미디어가 속한 Trip 조회(있으면) — 역참조 경로가 세 갈래라 전부 확인해야 함:
    * ① tripItemId 로 연결된 일반 기록 미디어, ② setCover() 로 tripItemId 없이 바로 지정된 표지 미디어
-   * (Trip.coverMediaId). 하나만 확인하면 공개 다이어리의 표지(또는 반대로 일반 기록)가 정당한
-   * 비소유자에게도 403 나는 회귀가 생김.
+   * (Trip.coverMediaId), ③ MP-BE-007 흡수(P3) — Media.tripId 로 직접 귀속된 갤러리 업로드
+   * (tripItemId도 coverMediaId도 아님, editor_state의 IMAGE 객체가 mediaId로만 참조). 하나라도
+   * 빠지면 그 경로로 붙은 미디어는 공개 다이어리에서도 정당한 비소유자에게 403 나는 회귀가 생김.
    */
-  private async resolveTripForMedia(mediaId: bigint, tripItemId: bigint | null) {
+  private async resolveTripForMedia(mediaId: bigint, tripItemId: bigint | null, tripId: bigint | null) {
     if (tripItemId != null) {
       const item = await this.prisma.tripItem.findUnique({ where: { id: tripItemId }, select: { tripId: true } });
       if (item) {
@@ -169,6 +194,10 @@ export class MediaService {
         });
         if (trip) return trip;
       }
+    }
+    if (tripId != null) {
+      const trip = await this.prisma.trip.findUnique({ where: { id: tripId }, select: { visibility: true, isDeleted: true } });
+      if (trip) return trip;
     }
     return this.prisma.trip.findFirst({ where: { coverMediaId: mediaId }, select: { visibility: true, isDeleted: true } });
   }

@@ -258,6 +258,14 @@ ALTER INDEX "regions_parentId_idx" RENAME TO "tour_regions_parentId_idx";
   3. 진짜 shadow DB가 필요하면 두 번째 PGlite 인스턴스를 별도 포트로 띄워 그걸 shadow로 지정.
 - 적용 후 `npx prisma migrate status`로 pending 확인하는 습관을 들일 것 — 특히 운영 DB를
   다룰 때(§5-3 배포 함정 참고).
+- **⚠️ additive NOT NULL 컬럼은 반드시 DEFAULT/백필과 함께**: 기존 행이 있는 운영 테이블에
+  DEFAULT 없는 NOT NULL 컬럼을 추가하면 마이그레이션이 그 자리에서 실패한다. 로컬 dev DB는
+  해당 테이블이 비어있는 경우가 많아 `prisma migrate dev`가 DEFAULT 없이 SQL을 만들어줘도
+  로컬에선 통과해버려서 이 문제를 가린다(MP 흡수 P1의 `DiaryEditorState.dayNumber`, P2의
+  `Trip.updatedAt`에서 실제로 겪음 — 둘 다 로컬은 빈 테이블이라 통과했지만 생성된
+  `migration.sql`은 운영의 기존 행 앞에서 그대로 실패했을 것). 생성된 `migration.sql`을 항상
+  열어서, 기존 행이 있는 테이블에 NOT NULL 컬럼을 추가하는 줄엔 `DEFAULT ...`가 붙어있는지
+  직접 확인할 것(nullable 컬럼은 해당 없음).
 
 ---
 
