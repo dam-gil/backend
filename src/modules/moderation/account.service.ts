@@ -98,6 +98,8 @@ export class AccountService {
     ops.push(this.prisma.behaviorLog.deleteMany({ where: { userId } }));
     // TR-BE-014 흡수(P6) — idempotency_keys도 userId 스칼라 FK(cascade 없음), per-user 데이터라 purge 대상
     ops.push(this.prisma.idempotencyKey.deleteMany({ where: { userId } }));
+    // MP 흡수(P6) — feedbacks도 userId 스칼라 FK(cascade 없음), per-user 데이터라 purge 대상
+    ops.push(this.prisma.feedback.deleteMany({ where: { userId } }));
     // 4) 문의는 지원 이력 유지 위해 de-link, 신고는 분리보관(그대로)
     ops.push(this.prisma.inquiry.updateMany({ where: { userId }, data: { userId: null } }));
     // 5) 회원정보 비식별화(tombstone) — 재로그인 차단 + 이메일 재사용 가능

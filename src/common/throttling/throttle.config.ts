@@ -24,3 +24,7 @@ export const EXPENSIVE_BURST_TTL_MS = 2_000;
 // 인증(로그인/재발급 등) — 완전 면제는 아니지만 이중클릭·프론트 자동 재발급 재시도에 안 걸리게 burst 만 완화.
 export const AUTH_BURST_LIMIT = 10; // 2초당 10회
 export const AUTH_BURST_TTL_MS = 2_000;
+
+// MP-BE-019 흡수(P6) — 피드백 등록. 비정상 반복 제출 방지가 목적이라 DEFAULT(60/60s)보다 훨씬 빡빡하게.
+export const FEEDBACK_LIMIT = 3; // 60초당 3회
+export const FEEDBACK_TTL_MS = 60_000;
