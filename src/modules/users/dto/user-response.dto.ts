@@ -33,6 +33,9 @@ export class MeResponseDto {
   @ApiProperty()
   nickname!: string;
 
+  @ApiProperty({ nullable: true, description: 'MP-BE-001/002 — 마이페이지 소개글' })
+  bio!: string | null;
+
   @ApiProperty({ example: 'local', description: 'local | kakao' })
   provider!: string;
 

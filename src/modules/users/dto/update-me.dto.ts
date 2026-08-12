@@ -1,6 +1,17 @@
-import { IsOptional, IsString, Length } from 'class-validator';
+import { IsOptional, IsString, Length, Matches } from 'class-validator';
+import { PROFILE_BIO_MAX_LENGTH, PROFILE_NAME_MAX_LENGTH, PROFILE_NAME_MIN_LENGTH, PROFILE_NAME_PATTERN } from '../users.constants';
 
-/** User 본체 수정(닉네임 등 — UserProfile 이 아니라 User 모델 필드). */
+/** User 본체 수정(닉네임·소개 — UserProfile 이 아니라 User 모델 필드). */
 export class UpdateMeDto {
-  @IsOptional() @IsString() @Length(1, 40) nickname?: string;
+  @IsOptional()
+  @IsString()
+  @Length(PROFILE_NAME_MIN_LENGTH, PROFILE_NAME_MAX_LENGTH, { message: `이름은 ${PROFILE_NAME_MIN_LENGTH}~${PROFILE_NAME_MAX_LENGTH}자여야 합니다.` })
+  @Matches(PROFILE_NAME_PATTERN, { message: '이름에 허용되지 않는 문자가 포함되어 있습니다(한글/영문/숫자/공백만 허용).' })
+  nickname?: string;
+
+  // MP-BE-001/002 흡수(P3) — 소개글, additive nullable(User.bio)
+  @IsOptional()
+  @IsString()
+  @Length(0, PROFILE_BIO_MAX_LENGTH, { message: `소개글은 최대 ${PROFILE_BIO_MAX_LENGTH}자까지 입력할 수 있습니다.` })
+  bio?: string;
 }

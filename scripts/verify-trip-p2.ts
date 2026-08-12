@@ -787,6 +787,104 @@ async function main() {
     check('PRIVATE 게시는 공개 상세에서 404(feed 정합)', publishPrivateFeedCheck.status === 404, `status=${publishPrivateFeedCheck.status}`);
     await sleep(450);
 
+    // ── MP 흡수 P3(MP-BE-004): end() 멱등 status 전이 ──
+    const endTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'MP3 종료전이 검증용' } });
+    const endTripId = endTrip.json.id;
+    await sleep(450);
+    check('생성 직후 status=recording', endTrip.json?.status === 'recording', `status=${endTrip.json?.status}`);
+
+    const endFirst = await hit(`/api/v1/trips/${endTripId}/end`, { method: 'PATCH', token });
+    check(
+      'MP-BE-004 end() → recording에서 editing으로 전이 + endedAt 기록',
+      endFirst.status === 200 && endFirst.json?.status === 'editing' && typeof endFirst.json?.endedAt === 'string',
+      `status=${endFirst.status} body.status=${endFirst.json?.status} endedAt=${endFirst.json?.endedAt}`,
+    );
+    check('DRAFT(editing) 전환 후에도 visibility는 기본 private 그대로', endFirst.json?.visibility === 'private', `visibility=${endFirst.json?.visibility}`);
+    await sleep(450);
+
+    const endSecond = await hit(`/api/v1/trips/${endTripId}/end`, { method: 'PATCH', token });
+    check('end() 재호출은 멱등 — status=editing 그대로 유지', endSecond.status === 200 && endSecond.json?.status === 'editing', `status=${endSecond.json?.status}`);
+    await sleep(450);
+
+    // completed 상태에서 end() 재호출해도 completed 유지(뒤로 안 돌아감)
+    const endPublish = await hit(`/api/v1/trips/${endTripId}/publish`, { method: 'PATCH', token, body: { visibility: 'private' } });
+    check('publish로 completed 전환(사전조건)', endPublish.status === 200 && endPublish.json?.status === 'completed', `status=${endPublish.status}`);
+    await sleep(450);
+    const endAfterCompleted = await hit(`/api/v1/trips/${endTripId}/end`, { method: 'PATCH', token });
+    check('completed 상태에서 end() 재호출해도 editing으로 안 돌아감(status=completed 유지)', endAfterCompleted.json?.status === 'completed', `status=${endAfterCompleted.json?.status}`);
+    await sleep(450);
+
+    // ── MP 흡수 P3(MP-BE-007): 미디어 sourceType + 갤러리 추가 + 006 접근제어 3번째 경로 ──
+    const galleryTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'MP3 갤러리 검증용' } });
+    const galleryTripId = galleryTrip.json.id;
+    await sleep(450);
+    await hit(`/api/v1/trips/${galleryTripId}/status`, { method: 'PATCH', token, body: { status: 'editing' } });
+    await sleep(450);
+
+    // sourceType 생략 시 기존 그대로(trip_record 기본값) — 무회귀 확인
+    const defaultUpload = await hit('/api/v1/media/upload-url', { method: 'POST', token, body: { mime: 'image/jpeg', bytes: 1000 } });
+    check('sourceType 생략 업로드도 201(무회귀)', defaultUpload.status === 201, `status=${defaultUpload.status}`);
+    const defaultUploadMedia = await prisma.media.findUnique({ where: { id: BigInt(defaultUpload.json.mediaId) } });
+    check('sourceType 생략 시 기본값 trip_record + tripId=null', defaultUploadMedia?.sourceType === 'trip_record' && defaultUploadMedia?.tripId === null, `sourceType=${defaultUploadMedia?.sourceType} tripId=${defaultUploadMedia?.tripId}`);
+    await sleep(450);
+
+    // gallery_upload인데 tripId 누락 — 400
+    const galleryNoTripId = await hit('/api/v1/media/upload-url', { method: 'POST', token, body: { mime: 'image/jpeg', bytes: 1000, sourceType: 'gallery_upload' } });
+    check('gallery_upload인데 tripId 누락은 400', galleryNoTripId.status === 400, `status=${galleryNoTripId.status}`);
+    await sleep(450);
+
+    // 존재하지 않는 트립에 갤러리 업로드 시도 — 404(존재 노출 방지, ownedTrip과 동일 관례)
+    const galleryOtherTrip = await hit('/api/v1/media/upload-url', { method: 'POST', token, body: { mime: 'image/jpeg', bytes: 1000, sourceType: 'gallery_upload', tripId: 999999999 } });
+    check('존재하지 않는 tripId로 갤러리 업로드는 404', galleryOtherTrip.status === 404, `status=${galleryOtherTrip.status}`);
+    await sleep(450);
+
+    // 정상 갤러리 업로드 — sourceType/tripId 저장 확인
+    const galleryUpload = await hit('/api/v1/media/upload-url', { method: 'POST', token, body: { mime: 'image/jpeg', bytes: 1000, sourceType: 'gallery_upload', tripId: Number(galleryTripId) } });
+    check('갤러리 업로드 201', galleryUpload.status === 201, `status=${galleryUpload.status}`);
+    const galleryMediaId = galleryUpload.json.mediaId;
+    const galleryMediaRow = await prisma.media.findUnique({ where: { id: BigInt(galleryMediaId) } });
+    check(
+      'MP-BE-007 sourceType=gallery_upload + tripId 저장(tripItemId는 없음)',
+      galleryMediaRow?.sourceType === 'gallery_upload' && galleryMediaRow?.tripId === BigInt(galleryTripId) && galleryMediaRow?.tripItemId === null,
+      `sourceType=${galleryMediaRow?.sourceType} tripId=${galleryMediaRow?.tripId} tripItemId=${galleryMediaRow?.tripItemId}`,
+    );
+    // 실제 S3 업로드/complete()는 이 검증 범위 밖(TR-SRV-002가 이미 커버) — ready로 직접 전환해 이후 단계 진행
+    await prisma.media.update({ where: { id: BigInt(galleryMediaId) }, data: { status: 'ready' } });
+    await sleep(450);
+
+    // editor_state의 IMAGE 객체로 참조(mediaId만, tripItemId 없이) — MP-BE-007 ③④⑤
+    const galleryAutosave = await hit(`/api/v1/trips/${galleryTripId}/editor/autosave`, {
+      method: 'POST',
+      token,
+      body: {
+        dayNumber: 1,
+        revision: 0,
+        editorState: { objects: [{ objectId: 'g1', objectType: 'IMAGE', x: 0, y: 0, width: 100, height: 100, rotation: 0, layer: 1, mediaId: galleryMediaId }] },
+      },
+    });
+    check('갤러리 미디어를 editor_state IMAGE 객체로 참조 저장 성공', galleryAutosave.status === 200, `status=${galleryAutosave.status}`);
+    await sleep(450);
+
+    // 006 접근제어 — 갤러리 미디어도 비공개 트립이면 소유자 아닌 남은 차단(무약화 확인)
+    const GALLERY_OTHER_USER = 90003;
+    const otherToken = tokenFor(GALLERY_OTHER_USER);
+    const galleryAccessPrivate = await hit(`/api/v1/media/${galleryMediaId}`, { token: otherToken });
+    check('비공개 트립의 갤러리 미디어는 소유자 아니면 403(006 무약화)', galleryAccessPrivate.status === 403, `status=${galleryAccessPrivate.status}`);
+    await sleep(450);
+
+    // 공개 게시 후엔 접근 가능해야 함(2번 해결안 — Media.tripId 경로가 실제로 열어줌)
+    const galleryPublish = await hit(`/api/v1/trips/${galleryTripId}/publish`, { method: 'PATCH', token, body: { visibility: 'public' } });
+    check('갤러리 미디어 참조 트립도 정상 게시(013 통과 — ready+본인소유)', galleryPublish.status === 200 && galleryPublish.json?.visibility === 'public', `status=${galleryPublish.status} body=${JSON.stringify(galleryPublish.json)}`);
+    await sleep(450);
+
+    const galleryAccessPublic = await hit(`/api/v1/media/${galleryMediaId}`, { token: otherToken });
+    check(
+      'MP-BE-007 해결안 ② 실측 — 공개 트립이면 갤러리 미디어도 소유자 아닌 사용자가 접근 가능',
+      galleryAccessPublic.status === 200 && typeof galleryAccessPublic.json?.url === 'string',
+      `status=${galleryAccessPublic.status} body=${JSON.stringify(galleryAccessPublic.json)}`,
+    );
+    await sleep(450);
+
     // ── 계정삭제 purge — 신규 테이블(trip_daily_courses/trip_item_decorations/idempotency_keys) orphan 방지 확인 ──
     // update도 명시 — 이전 실행에서 이미 tombstone(deletedAt 설정)된 상태로 남아있으면 upsert의 빈
     // update:{}로는 안 풀려서 deleteAccount()가 매번 404를 냄(반복 실행 시 재현됐던 스크립트 버그).

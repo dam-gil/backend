@@ -13,24 +13,27 @@ export class UsersService {
     private readonly account: AccountService,
   ) {}
 
-  /** 내 정보 + 취향 프로필 (비밀번호 해시는 절대 노출 금지) */
+  /** 내 정보 + 취향 프로필 (비밀번호 해시는 절대 노출 금지) — MP-BE-001: 이름·소개·식별자 포함. */
   async me(userId: bigint) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, email: true, nickname: true, provider: true, status: true, createdAt: true, updatedAt: true },
+      select: { id: true, email: true, nickname: true, bio: true, provider: true, status: true, createdAt: true, updatedAt: true },
     });
     if (!user) throw new NotFoundException({ code: 'NOT_FOUND', message: '사용자를 찾을 수 없음' });
     const profile = await this.prisma.userProfile.findUnique({ where: { userId } });
     return { ...user, profile };
   }
 
-  /** User 본체 수정(닉네임 등) — 변경 시 updatedAt 자동 갱신(@updatedAt). */
+  /** User 본체 수정(닉네임·소개, MP-BE-002) — 변경 시 updatedAt 자동 갱신(@updatedAt). 본인만(JWT 소유자 스코프). */
   async updateMe(userId: bigint, dto: UpdateMeDto) {
-    if (dto.nickname === undefined) return this.me(userId);
+    if (dto.nickname === undefined && dto.bio === undefined) return this.me(userId);
     const user = await this.prisma.user.update({
       where: { id: userId },
-      data: { nickname: dto.nickname },
-      select: { id: true, email: true, nickname: true, provider: true, status: true, createdAt: true, updatedAt: true },
+      data: {
+        ...(dto.nickname !== undefined ? { nickname: dto.nickname } : {}),
+        ...(dto.bio !== undefined ? { bio: dto.bio } : {}),
+      },
+      select: { id: true, email: true, nickname: true, bio: true, provider: true, status: true, createdAt: true, updatedAt: true },
     });
     return user;
   }
