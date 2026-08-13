@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
+import { AccountDeletionJobDto } from '../../moderation/dto/account-deletion-response.dto';
 
 export class UserProfileDto {
   @ApiProperty({ type: [String], example: ['자연', '역사문화'] })
@@ -72,22 +73,13 @@ export class AgreementDto {
   agreedAt!: string;
 }
 
-export class DeleteAccountPurgedDto {
-  @ApiProperty() trips!: number;
-  @ApiProperty() courses!: number;
-  @ApiProperty() behaviorLogs!: number;
-  @ApiProperty() s3Objects!: number;
-  @ApiProperty() othersTripsLikeAdjusted!: number;
-  @ApiProperty() othersTripsCommentAdjusted!: number;
-}
-
+// MP-BE-022/024 흡수(P4) — 이전엔 { deleted, purged, retained } 였으나, tombstone-즉시+per-target
+// 상태추적 구조로 바뀌면서 job(AccountDeletionJobDto와 동일 모양)을 포함하는 형태로 변경(breaking,
+// 아직 프론트 핸드오프 전이라 지금 바꾸는 게 낫다고 판단 — P2 GET /trips 때와 동일한 결정).
 export class DeleteAccountResponseDto {
   @ApiProperty({ example: true })
   deleted!: boolean;
 
-  @ApiProperty({ type: DeleteAccountPurgedDto })
-  purged!: DeleteAccountPurgedDto;
-
-  @ApiProperty({ example: { reports: 'reporterId 분리보관' } })
-  retained!: Record<string, string>;
+  @ApiProperty({ type: AccountDeletionJobDto })
+  job!: AccountDeletionJobDto;
 }
