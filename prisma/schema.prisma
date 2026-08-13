@@ -713,3 +713,45 @@ model ExternalApiDailyStat {
   @@unique([service, date])
   @@map("external_api_daily_stats")
 }
+
+// ── MP 흡수(P6) — 설정·피드백·서비스 문서 (MP-BE-018/019/020, 우리에 아예 없던 신규 도메인) ──
+enum FeedbackType {
+  service_opinion
+  feature_request
+  bug_report
+  other
+}
+
+// MP-BE-019 흡수 — userId 필수(로그인 필수로 감, MP의 비로그인 허용과 다름 — 우리 컨벤션에
+// OptionalJwtAuthGuard 류가 없어 다른 도메인과 정합 유지). 계정삭제 purge 등록 대상(§2-1).
+model Feedback {
+  id        BigInt       @id @default(autoincrement())
+  userId    BigInt
+  type      FeedbackType
+  content   String
+  createdAt DateTime     @default(now())
+
+  @@index([userId])
+  @@map("feedbacks")
+}
+
+enum ServiceDocumentType {
+  guide
+  terms
+  privacy_policy
+}
+
+// MP-BE-018/020 흡수 — 이전 버전은 삭제 안 하고 isActive=false 로만 전환(이력 보존). 사용자
+// 소유 리소스 아님 → 계정삭제 purge 대상 아님(§2-1 해당없음).
+model ServiceDocument {
+  id           BigInt              @id @default(autoincrement())
+  documentType ServiceDocumentType
+  version      String
+  url          String
+  effectiveAt  DateTime
+  isActive     Boolean             @default(false) // documentType 별로 현재 true 는 최대 1개(서비스 레이어가 트랜잭션으로 보장)
+  createdAt    DateTime            @default(now())
+
+  @@index([documentType, isActive])
+  @@map("service_documents")
+}
