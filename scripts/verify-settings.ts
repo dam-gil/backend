@@ -194,6 +194,10 @@ async function main() {
     await sleep(450);
 
     // ── purge: 계정삭제 후 feedbacks orphan 없음 ──
+    // MP 흡수 P4 — AccountDeletionJob은 감사로그라 purge 대상에서 제외돼 이전 실행 것이 남아있으면
+    // confirmDeletion()이 멱등하게 그 job을 그대로 반환하고 이번 실행 데이터는 실제로 안 지움(재현된
+    // 버그, trips:verify와 동일 이유) — 실행 전 명시적으로 정리.
+    await prisma.accountDeletionJob.deleteMany({ where: { userId: BigInt(TEST_USER) } });
     const purge = await hit('/api/v1/account', { method: 'DELETE', token });
     check('계정삭제 200', purge.status === 200, `status=${purge.status}`);
     const feedbacksAfterPurge = await prisma.feedback.findMany({ where: { userId: BigInt(TEST_USER) } });

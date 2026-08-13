@@ -776,3 +776,19 @@ model ServiceDocument {
   @@index([documentType, isActive])
   @@map("service_documents")
 }
+
+// MP-BE-021 흡수(P5) — 기기별(세션별) 로그아웃을 위해 refresh를 stateful로. 로그인 1회 = row 1개
+// (같은 세션 안에서의 refresh()는 이 row를 in-place 갱신, 새 row 안 만듦 — CURRENT_DEVICE 로그아웃이
+// 항상 정확히 "그 세션 하나"를 가리키게). tokenVersion(전역 카운터, 기존 그대로 유지)과는 별개 체크로
+// AND 추가 — access/기존 refresh 흐름 무회귀. userId 참조 → 계정삭제 purge 대상(§2-1, misc target).
+model RefreshToken {
+  id        BigInt    @id @default(autoincrement())
+  userId    BigInt
+  tokenHash String    @unique // sha256 hex — 원문 저장 금지
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}

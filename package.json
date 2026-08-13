@@ -33,7 +33,8 @@
     "media:cleanup": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/media-cleanup.ts",
     "documents:seed": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/seed-service-documents.ts",
     "settings:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-settings.ts",
-    "account-deletion:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-account-deletion.ts"
+    "account-deletion:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-account-deletion.ts",
+    "refresh-token:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-refresh-token.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",

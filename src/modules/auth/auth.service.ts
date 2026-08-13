@@ -7,11 +7,18 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import { createHash } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AGREEMENT_VERSION, REQUIRED_AGREEMENTS } from '../users/agreements.constants';
 import { AgreementsDto, SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import { KakaoLoginDto } from './dto/kakao-login.dto';
+import { LogoutDto } from './dto/logout.dto';
+
+/** 원문 저장 금지 — refresh 토큰 문자열의 sha256 해시만 RefreshToken.tokenHash 에 보관. */
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
 
 interface KakaoProfile {
   id: number;
@@ -226,15 +233,51 @@ export class AuthService {
     if (payload.ver !== user.tokenVersion) {
       throw new UnauthorizedException({ code: 'TOKEN_REVOKED', message: '로그아웃되어 만료된 토큰' });
     }
-    return this.issueTokens(user.id, user.tokenVersion);
+
+    // MP-BE-021 흡수(P5) — 기존 체크(서명·typ·유저 active·tokenVersion)는 전부 위 그대로, 여기에
+    // RefreshToken row 유효성(존재+미revoke+미만료)만 AND로 추가. 이 도입 이전에 발급된 refresh
+    // 토큰은 대응 row가 없어 여기서 막힘(하위호환 — 강제 재로그인, 설계안 §4).
+    const tokenHash = hashToken(refreshToken);
+    const tokenRow = await this.prisma.refreshToken.findUnique({ where: { tokenHash } });
+    if (!tokenRow || tokenRow.userId !== user.id || tokenRow.revokedAt || tokenRow.expiresAt <= new Date()) {
+      throw new UnauthorizedException({ code: 'TOKEN_REVOKED', message: '로그아웃되어 만료된 토큰' });
+    }
+
+    // in-place 갱신(같은 row) — 회전 안 함(설계안 §2): 매 refresh마다 새 row가 쌓이지 않고, 이
+    // 세션(row) 하나가 CURRENT_DEVICE 로그아웃의 대상으로 refresh 여러 번 이후에도 안정적으로 유지.
+    return this.issueTokens(user.id, user.tokenVersion, tokenRow.id);
   }
 
-  /** 로그아웃 — tokenVersion 증가로 그때까지 발급된 refresh 토큰 전부(모든 기기) 무효화. */
-  async logout(userId: bigint): Promise<void> {
-    await this.prisma.user.update({ where: { id: userId }, data: { tokenVersion: { increment: 1 } } });
+  /**
+   * MP-BE-021 흡수(P5) — scope 생략 시 기존과 동일하게 all_devices(하위호환, §"지킬 것" auth 무회귀).
+   * current_device: 이 요청에 실린 refreshToken 하나의 row만 revoke — 다른 세션(row)은 tokenVersion도
+   * 안 바뀌고 그 row도 안 건드리므로 그대로 살아있음.
+   * all_devices: 기존 그대로 tokenVersion++(모든 세션이 이걸로 이미 막힘) + 전체 row revoke(일관성,
+   * 이중 방어 — 없어도 tokenVersion 체크가 이미 막지만 row 상태도 정확하게 맞춰둠).
+   */
+  async logout(userId: bigint, dto: LogoutDto): Promise<{ success: true; scope: string }> {
+    const scope = dto.scope ?? 'all_devices';
+    if (scope === 'current_device') {
+      const tokenHash = hashToken(dto.refreshToken!);
+      await this.prisma.refreshToken.updateMany({
+        where: { userId, tokenHash, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    } else {
+      await this.prisma.$transaction([
+        this.prisma.user.update({ where: { id: userId }, data: { tokenVersion: { increment: 1 } } }),
+        this.prisma.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } }),
+      ]);
+    }
+    return { success: true, scope };
   }
 
-  private async issueTokens(userId: bigint, tokenVersion: number): Promise<TokenPair> {
+  /**
+   * replaceRowId 를 주면(=refresh() 경로) 기존 RefreshToken row를 in-place 갱신, 안 주면(=신규
+   * 로그인/가입) 새 row를 생성 — signup/login/kakao/refresh 전부 이 메서드 하나만 거치므로 어느
+   * 경로든 RefreshToken row 누락 없이 항상 같이 생성/갱신됨(설계안 §1).
+   */
+  private async issueTokens(userId: bigint, tokenVersion: number, replaceRowId?: bigint): Promise<TokenPair> {
     const secret = this.config.get<string>('JWT_SECRET');
     const accessTtl = Number(this.config.get('JWT_ACCESS_TTL')) || 900;
     const refreshTtl = Number(this.config.get('JWT_REFRESH_TTL')) || 1209600;
@@ -244,6 +287,15 @@ export class AuthService {
       this.jwt.signAsync({ sub, typ: 'access' }, { secret, expiresIn: accessTtl }),
       this.jwt.signAsync({ sub, typ: 'refresh', ver: tokenVersion }, { secret, expiresIn: refreshTtl }),
     ]);
+
+    const tokenHash = hashToken(refresh);
+    const expiresAt = new Date(Date.now() + refreshTtl * 1000);
+    if (replaceRowId != null) {
+      await this.prisma.refreshToken.update({ where: { id: replaceRowId }, data: { tokenHash, expiresAt, revokedAt: null } });
+    } else {
+      await this.prisma.refreshToken.create({ data: { userId, tokenHash, expiresAt } });
+    }
+
     return { access, refresh };
   }
 }

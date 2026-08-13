@@ -11,8 +11,9 @@ import { CacheService } from '../../common/cache/cache.service';
 import { AuthService } from './auth.service';
 import { SignupDto } from './dto/signup.dto';
 import { LoginDto, RefreshDto } from './dto/login.dto';
+import { LogoutDto } from './dto/logout.dto';
 import { KakaoLoginDto, KakaoOAuthLoginQueryDto } from './dto/kakao-login.dto';
-import { TokenPairDto } from './dto/auth-response.dto';
+import { LogoutResponseDto, TokenPairDto } from './dto/auth-response.dto';
 
 const KAKAO_OAUTH_STATE_TTL_SEC = 600; // 브라우저로 카카오 로그인·동의 화면을 오가는 동안의 여유(10분)
 
@@ -111,13 +112,16 @@ export class AuthController {
     return this.auth.kakaoOAuthCallback(code, cached?.agreements);
   }
 
-  @ApiOperation({ summary: '로그아웃 — 발급된 모든 기기의 refresh 토큰 무효화(tokenVersion 증가)' })
-  @ApiResponse({ status: 204, description: '본문 없음' })
+  @ApiOperation({
+    summary: '로그아웃 — MP-BE-021: scope 생략 시 all_devices(기존과 동일). current_device는 refreshToken 필요',
+    description: 'current_device: 이 refreshToken 세션만 로그아웃, 다른 기기는 유지. all_devices: 전체 기기 로그아웃',
+  })
+  @ApiResponse({ status: 200, type: LogoutResponseDto })
   @Post('logout')
-  @HttpCode(HttpStatus.NO_CONTENT)
+  @HttpCode(HttpStatus.OK)
   @ApiBearerAuth('access-token')
   @UseGuards(JwtAuthGuard)
-  async logout(@CurrentUser() user: AuthUser) {
-    await this.auth.logout(user.id);
+  logout(@CurrentUser() user: AuthUser, @Body() dto: LogoutDto) {
+    return this.auth.logout(user.id, dto);
   }
 }
