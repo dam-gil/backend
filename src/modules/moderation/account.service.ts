@@ -85,7 +85,9 @@ export class AccountService {
     // MP-BE-024 — tombstone + job 생성을 한 트랜잭션으로: "tombstone 됐는데 job 없음"/"job 있는데
     // tombstone 안 됨" 불일치를 안 만듦. tokenVersion 증가로 즉시 refresh 무효화(logout()과 동일 메커니즘,
     // refresh()는 이미 status/deletedAt도 별도 검사해서 tokenVersion 증가 없이도 막히지만 이중 방어).
-    const [, job] = await this.prisma.$transaction([
+    // MP-BE-021 흡수(P5) — RefreshToken row도 같은 트랜잭션에서 전부 revoke(tokenVersion 체크가 이미
+    // 막지만, row 상태도 즉시 정확하게 맞춰둠 — 설계안 §3). 실제 삭제는 misc target에서.
+    const [, , job] = await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: userId },
         data: {
@@ -97,6 +99,7 @@ export class AccountService {
           tokenVersion: { increment: 1 },
         },
       }),
+      this.prisma.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } }),
       this.prisma.accountDeletionJob.create({ data: { userId, status: 'processing', targets: initialTargets } }),
     ]);
 
@@ -265,6 +268,9 @@ export class AccountService {
     await this.prisma.$transaction([
       this.prisma.idempotencyKey.deleteMany({ where: { userId } }),
       this.prisma.feedback.deleteMany({ where: { userId } }),
+      // MP-BE-021 흡수(P5) — refresh_tokens도 userId 스칼라 FK(cascade 없음), tombstone 트랜잭션에서
+      // 이미 전부 revoke됐지만 실제 행 삭제는 여기서(§2-1 purge 대상)
+      this.prisma.refreshToken.deleteMany({ where: { userId } }),
       this.prisma.inquiry.updateMany({ where: { userId }, data: { userId: null } }),
     ]);
   }

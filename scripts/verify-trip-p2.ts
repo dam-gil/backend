@@ -893,6 +893,12 @@ async function main() {
       create: { id: BigInt(TEST_USER), email: `verify-p5-${TEST_USER}@test.local`, nickname: 'p5검증' },
       update: { deletedAt: null, status: 'active', email: `verify-p5-${TEST_USER}@test.local`, nickname: 'p5검증' },
     });
+    // MP 흡수 P4(MP-BE-022) — confirmDeletion()은 AccountDeletionJob이 이미 있으면(감사로그라 purge
+    // 대상에서 제외돼 이전 실행 것이 그대로 남아있음) 새로 안 지우고 그 job을 그대로 반환(멱등) —
+    // 이 스크립트가 매번 같은 TEST_USER를 재사용해서 이전 실행의 stale job이 있으면 이번 실행이 만든
+    // 데이터를 실제로는 안 지우고 넘어가는 재현된 버그가 있었음(같은 이유로 다른 verify 스크립트들은
+    // 실행 전에 이미 이 정리를 함) — 그래서 여기서도 실행 전에 명시적으로 지움.
+    await prisma.accountDeletionJob.deleteMany({ where: { userId: BigInt(TEST_USER) } });
     const purge = await hit('/api/v1/account', { method: 'DELETE', token });
     check('계정삭제 200', purge.status === 200, `status=${purge.status}`);
 

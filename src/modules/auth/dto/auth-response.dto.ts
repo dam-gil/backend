@@ -7,3 +7,9 @@ export class TokenPairDto {
   @ApiProperty({ description: 'JWT refresh 토큰(수명 김) — POST /auth/refresh 로 access 재발급' })
   refresh!: string;
 }
+
+// MP-BE-021 흡수(P5)
+export class LogoutResponseDto {
+  @ApiProperty({ example: true }) success!: boolean;
+  @ApiProperty({ example: 'all_devices', description: 'current_device | all_devices' }) scope!: string;
+}
