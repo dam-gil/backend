@@ -3,7 +3,7 @@ import { PlaceCategoryCode, PlaceMatchType, PlaceMergeCandidateStatus, PlaceOpti
 import { PrismaService } from '../../prisma/prisma.service';
 import { NormalizedPlace } from './place-normalizer';
 import { AUTO_MATCH_THRESHOLD, CANDIDATE_RADIUS_KM, REVIEW_THRESHOLD, computeContentHash, scorePlaceMatch } from './place-dedup';
-
+import { evaluatePlaceCoordinate } from './place-coordinate-quality';
 // 위도 1도 ≈ 111km — 바운딩박스 사전필터 폭(정확한 반경 판정은 place-dedup.ts 의 haversine 이 함).
 const DEG_PER_KM = 1 / 111;
 // 밀집 지역(예: 번화가)에서 후보가 과도하게 많아 스코어링이 폭주하지 않도록 방어적 상한.
@@ -40,6 +40,50 @@ export class PlaceMasterService {
       return { id: link.placeId, created: false };
     }
 
+    // Place row는 존재하지만 PlaceExternalLink가 유실된 경우 self-healing.
+    // Place.externalSource/externalPlaceId는 최초 생성 source를 보존하므로
+    // 동일 source + externalPlaceId인 경우 PRIMARY link를 복구한다.
+    const existingPrimaryPlace = await this.prisma.place.findUnique({
+      where: {
+        externalSource_externalPlaceId: {
+          externalSource: source,
+          externalPlaceId: place.externalPlaceId,
+        },
+      },
+    });
+
+    if (existingPrimaryPlace) {
+      await this.prisma.placeExternalLink.upsert({
+        where: {
+          source_externalPlaceId: {
+            source,
+            externalPlaceId: place.externalPlaceId,
+          },
+        },
+        create: {
+          placeId: existingPrimaryPlace.id,
+          source,
+          externalPlaceId: place.externalPlaceId,
+          matchType: PlaceMatchType.PRIMARY,
+        },
+        update: {
+          placeId: existingPrimaryPlace.id,
+        },
+      });
+
+      await this.updatePlaceSnapshot(existingPrimaryPlace.id, place);
+
+      this.logger.warn(
+        `PlaceExternalLink 복구: ${source}:${place.externalPlaceId} -> ${existingPrimaryPlace.id}`,
+      );
+
+      return {
+        id: existingPrimaryPlace.id,
+        created: false,
+      };
+    }
+
+
     const match = await this.findBestCrossSourceMatch(place);
 
     if (match && match.score >= AUTO_MATCH_THRESHOLD) {
@@ -74,32 +118,95 @@ export class PlaceMasterService {
     });
   }
 
-  /** ② 반경 내 기존 place 들과 스코어링해 최고점 후보 하나만 반환(없으면 null). */
-  private async findBestCrossSourceMatch(place: NormalizedPlace): Promise<{ placeId: string; score: number } | null> {
-    if (place.lat == null || place.lng == null) return null;
-    const latDelta = CANDIDATE_RADIUS_KM * DEG_PER_KM;
-    const lngDelta = latDelta / Math.max(0.2, Math.cos((place.lat * Math.PI) / 180));
-    const nearby = await this.prisma.place.findMany({
-      where: {
-        lat: { gte: place.lat - latDelta, lte: place.lat + latDelta },
-        lng: { gte: place.lng - lngDelta, lte: place.lng + lngDelta },
-      },
-      take: MAX_MATCH_CANDIDATES,
-    });
-    if (!nearby.length) return null;
+  /** 반경 내 "다른 출처만 연결된" 기존 place와 비교해 최고점 후보 하나만 반환. */
+private async findBestCrossSourceMatch(
+  place: NormalizedPlace,
+): Promise<{ placeId: string; score: number } | null> {
+  if (place.lat == null || place.lng == null) return null;
 
-    let best: { placeId: string; score: number } | null = null;
-    for (const cand of nearby) {
-      const result = scorePlaceMatch(
-        { title: place.title, addr1: place.addr1, jibunAddr: place.jibunAddr, phone: place.phone, lat: place.lat, lng: place.lng },
-        { title: cand.title, addr1: cand.addr1, jibunAddr: cand.jibunAddr, phone: cand.phone, lat: cand.lat, lng: cand.lng },
-      );
-      if (!best || result.score > best.score) best = { placeId: cand.id, score: result.score };
+  const source = place.externalSource as PlaceSource;
+  const oppositeSource =
+    source === PlaceSource.tour
+      ? PlaceSource.kakao
+      : PlaceSource.tour;
+
+  const latDelta = CANDIDATE_RADIUS_KM * DEG_PER_KM;
+  const lngDelta =
+    latDelta /
+    Math.max(
+      0.2,
+      Math.cos((place.lat * Math.PI) / 180),
+    );
+
+  const nearby = await this.prisma.place.findMany({
+    where: {
+      lat: {
+        gte: place.lat - latDelta,
+        lte: place.lat + latDelta,
+      },
+      lng: {
+        gte: place.lng - lngDelta,
+        lte: place.lng + lngDelta,
+      },
+
+      // Place.externalSource가 아니라 PlaceExternalLink가
+      // 실제 source 연결의 기준이다.
+      externalLinks: {
+        // 반대 source 연결이 반드시 있어야 함
+        some: {
+          source: oppositeSource,
+        },
+
+        // 현재 입력과 같은 source가 이미 연결된 Place는 제외
+        none: {
+          source,
+        },
+      },
+    },
+
+    take: MAX_MATCH_CANDIDATES,
+  });
+
+  if (!nearby.length) return null;
+
+  let best: { placeId: string; score: number } | null = null;
+
+  for (const cand of nearby) {
+    const result = scorePlaceMatch(
+      {
+        title: place.title,
+        addr1: place.addr1,
+        jibunAddr: place.jibunAddr,
+        phone: place.phone,
+        lat: place.lat,
+        lng: place.lng,
+      },
+      {
+        title: cand.title,
+        addr1: cand.addr1,
+        jibunAddr: cand.jibunAddr,
+        phone: cand.phone,
+        lat: cand.lat,
+        lng: cand.lng,
+      },
+    );
+
+    if (!best || result.score > best.score) {
+      best = {
+        placeId: cand.id,
+        score: result.score,
+      };
     }
-    return best;
   }
 
+  return best;
+}
+
   private async createPlace(place: NormalizedPlace, needsReview: boolean) {
+    const coordinateQuality = evaluatePlaceCoordinate(
+    place.lat,
+    place.lng,
+    );
     const now = new Date();
     const created = await this.prisma.place.create({
       data: {
@@ -125,6 +232,8 @@ export class PlaceMasterService {
         needsReview,
         lastSeenAt: now,
         lastSyncedAt: now,
+        coordinateStatus: coordinateQuality.status,
+        isSearchable: coordinateQuality.isSearchable,
       },
     });
     await this.prisma.placeExternalLink.create({
@@ -152,6 +261,10 @@ export class PlaceMasterService {
 
   /** ④ 내용 해시가 그대로면 조회 확인만 갱신(쓰기 최소화), 바뀐 경우에만 실제 컬럼을 갱신. */
   private async updatePlaceSnapshot(placeId: string, place: NormalizedPlace): Promise<void> {
+    const coordinateQuality = evaluatePlaceCoordinate(
+    place.lat,
+    place.lng,
+    );
     const now = new Date();
     const newHash = computeContentHash(place);
     const existing = await this.prisma.place.findUnique({ where: { id: placeId }, select: { contentHash: true } });
@@ -182,6 +295,8 @@ export class PlaceMasterService {
         contentHash: newHash,
         lastSeenAt: now,
         lastSyncedAt: now,
+        coordinateStatus: coordinateQuality.status,
+        isSearchable: coordinateQuality.isSearchable,
       },
     });
   }
