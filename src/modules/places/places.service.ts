@@ -18,6 +18,28 @@ const TTL = {
 // 카카오 Local 일일 쿼터(무료 티어 기본 100,000/day) — TourAPI(900/900)보다 훨씬 넉넉해 별도 카운터로 분리
 const KAKAO_DAILY_QUOTA = 90000;
 
+export type FestivalStatus = 'ongoing' | 'upcoming' | 'ended' | 'unknown';
+
+/**
+ * 오늘 날짜를 KST(UTC+9) 기준 YYYYMMDD 로. 국내 축제 일정과 비교하는 값이라 서버 타임존(운영 EC2 는
+ * UTC)이 아니라 KST 로 판정해야 한다 — UTC 기준이면 매일 09:00 KST 이전(=전날 UTC) 구간에서 하루
+ * 어긋나 "오늘 끝나는 축제"가 ended 로 보인다.
+ * (참고: 기존 festivals() 의 기본 eventStartDate 는 예전부터 UTC 기준이었고, 이번엔 무회귀 원칙상
+ *  그대로 뒀다 — 그쪽은 TourAPI 필터 파라미터라 하루 차이가 결과에 거의 영향을 안 준다.)
+ */
+export function kstTodayYmd(): string {
+  const kst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return kst.toISOString().slice(0, 10).replace(/-/g, '');
+}
+
+/** YYYYMMDD 문자열 비교(사전순=날짜순이라 파싱 불필요). 날짜가 없으면 unknown. (export 는 경계값 검증용) */
+export function festivalStatus(startYmd: string | undefined, endYmd: string | undefined, todayYmd: string): FestivalStatus {
+  if (!startYmd || !endYmd) return 'unknown';
+  if (todayYmd < startYmd) return 'upcoming';
+  if (todayYmd > endYmd) return 'ended';
+  return 'ongoing';
+}
+
 export interface PlaceDetail {
   common: Record<string, any> | null;
   intro: Record<string, any> | null;
@@ -235,19 +257,46 @@ export class PlacesService {
     return res.items[0] ?? null;
   }
 
-  /** 축제 (기간 겹침) */
-  async festivals(date?: string, areaCode?: string, rows = '12'): Promise<TourApiResult> {
+  /**
+   * 축제 (기간 겹침). 페이지네이션(page/pageSize)과 item 별 진행상태(status)를 추가하되, 기존
+   * 응답 필드(totalCount/items)와 기존 파라미터(date/areaCode/rows)는 그대로 둔다(비파괴).
+   *
+   * status 는 TourAPI 가 안 주는 계산값이다 — intro 의 progresstype/festivaltype 은 실측상 자주
+   * 비어있어(표본 3건 중 2건 null/빈문자열) 신뢰할 수 없어서, eventstartdate/eventenddate 와
+   * 오늘(KST)을 직접 비교해서 만든다.
+   *
+   * ⚠️ 서버사이드 status "필터"는 일부러 안 만든다 — TourAPI 는 status 개념이 없어 상류로 못 밀고,
+   * 페이지 안에서 걸러내면 totalCount 와 실제 개수가 어긋난다(필터 전 총계라). 대신 모든 item 에
+   * status 를 붙여 내려주고 필터링은 프론트가 한다(합의된 계약).
+   */
+  async festivals(date?: string, areaCode?: string, rows = '12', page = 1, pageSize?: number): Promise<TourApiResult> {
     const start = date || new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const key = `tour:festival:${start}:${areaCode ?? 'all'}:${rows}`;
-    return this.cache.wrap(key, TTL.festival, () =>
+    const numOfRows = String(pageSize ?? Number(rows));
+    const pageNo = String(page);
+    const key = `tour:festival:${start}:${areaCode ?? 'all'}:${numOfRows}:${pageNo}`;
+    const result = await this.cache.wrap(key, TTL.festival, () =>
       this.callGuarded('searchFestival2', {
-        numOfRows: rows,
-        pageNo: '1',
+        numOfRows,
+        pageNo,
         arrange: 'A',
         eventStartDate: start,
         areaCode,
       }),
     );
+
+    const today = kstTodayYmd();
+    const items = result.items.map((item) => ({
+      ...item,
+      status: festivalStatus(item.eventstartdate as string | undefined, item.eventenddate as string | undefined, today),
+    }));
+
+    const total = result.totalCount;
+    return {
+      ...result,
+      items,
+      total,
+      hasNext: Number(pageNo) * Number(numOfRows) < total,
+    } as TourApiResult;
   }
 
   /** 지역기반 후보 수집 (추천용 — areaBasedList2). 유형별로 캐시. */

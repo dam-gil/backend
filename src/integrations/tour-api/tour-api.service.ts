@@ -24,6 +24,10 @@ export interface TourApiResult {
   totalCount: number;
   items: Record<string, any>[];
   degraded?: boolean; // AI-SRV-012 — place_cache 폴백으로 대체된 결과면 true(PlacesService 가 채움)
+  // 목록 페이지네이션(현재 /festivals 만 사용) — totalCount 와 중복이지만 우리 목록 응답 컨벤션
+  // ({items,total,hasNext})에 맞춘 별칭. 기존 totalCount 를 안 없애려고 둘 다 유지(비파괴).
+  total?: number;
+  hasNext?: boolean;
 }
 
 /**
