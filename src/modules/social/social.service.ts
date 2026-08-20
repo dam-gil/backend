@@ -141,7 +141,16 @@ export class SocialService {
     const places = ids.length
       ? await this.prisma.placeCache.findMany({
           where: { contentId: { in: ids } },
-          select: { contentId: true, title: true, addr1: true, firstImage: true, lat: true, lng: true, contentTypeId: true },
+          select: {
+              contentId: true,
+              title: true,
+              addr1: true,
+              firstImage: true,
+              lat: true,
+              lng: true,
+              contentTypeId: true,
+              placeType: true,
+          },
         })
       : [];
     const placeById = new Map(places.map((p) => [p.contentId, p]));

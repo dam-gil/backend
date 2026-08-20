@@ -48,6 +48,13 @@ export class PlaceCacheSummaryDto {
   @ApiProperty({ nullable: true }) lat!: number | null;
   @ApiProperty({ nullable: true }) lng!: number | null;
   @ApiProperty({ nullable: true }) contentTypeId!: string | null;
+  @ApiProperty({
+   nullable: true,
+   example: 'attraction',
+   description:
+     '정규화 장소 유형: attraction/culture/activity/shopping/food/cafe/lodging/event',
+})
+placeType!: string | null;
 }
 
 export class SavedPlaceItemDto {

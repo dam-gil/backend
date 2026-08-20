@@ -433,6 +433,7 @@ model Region {
   adjacentFrom RegionAdjacency[]       @relation("AdjFrom")
   adjacentTo   RegionAdjacency[]       @relation("AdjTo")
   places       Place[] // AI-DATA-002 ⑨ — 모든 장소가 동일한 region_id 를 참조
+  festivals    Festival[] // Festival/event data
   trips        TripRegion[] // TR-DATA-002 흡수(P1) — 다이어리:지역 태깅
 
   @@index([level])
@@ -479,6 +480,41 @@ model RegionAlias {
   @@map("region_aliases")
 }
 
+model Festival {
+  id         String @id // festival:{TourAPI contentid}
+  source     String @default("TourAPI")
+  externalId String @unique
+
+  name     String
+  address  String?
+  regionId String?
+  lat      Float?
+  lng      Float?
+
+  eventStartDate DateTime? @db.Date
+  eventEndDate   DateTime? @db.Date
+
+  cat1 String?
+  cat2 String?
+  cat3 String?
+
+  coordinateStatus PlaceCoordinateStatus @default(UNKNOWN)
+  isSearchable     Boolean               @default(true)
+  excludeReason    String?
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  lastSyncedAt DateTime?
+  lastSeenAt   DateTime?
+
+  region Region? @relation(fields: [regionId], references: [id])
+
+  @@index([regionId, isSearchable])
+  @@index([eventStartDate, eventEndDate])
+  @@index([coordinateStatus])
+  @@map("festivals")
+}
+
 model Place {
   id String @id // place_id
 
@@ -492,6 +528,8 @@ model Place {
   regionId  String? // AI-DATA-001 Region 참조
   image     String?
   status    PlaceStatus @default(UNKNOWN) // 운영 상태(②) — ACTIVE·INACTIVE·UNKNOWN(⑧)
+  coordinateStatus PlaceCoordinateStatus @default(UNKNOWN)
+  isSearchable     Boolean               @default(true)
 
   // AI-DATA-004 ④⑤ 중복판별 보조 필드
   contentHash String? // title+addr1+jibunAddr+phone+lat+lng 로 계산한 해시 — 재수집 시 실제 변경 여부를 필드별 비교 없이 한 번에 확인
@@ -534,6 +572,15 @@ model Place {
   @@index([status])
   @@index([needsReview])
   @@map("places")
+}
+
+enum PlaceCoordinateStatus {
+  UNKNOWN
+  VALID
+  MISSING_COORDINATE
+  ZERO_COORDINATE
+  OUT_OF_RANGE
+  SWAPPED_SUSPECTED
 }
 
 model PlaceExternalLink {
