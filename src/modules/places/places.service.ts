@@ -1,9 +1,11 @@
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { Prisma, RegionSource } from '@prisma/client';
 import { CacheService } from '../../common/cache/cache.service';
 import { TourApiResult, TourApiService } from '../../integrations/tour-api/tour-api.service';
 import { KakaoLocalService, KakaoSearchResult } from '../../integrations/kakao-local/kakao-local.service';
 import { RegionsService } from '../regions/regions.service';
 import { PlaceCacheService } from './place-cache.service';
+import { PrismaService } from '../../prisma/prisma.service';
 
 // 캐시 TTL(초) — docs/04_BACKEND_DESIGN §6.1
 const TTL = {
@@ -40,6 +42,33 @@ export function festivalStatus(startYmd: string | undefined, endYmd: string | un
   return 'ongoing';
 }
 
+function festivalDateToYmd(value: Date | null): string | undefined {
+  if (!value) return undefined;
+  return value.toISOString().slice(0, 10).replace(/-/g, '');
+}
+
+function parseFestivalYmd(value: string): Date | null {
+  if (!/^\d{8}$/.test(value)) {
+    return null;
+  }
+
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(4, 6));
+  const day = Number(value.slice(6, 8));
+
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  return date;
+}
+
 export interface PlaceDetail {
   common: Record<string, any> | null;
   intro: Record<string, any> | null;
@@ -73,6 +102,7 @@ export class PlacesService {
     private readonly cache: CacheService,
     private readonly placeCache: PlaceCacheService,
     private readonly regions: RegionsService,
+    private readonly prisma: PrismaService,
   ) {}
 
   /** 실호출 래퍼: 쿼터 소비 → 초과 시 503 */
@@ -296,6 +326,122 @@ export class PlacesService {
       items,
       total,
       hasNext: Number(pageNo) * Number(numOfRows) < total,
+    } as TourApiResult;
+  }
+
+  /**
+   * Festival canonical DB list.
+   * Existing festivals() stays TourAPI-backed until nationwide preload is complete.
+   */
+  async festivalsFromDb(
+    date?: string,
+    areaCode?: string,
+    rows = '12',
+    page = 1,
+    pageSize?: number,
+  ): Promise<TourApiResult> {
+    const startYmd = date || kstTodayYmd();
+
+    const startDate = parseFestivalYmd(startYmd);
+
+    if (!startDate) {
+      throw new HttpException(
+        { code: 'VALIDATION', message: 'date must be valid YYYYMMDD.' },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const parsedPageSize = pageSize ?? Number(rows);
+    const take =
+      Number.isFinite(parsedPageSize) && parsedPageSize > 0
+        ? Math.min(Math.floor(parsedPageSize), 100)
+        : 12;
+
+    const currentPage =
+      Number.isFinite(page) && page > 0
+        ? Math.floor(page)
+        : 1;
+
+    const where: Prisma.FestivalWhereInput = {
+      isSearchable: true,
+      eventEndDate: { gte: startDate },
+    };
+
+    if (areaCode) {
+      where.region = {
+        is: {
+          mappings: {
+            some: {
+              source: RegionSource.tour,
+              OR: [
+                { externalCode: areaCode },
+                { externalCode: { startsWith: `${areaCode}_` } },
+              ],
+            },
+          },
+        },
+      };
+    }
+
+    const [totalCount, festivals] = await this.prisma.$transaction([
+      this.prisma.festival.count({ where }),
+      this.prisma.festival.findMany({
+        where,
+        orderBy: [
+          { eventStartDate: 'asc' },
+          { name: 'asc' },
+        ],
+        skip: (currentPage - 1) * take,
+        take,
+        include: {
+          region: {
+            include: {
+              mappings: {
+                where: { source: RegionSource.tour },
+              },
+            },
+          },
+        },
+      }),
+    ]);
+
+    const today = kstTodayYmd();
+
+    const items = festivals.map((festival) => {
+      const start = festivalDateToYmd(festival.eventStartDate);
+      const end = festivalDateToYmd(festival.eventEndDate);
+
+      const tourMapping =
+        festival.region?.mappings.find((mapping) =>
+          mapping.externalCode.includes('_'),
+        ) ?? festival.region?.mappings[0];
+
+      const [mappedAreaCode, mappedSigunguCode] =
+        tourMapping?.externalCode.split('_') ?? [];
+
+      return {
+        contentid: festival.externalId,
+        contenttypeid: '15',
+        title: festival.name,
+        addr1: festival.address ?? '',
+        mapx: festival.lng === null ? '' : String(festival.lng),
+        mapy: festival.lat === null ? '' : String(festival.lat),
+        eventstartdate: start ?? '',
+        eventenddate: end ?? '',
+        cat1: festival.cat1 ?? '',
+        cat2: festival.cat2 ?? '',
+        cat3: festival.cat3 ?? '',
+        areacode: mappedAreaCode ?? areaCode ?? '',
+        sigungucode: mappedSigunguCode ?? '',
+        status: festivalStatus(start, end, today),
+      };
+    });
+
+    return {
+      totalCount,
+      items,
+      total: totalCount,
+      hasNext: currentPage * take < totalCount,
     } as TourApiResult;
   }
 

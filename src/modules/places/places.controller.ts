@@ -59,6 +59,25 @@ export class PlacesController {
     return this.places.festivals(date, areaCode, rows ?? '12', Number(page) || 1, pageSize ? Number(pageSize) : undefined);
   }
 
+  @ApiOperation({ summary: '축제 목록 DB 조회 검증용' })
+  @ApiResponse({ status: 200, type: FestivalListResponseDto })
+  @Get('festivals/db')
+  festivalsFromDb(
+    @Query('date') date?: string,
+    @Query('areaCode') areaCode?: string,
+    @Query('rows') rows?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    return this.places.festivalsFromDb(
+      date,
+      areaCode,
+      rows ?? '12',
+      Number(page) || 1,
+      pageSize ? Number(pageSize) : undefined,
+    );
+  }
+
   @ApiOperation({
     summary: '축제 상세(공통정보+축제 전용 소개+이미지+주변 축제)',
     description: 'GET /places/{contentId}?contentTypeId=15 와 동일 데이터·동일 캐시를 쓰는 축제 전용 별칭(프론트 계약 가독성용).',
