@@ -5,6 +5,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { join } from 'node:path';
 import { AppModule } from './app.module';
 import { resolveAppEnv, logLevelsFor } from './config/app-env';
 
@@ -17,6 +18,10 @@ async function bootstrap() {
   const appEnv = resolveAppEnv();
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: false, logger: logLevelsFor(appEnv) });
   const config = app.get(ConfigService);
+
+  // 다이어리 편집기 폰트 등 공개 정적 에셋. 프론트에서는 /fonts/<파일명>으로 로드한다.
+  // process.cwd()를 기준으로 잡아 로컬(ts-node)과 배포(dist/src/main.js)에서 동일하게 동작한다.
+  app.useStaticAssets(join(process.cwd(), 'public'));
 
   // AI-SRV-013: Caddy(리버스 프록시)가 EC2 안에서 앱과 같은 호스트로 딱 한 홉만 앞에 있음
   // (08_DEPLOYMENT.md — app 은 127.0.0.1:3100 에만 바인딩) — trust proxy=1 로 정확히 그 한 홉만

@@ -1,0 +1,67 @@
+/*
+ * 다이어리 편집기용 웹폰트.
+ * editorState의 fontFamily에는 아래의 안정적인 family 이름(diary-font-N)을 저장한다.
+ */
+@font-face {
+  font-family: 'diary-font-1';
+  src: url('./1_font.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'diary-font-2';
+  src: url('./2_font.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'diary-font-3';
+  src: url('./3_font.otf') format('opentype');
+  font-style: normal;
+  font-weight: 300;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'diary-font-4';
+  src: url('./4_font.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'diary-font-5';
+  src: url('./5_font.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'diary-font-6';
+  src: url('./6_font.otf') format('opentype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'diary-font-7';
+  src: url('./7_font.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'diary-font-8';
+  src: url('./8_font.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
