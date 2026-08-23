@@ -9,6 +9,17 @@ const DEG_PER_KM = 1 / 111;
 // 밀집 지역(예: 번화가)에서 후보가 과도하게 많아 스코어링이 폭주하지 않도록 방어적 상한.
 const MAX_MATCH_CANDIDATES = 50;
 
+function sameCoordinate(
+  left: number | null | undefined,
+  right: number | null | undefined,
+): boolean {
+  if (left == null || right == null) {
+    return left == null && right == null;
+  }
+
+  return left.toFixed(6) === right.toFixed(6);
+}
+
 /**
  * AI-DATA-003 ⑦ + AI-DATA-004 ①②③⑤⑥ — 사용자가 실제 선택하거나 AI 코스에 포함한 외부 장소를
  * 공통 Place Master와 연결한다. place-normalizer.ts 로 정규화한 값만 받는다(원본 아이템 직접 X —
@@ -267,12 +278,19 @@ private async findBestCrossSourceMatch(
     );
     const now = new Date();
     const newHash = computeContentHash(place);
-    const existing = await this.prisma.place.findUnique({ where: { id: placeId }, select: { contentHash: true } });
+    const existing = await this.prisma.place.findUnique({
+      where: { id: placeId },
+      select: { contentHash: true, lat: true, lng: true },
+    });
 
     if (existing?.contentHash === newHash) {
       await this.prisma.place.update({ where: { id: placeId }, data: { lastSeenAt: now, lastSyncedAt: now } });
       return;
     }
+
+    const coordinatesChanged =
+      !sameCoordinate(existing?.lat, place.lat) ||
+      !sameCoordinate(existing?.lng, place.lng);
 
     await this.prisma.place.update({
       where: { id: placeId },
@@ -283,6 +301,14 @@ private async findBestCrossSourceMatch(
         phone: place.phone,
         lat: place.lat,
         lng: place.lng,
+        ...(coordinatesChanged
+          ? {
+              emdName: null,
+              riName: null,
+              legalRegionCode: null,
+              regionEnrichedAt: null,
+            }
+          : {}),
         regionId: place.regionId ?? undefined, // null 이면 기존 값 유지(더 부실한 소스가 나중에 지역정보를 지우지 않게)
         image: place.image ?? undefined,
         status: PlaceStatus.ACTIVE,

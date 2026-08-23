@@ -77,6 +77,12 @@ async function coord2RegionCode(x: string, y: string): Promise<KakaoRegionDoc[]>
 const sidoRegionId = (code: string) => `sido:${code}`;
 const sggRegionId = (sidoCode: string, sggCode: string) => `sgg:${sidoCode}_${sggCode}`;
 
+// TourAPI 호환 데이터에는 남아 있지만 현재 서비스 Region에서는 사용하지 않는 폐지 행정구역.
+const EXCLUDED_TOUR_SGG_CODES = new Set([
+  '39_1',
+  '39_2',
+]);
+
 /** ① + ② 시·도 수집 → Region + tour 매핑. */
 async function upsertSido(): Promise<TourItem[]> {
   const { items } = await callTour('areaCode2', { numOfRows: '30', pageNo: '1' });
@@ -100,9 +106,14 @@ async function upsertSido(): Promise<TourItem[]> {
 /** ① + ② 시·군·구 수집(시·도별) → Region + tour 매핑. */
 async function upsertSgg(sido: TourItem): Promise<TourItem[]> {
   const { items } = await callTour('areaCode2', { numOfRows: '50', pageNo: '1', areaCode: sido.code });
+  const serviceItems: TourItem[] = [];
   for (const sgg of items) {
-    const id = sggRegionId(sido.code, sgg.code);
     const externalCode = `${sido.code}_${sgg.code}`;
+    if (EXCLUDED_TOUR_SGG_CODES.has(externalCode)) {
+      console.log(`  [①②-skip] ${sido.name} ${sgg.name}(${externalCode}): 폐지 행정구역 건너뜀`);
+      continue;
+    }
+    const id = sggRegionId(sido.code, sgg.code);
     await prisma.region.upsert({
       where: { id },
       create: { id, level: RegionLevel.sgg, name: sgg.name, parentId: sidoRegionId(sido.code) },
@@ -113,8 +124,9 @@ async function upsertSgg(sido: TourItem): Promise<TourItem[]> {
       create: { regionId: id, source: RegionSource.tour, externalCode, externalName: sgg.name },
       update: { regionId: id, externalName: sgg.name },
     });
+    serviceItems.push(sgg);
   }
-  return items;
+  return serviceItems;
 }
 
 /**

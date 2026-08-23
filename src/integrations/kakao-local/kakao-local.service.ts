@@ -31,6 +31,21 @@ export interface KakaoPlace {
   distance: string;
 }
 
+export interface KakaoRegionDocument {
+  region_type: 'H' | 'B';
+  code: string;
+  address_name: string;
+  region_1depth_name: string;
+  region_2depth_name: string;
+  region_3depth_name: string;
+  region_4depth_name: string;
+}
+
+export interface KakaoRegionResult {
+  documents: KakaoRegionDocument[];
+  legalRegion: KakaoRegionDocument | null;
+}
+
 export interface KakaoSearchResult {
   totalCount: number;
   items: KakaoPlace[];
@@ -58,6 +73,10 @@ export class KakaoLocalService {
   /** 카테고리 기반 좌표 주변 검색(카페=CE7, 음식점=FD6). x=lng, y=lat, radius 미터(최대 20000, 카카오 제약). */
   async searchByCategory(categoryGroupCode: string, x: string, y: string, radius: number, size = 15): Promise<KakaoSearchResult> {
     return withRetry((attempt) => this.searchByCategoryOnce(categoryGroupCode, x, y, radius, size, attempt));
+  }
+
+  async coord2RegionCode(x: string, y: string): Promise<KakaoRegionResult> {
+    return withRetry((attempt) => this.coord2RegionCodeOnce(x, y, attempt));
   }
 
   private async searchByCategoryOnce(
@@ -126,5 +145,66 @@ export class KakaoLocalService {
     const items = json?.documents ?? [];
     logResult(true, { httpStatus: res.status, resultCount: items.length });
     return { totalCount: json?.meta?.total_count ?? 0, items };
+  }
+
+  private async coord2RegionCodeOnce(x: string, y: string, attempt: number): Promise<KakaoRegionResult> {
+    if (!this.key) throw new KakaoApiError('KAKAO_REST_KEY is not configured', 'CONFIG', false);
+
+    const qs = new URLSearchParams({
+      x,
+      y,
+      input_coord: 'WGS84',
+    });
+    const url = `${BASE}/geo/coord2regioncode.json?${qs.toString()}`;
+
+    const maskedParams = maskSensitiveParams({ x, y, input_coord: 'WGS84' });
+    const startedAtNs = process.hrtime.bigint();
+    const logResult = (success: boolean, extra: Record<string, unknown>) => {
+      const durationMs = Math.round((Number(process.hrtime.bigint() - startedAtNs) / 1e6) * 100) / 100;
+      logStructured(this.logger, success ? 'log' : 'warn', 'external_api_call', {
+        service: 'kakao-local',
+        op: 'geo/coord2regioncode',
+        params: maskedParams,
+        durationMs,
+        success,
+        attempt,
+        ...extra,
+      });
+      void this.stats.record('kakao', success);
+    };
+
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: { Authorization: `KakaoAK ${this.key}` },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (e) {
+      logResult(false, { error: summarizeErrorDetail((e as Error).message) });
+      throw new KakaoApiError(`Request failed: ${(e as Error).message}`, 'KAKAO_UPSTREAM', true);
+    }
+
+    const text = await res.text();
+    let json: any;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      logResult(false, { httpStatus: res.status, error: summarizeErrorDetail(text) });
+      throw new KakaoApiError(
+        'Failed to parse JSON: ' + summarizeErrorDetail(text),
+        'KAKAO_UPSTREAM',
+        res.status >= 500,
+      );
+    }
+    if (!res.ok) {
+      const message = json?.message ?? summarizeErrorDetail(text);
+      logResult(false, { httpStatus: res.status, error: message });
+      throw new KakaoApiError(`API ${res.status}: ${message}`, String(res.status), res.status >= 500);
+    }
+
+    const documents: KakaoRegionDocument[] = Array.isArray(json?.documents) ? json.documents : [];
+    const legalRegion = documents.find((document) => document.region_type === 'B') ?? documents[0] ?? null;
+    logResult(true, { httpStatus: res.status, resultCount: documents.length });
+    return { documents, legalRegion };
   }
 }

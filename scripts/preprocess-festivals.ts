@@ -18,6 +18,7 @@ import { RegionLevel, RegionSource } from '@prisma/client';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { TourApiService } from '../src/integrations/tour-api/tour-api.service';
+import { AdministrativeRegionEnrichmentService } from '../src/modules/regions/administrative-region-enrichment.service';
 import { evaluatePlaceCoordinate } from '../src/modules/places/place-coordinate-quality';
 
 interface RegionTarget {
@@ -55,6 +56,7 @@ interface TourFestivalItem {
 
 let prisma: PrismaService;
 let tour: TourApiService;
+let administrativeRegionEnrichment: AdministrativeRegionEnrichmentService;
 
 const REQUEST_DELAY_MS = 150;
 
@@ -243,6 +245,66 @@ async function resolveTarget(
   );
 }
 
+async function resolveAllTargets(): Promise<RegionTarget[]> {
+  const mappings =
+    await prisma.regionExternalMapping.findMany({
+      where: {
+        source: RegionSource.tour,
+        region: {
+          is: {
+            level: RegionLevel.sgg,
+          },
+        },
+      },
+      select: {
+        regionId: true,
+        externalCode: true,
+        region: {
+          select: {
+            name: true,
+          },
+        },
+      },
+    });
+
+  const targets: RegionTarget[] = [];
+
+  for (const mapping of mappings) {
+    const matched = mapping.externalCode.match(
+      /^(\d+)_(\d+)$/,
+    );
+
+    if (!matched) {
+      continue;
+    }
+
+    targets.push({
+      regionId: mapping.regionId,
+      regionName: mapping.region.name,
+      areaCode: matched[1],
+      sigunguCode: matched[2],
+    });
+  }
+
+  targets.sort(
+    (left, right) =>
+      Number(left.areaCode) - Number(right.areaCode) ||
+      Number(left.sigunguCode) -
+        Number(right.sigunguCode),
+  );
+
+  const seenRegionIds = new Set<string>();
+
+  return targets.filter((target) => {
+    if (seenRegionIds.has(target.regionId)) {
+      return false;
+    }
+
+    seenRegionIds.add(target.regionId);
+    return true;
+  });
+}
+
 async function fetchFestivalPage(
   target: RegionTarget,
   eventStartDate: string,
@@ -320,6 +382,10 @@ async function ingestFestival(
   let updated = 0;
   let skipped = 0;
   let excluded = 0;
+  let regionEnriched = 0;
+  let regionReused = 0;
+  let regionEnrichmentFailed = 0;
+  let regionEnrichmentSkipped = 0;
 
   const statusCount = new Map<string, number>();
 
@@ -363,8 +429,74 @@ async function ingestFestival(
         },
         select: {
           id: true,
+          lat: true,
+          lng: true,
+          emdName: true,
+          riName: true,
+          legalRegionCode: true,
+          regionEnrichedAt: true,
         },
       });
+
+    let emdName: string | null = null;
+    let riName: string | null = null;
+    let legalRegionCode: string | null = null;
+    let regionEnrichedAt: Date | null = null;
+
+    if (
+      coordinateQuality.isSearchable === false ||
+      lat === null ||
+      lng === null
+    ) {
+      regionEnrichmentSkipped += 1;
+    } else if (
+      existing &&
+      existing.lat === lat &&
+      existing.lng === lng &&
+      existing.legalRegionCode?.trim()
+    ) {
+      emdName = existing.emdName;
+      riName = existing.riName;
+      legalRegionCode = existing.legalRegionCode;
+      regionEnrichedAt = existing.regionEnrichedAt;
+      regionReused += 1;
+    } else {
+      try {
+        const enrichment =
+          await administrativeRegionEnrichment.enrichByCoordinate(
+            lat,
+            lng,
+          );
+
+        if (enrichment) {
+          emdName = enrichment.emdName;
+          riName = enrichment.riName;
+          legalRegionCode = enrichment.legalRegionCode;
+          regionEnrichedAt = enrichment.regionEnrichedAt;
+          regionEnriched += 1;
+        } else {
+          regionEnrichmentFailed += 1;
+        }
+      } catch (error) {
+        emdName = null;
+        riName = null;
+        legalRegionCode = null;
+        regionEnrichedAt = null;
+        regionEnrichmentFailed += 1;
+
+        const message =
+          error instanceof Error
+            ? error.message
+            : String(error);
+
+        console.warn(
+          `[행정구역 보강 실패] externalId=${externalId} ` +
+            `name=${name} error=${message}`,
+        );
+      } finally {
+        await sleep(REQUEST_DELAY_MS);
+      }
+    }
 
     const now = new Date();
 
@@ -388,6 +520,10 @@ async function ingestFestival(
 
         lat,
         lng,
+        emdName,
+        riName,
+        legalRegionCode,
+        regionEnrichedAt,
 
         eventStartDate,
         eventEndDate,
@@ -426,6 +562,10 @@ async function ingestFestival(
 
         lat,
         lng,
+        emdName,
+        riName,
+        legalRegionCode,
+        regionEnrichedAt,
 
         eventStartDate,
         eventEndDate,
@@ -467,6 +607,10 @@ async function ingestFestival(
     updated,
     skipped,
     excluded,
+    regionEnriched,
+    regionReused,
+    regionEnrichmentFailed,
+    regionEnrichmentSkipped,
     statusCount,
   };
 }
@@ -524,8 +668,210 @@ async function printRegionSummary(
   console.log(`종료일 없음: ${noEndDate}건`);
 }
 
+async function processAllTargets(
+  args: Record<string, string>,
+  from: string,
+  rows: number,
+) {
+  if (args.region !== undefined) {
+    throw new Error(
+      '--all과 --region은 함께 사용할 수 없습니다.',
+    );
+  }
+
+  if (args.sigungu !== undefined) {
+    throw new Error(
+      '--all과 --sigungu는 함께 사용할 수 없습니다.',
+    );
+  }
+
+  let limit: number | undefined;
+
+  if (args.limit !== undefined) {
+    limit = Number(args.limit);
+
+    if (!Number.isInteger(limit) || limit <= 0) {
+      throw new Error(
+        `--limit은 1 이상의 정수여야 합니다. 현재 값=${args.limit}`,
+      );
+    }
+  }
+
+  let targets = await resolveAllTargets();
+
+  if (args.area) {
+    targets = targets.filter(
+      (target) => target.areaCode === args.area,
+    );
+  }
+
+  if (limit !== undefined) {
+    targets = targets.slice(0, limit);
+  }
+
+  if (targets.length === 0) {
+    throw new Error(
+      '처리할 Festival 대상 지역이 없습니다. ' +
+        '--area 값과 RegionExternalMapping을 확인하세요.',
+    );
+  }
+
+  let successCount = 0;
+  const tourFestivalIds = new Set<string>();
+  let created = 0;
+  let updated = 0;
+  let skipped = 0;
+  let excluded = 0;
+  let regionEnriched = 0;
+  let regionReused = 0;
+  let regionEnrichmentFailed = 0;
+  let regionEnrichmentSkipped = 0;
+
+  const failures: Array<{
+    target: RegionTarget;
+    message: string;
+  }> = [];
+
+  console.log(
+    '=== Damgil Festival preprocessing (all) ===',
+  );
+  console.log(
+    `eventStartDate=${from} / rows=${rows}`,
+  );
+
+  for (let index = 0; index < targets.length; index += 1) {
+    const target = targets[index];
+
+    console.log(
+      `\n[${index + 1}/${targets.length}] ` +
+        `${target.regionName} ` +
+        `(${target.areaCode}_${target.sigunguCode})`,
+    );
+
+    try {
+      const items = await fetchAllFestivals(
+        target,
+        from,
+        rows,
+      );
+
+      for (const item of items) {
+        const externalId = String(
+          item.contentid ?? '',
+        ).trim();
+
+        if (externalId) {
+          tourFestivalIds.add(externalId);
+        }
+      }
+
+      console.log(`TourAPI Festival: ${items.length}`);
+
+      const result = await ingestFestival(
+        target,
+        items,
+      );
+
+      successCount += 1;
+      created += result.created;
+      updated += result.updated;
+      skipped += result.skipped;
+      excluded += result.excluded;
+      regionEnriched += result.regionEnriched;
+      regionReused += result.regionReused;
+      regionEnrichmentFailed +=
+        result.regionEnrichmentFailed;
+      regionEnrichmentSkipped +=
+        result.regionEnrichmentSkipped;
+
+      console.log(
+        `created=${result.created} ` +
+          `updated=${result.updated} ` +
+          `skipped=${result.skipped} ` +
+          `excluded=${result.excluded}`,
+      );
+      console.log(
+        `regionEnriched=${result.regionEnriched} ` +
+          `regionReused=${result.regionReused} ` +
+          `regionEnrichmentFailed=${result.regionEnrichmentFailed} ` +
+          `regionEnrichmentSkipped=${result.regionEnrichmentSkipped}`,
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : String(error);
+
+      failures.push({ target, message });
+
+      console.error(
+        `[FAILED] ${target.regionName} ` +
+          `(${target.areaCode}_${target.sigunguCode}): ` +
+          message,
+      );
+    }
+
+    if (index < targets.length - 1) {
+      await sleep(REQUEST_DELAY_MS);
+    }
+  }
+
+  console.log('\n[전국 처리 요약]');
+  console.log(`대상 지역 수: ${targets.length}`);
+  console.log(`성공 지역 수: ${successCount}`);
+  console.log(`실패 지역 수: ${failures.length}`);
+  console.log(
+    `TourAPI 고유 Festival 총 건수: ${tourFestivalIds.size}`,
+  );
+  console.log(`created 총합: ${created}`);
+  console.log(`updated 총합: ${updated}`);
+  console.log(`skipped 총합: ${skipped}`);
+  console.log(`excluded 총합: ${excluded}`);
+  console.log(`regionEnriched 총합: ${regionEnriched}`);
+  console.log(`regionReused 총합: ${regionReused}`);
+  console.log(
+    `regionEnrichmentFailed 총합: ${regionEnrichmentFailed}`,
+  );
+  console.log(
+    `regionEnrichmentSkipped 총합: ${regionEnrichmentSkipped}`,
+  );
+
+  if (failures.length > 0) {
+    console.log('\n[실패 지역]');
+
+    for (const failure of failures) {
+      console.log(`지역명: ${failure.target.regionName}`);
+      console.log(
+        `지역 코드: ${failure.target.areaCode}_` +
+          failure.target.sigunguCode,
+      );
+      console.log(`오류 메시지: ${failure.message}`);
+    }
+
+    process.exitCode = 1;
+  }
+}
+
 async function main() {
   const args = parseArgs();
+
+  if (
+    args.all !== undefined &&
+    args.all !== 'true'
+  ) {
+    throw new Error(
+      '--all은 값 없이 사용하거나 --all=true로 지정하세요.',
+    );
+  }
+
+  if (
+    args.all !== 'true' &&
+    args.limit !== undefined
+  ) {
+    throw new Error(
+      '--limit은 --all 모드에서만 사용할 수 있습니다.',
+    );
+  }
 
   const from =
     args.from?.trim() || todayYmd();
@@ -547,6 +893,11 @@ async function main() {
     throw new Error(
       `--rows는 1~1000 정수여야 합니다. 현재 값=${args.rows}`,
     );
+  }
+
+  if (args.all === 'true') {
+    await processAllTargets(args, from, rows);
+    return;
   }
 
   const target = await resolveTarget(args);
@@ -583,6 +934,14 @@ async function main() {
   console.log(`updated=${result.updated}`);
   console.log(`skipped=${result.skipped}`);
   console.log(`excluded=${result.excluded}`);
+  console.log(`regionEnriched=${result.regionEnriched}`);
+  console.log(`regionReused=${result.regionReused}`);
+  console.log(
+    `regionEnrichmentFailed=${result.regionEnrichmentFailed}`,
+  );
+  console.log(
+    `regionEnrichmentSkipped=${result.regionEnrichmentSkipped}`,
+  );
 
   console.log('\n[좌표 품질]');
 
@@ -606,6 +965,9 @@ async function bootstrap() {
 
   prisma = app.get(PrismaService);
   tour = app.get(TourApiService);
+  administrativeRegionEnrichment = app.get(
+    AdministrativeRegionEnrichmentService,
+  );
 
   try {
     await main();
