@@ -490,6 +490,10 @@ model Festival {
   regionId String?
   lat      Float?
   lng      Float?
+  emdName          String?   // Kakao coord2regioncode B(법정구역) region_3depth_name
+  riName           String?   // Kakao coord2regioncode B(법정구역) region_4depth_name
+  legalRegionCode  String?   // Kakao coord2regioncode B(법정구역) code
+  regionEnrichedAt DateTime? // Kakao coord2regioncode B(법정구역) 보강 성공 시각
 
   eventStartDate DateTime? @db.Date
   eventEndDate   DateTime? @db.Date
@@ -510,6 +514,8 @@ model Festival {
   region Region? @relation(fields: [regionId], references: [id])
 
   @@index([regionId, isSearchable])
+  @@index([regionId, emdName])
+  @@index([legalRegionCode])
   @@index([eventStartDate, eventEndDate])
   @@index([coordinateStatus])
   @@map("festivals")
@@ -526,6 +532,10 @@ model Place {
   lat       Float?
   lng       Float?
   regionId  String? // AI-DATA-001 Region 참조
+  emdName          String?   // Kakao coord2regioncode B(법정구역) region_3depth_name
+  riName           String?   // Kakao coord2regioncode B(법정구역) region_4depth_name
+  legalRegionCode  String?   // Kakao coord2regioncode B(법정구역) code
+  regionEnrichedAt DateTime? // Kakao coord2regioncode B(법정구역) 보강 성공 시각
   image     String?
   status    PlaceStatus @default(UNKNOWN) // 운영 상태(②) — ACTIVE·INACTIVE·UNKNOWN(⑧)
   coordinateStatus PlaceCoordinateStatus @default(UNKNOWN)
@@ -569,6 +579,8 @@ model Place {
   @@unique([externalSource, externalPlaceId])
   @@index([categoryCode])
   @@index([regionId])
+  @@index([regionId, emdName])
+  @@index([legalRegionCode])
   @@index([status])
   @@index([needsReview])
   @@map("places")

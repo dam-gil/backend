@@ -23,6 +23,7 @@ assertNotProduction('place:preprocess');
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from '../src/app.module';
 import { PlaceMasterService } from '../src/modules/places/place-master.service';
+import { AdministrativeRegionEnrichmentService } from '../src/modules/regions/administrative-region-enrichment.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import {
   PlaceCategoryCode,
@@ -52,6 +53,7 @@ const DEFAULT_TOUR_ROWS = 100;
 
 let prisma: PrismaService;
 let placeMaster: PlaceMasterService;
+let administrativeRegionEnrichment: AdministrativeRegionEnrichmentService;
 
 const TOUR_BATCH_TYPES = ['12', '14', '28', '32', '38'] as const;
 const KAKAO_LANES = [
@@ -60,6 +62,12 @@ const KAKAO_LANES = [
 ];
 
 type RequestedSource = 'all' | 'tour' | 'kakao';
+
+type RegionEnrichmentResult =
+  | 'enriched'
+  | 'reused'
+  | 'failed'
+  | 'skipped';
 
 interface RegionTarget {
   regionId: string;
@@ -411,16 +419,96 @@ async function resolveTarget(args: Record<string, string>): Promise<RegionTarget
   );
 }
 
+async function enrichPlaceRegion(
+  placeId: string,
+): Promise<RegionEnrichmentResult> {
+  const place = await prisma.place.findUnique({
+    where: { id: placeId },
+    select: {
+      id: true,
+      title: true,
+      lat: true,
+      lng: true,
+      isSearchable: true,
+      emdName: true,
+      riName: true,
+      legalRegionCode: true,
+      regionEnrichedAt: true,
+    },
+  });
+
+  if (
+    !place ||
+    place.lat === null ||
+    place.lng === null ||
+    place.isSearchable === false
+  ) {
+    return 'skipped';
+  }
+
+  if (place.legalRegionCode?.trim()) {
+    return 'reused';
+  }
+
+  try {
+    const enrichment =
+      await administrativeRegionEnrichment.enrichByCoordinate(
+        place.lat,
+        place.lng,
+      );
+
+    if (!enrichment) {
+      throw new Error('Kakao B(법정구역) 문서 또는 code 없음');
+    }
+
+    await prisma.place.update({
+      where: { id: place.id },
+      data: {
+        emdName: enrichment.emdName,
+        riName: enrichment.riName,
+        legalRegionCode: enrichment.legalRegionCode,
+        regionEnrichedAt: enrichment.regionEnrichedAt,
+      },
+    });
+
+    return 'enriched';
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : String(error);
+
+    console.warn(
+      `[행정구역 보강 실패] placeId=${place.id} ` +
+        `title=${place.title} error=${message}`,
+    );
+    return 'failed';
+  } finally {
+    await sleep(REQUEST_DELAY_MS);
+  }
+}
+
 async function saveThroughPlaceMaster(
   normalized: NormalizedPlace,
-): Promise<'created' | 'reused'> {
+): Promise<{
+  placeResult: 'created' | 'reused';
+  regionResult: RegionEnrichmentResult;
+}> {
   const result = await placeMaster.ensurePlace(normalized);
-  return result.created ? 'created' : 'reused';
+  const regionResult = await enrichPlaceRegion(result.id);
+  return {
+    placeResult: result.created ? 'created' : 'reused',
+    regionResult,
+  };
 }
 
 async function ingestTour(target: RegionTarget, rows: number) {
   let created = 0;
   let reused = 0;
+  let regionEnriched = 0;
+  let regionReused = 0;
+  let regionEnrichmentFailed = 0;
+  let regionEnrichmentSkipped = 0;
 
   console.log('\n=== TourAPI 장소 적재 ===');
 
@@ -439,19 +527,35 @@ async function ingestTour(target: RegionTarget, rows: number) {
       });
 
       const result = await saveThroughPlaceMaster(normalized);
-      if (result === 'created') created += 1;
+      if (result.placeResult === 'created') created += 1;
       else reused += 1;
+
+      if (result.regionResult === 'enriched') regionEnriched += 1;
+      else if (result.regionResult === 'reused') regionReused += 1;
+      else if (result.regionResult === 'failed') regionEnrichmentFailed += 1;
+      else regionEnrichmentSkipped += 1;
     }
 
     console.log(`  [tour/type=${contentTypeId}] ${items.length}건 처리`);
   }
 
-  return { created, reused };
+  return {
+    created,
+    reused,
+    regionEnriched,
+    regionReused,
+    regionEnrichmentFailed,
+    regionEnrichmentSkipped,
+  };
 }
 
 async function ingestKakao(target: RegionTarget) {
   let created = 0;
   let reused = 0;
+  let regionEnriched = 0;
+  let regionReused = 0;
+  let regionEnrichmentFailed = 0;
+  let regionEnrichmentSkipped = 0;
 
   console.log('\n=== Kakao 음식점/카페 적재 ===');
 
@@ -467,12 +571,24 @@ async function ingestKakao(target: RegionTarget) {
       });
 
       const result = await saveThroughPlaceMaster(normalized);
-      if (result === 'created') created += 1;
+      if (result.placeResult === 'created') created += 1;
       else reused += 1;
+
+      if (result.regionResult === 'enriched') regionEnriched += 1;
+      else if (result.regionResult === 'reused') regionReused += 1;
+      else if (result.regionResult === 'failed') regionEnrichmentFailed += 1;
+      else regionEnrichmentSkipped += 1;
     }
   }
 
-  return { created, reused };
+  return {
+    created,
+    reused,
+    regionEnriched,
+    regionReused,
+    regionEnrichmentFailed,
+    regionEnrichmentSkipped,
+  };
 }
 
 async function main() {
@@ -491,8 +607,22 @@ async function main() {
     `target=${target.regionName} / regionId=${target.regionId} / tour=${target.areaCode}_${target.sigunguCode} / source=${source}`,
   );
 
-  let tourResult = { created: 0, reused: 0 };
-  let kakaoResult = { created: 0, reused: 0 };
+  let tourResult = {
+    created: 0,
+    reused: 0,
+    regionEnriched: 0,
+    regionReused: 0,
+    regionEnrichmentFailed: 0,
+    regionEnrichmentSkipped: 0,
+  };
+  let kakaoResult = {
+    created: 0,
+    reused: 0,
+    regionEnriched: 0,
+    regionReused: 0,
+    regionEnrichmentFailed: 0,
+    regionEnrichmentSkipped: 0,
+  };
 
   if (source === 'all' || source === 'tour') {
     tourResult = await ingestTour(target, rows);
@@ -515,6 +645,12 @@ async function main() {
   console.log(
     `Tour created=${tourResult.created}, reused=${tourResult.reused} / Kakao created=${kakaoResult.created}, reused=${kakaoResult.reused}`,
   );
+  console.log(
+    `Tour region: enriched=${tourResult.regionEnriched}, reused=${tourResult.regionReused}, failed=${tourResult.regionEnrichmentFailed}, skipped=${tourResult.regionEnrichmentSkipped}`,
+  );
+  console.log(
+    `Kakao region: enriched=${kakaoResult.regionEnriched}, reused=${kakaoResult.regionReused}, failed=${kakaoResult.regionEnrichmentFailed}, skipped=${kakaoResult.regionEnrichmentSkipped}`,
+  );
   console.log(`\n${target.regionName} 카테고리별 ACTIVE Place`);
   for (const row of byCategory) {
     console.log(`  ${row.categoryCode}: ${row._count._all}건`);
@@ -532,6 +668,9 @@ async function bootstrap() {
 
   prisma = app.get(PrismaService);
   placeMaster = app.get(PlaceMasterService);
+  administrativeRegionEnrichment = app.get(
+    AdministrativeRegionEnrichmentService,
+  );
 
   try {
     await main();
