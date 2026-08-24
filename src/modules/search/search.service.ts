@@ -1,0 +1,415 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { S3Service } from '../../integrations/s3/s3.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import {
+  PUBLIC_MEDIA_CACHE_CONTROL,
+  PUBLIC_S3_PRESIGN_TTL_SECONDS,
+} from '../media/media.constants';
+import {
+  FestivalSearchQueryDto,
+  SearchQueryDto,
+} from './dto/search-query.dto';
+import { RegionSearchItemDto } from './dto/search-response.dto';
+
+const DEFAULT_PAGE = 1;
+const DEFAULT_PAGE_SIZE = 20;
+const JEJU_SIDO_NAME = '제주특별자치도';
+
+export interface PageResult<T> {
+  query: string;
+  page: number;
+  pageSize: number;
+  total: number;
+  hasNext: boolean;
+  items: T[];
+}
+
+function pagination(query: SearchQueryDto) {
+  const page = query.page ?? DEFAULT_PAGE;
+  const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
+
+  return {
+    query: query.q.trim(),
+    page,
+    pageSize,
+    skip: (page - 1) * pageSize,
+  };
+}
+
+function pageResult<T>(
+  query: string,
+  page: number,
+  pageSize: number,
+  total: number,
+  items: T[],
+): PageResult<T> {
+  return {
+    query,
+    page,
+    pageSize,
+    total,
+    hasNext: page * pageSize < total,
+    items,
+  };
+}
+
+@Injectable()
+export class SearchService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly s3: S3Service,
+  ) {}
+
+  async searchRegions(dto: SearchQueryDto) {
+    const { query, page, pageSize, skip } = pagination(dto);
+    const canonicalWhere: Prisma.RegionWhereInput = {
+      OR: [
+        { name: { contains: query, mode: 'insensitive' } },
+        {
+          aliases: {
+            some: {
+              alias: { contains: query, mode: 'insensitive' },
+            },
+          },
+        },
+      ],
+    };
+
+    const [canonicalRegions, emdRegions] = await Promise.all([
+      this.prisma.region.findMany({
+        where: canonicalWhere,
+        select: {
+          id: true,
+          level: true,
+          name: true,
+          parent: { select: { name: true } },
+        },
+      }),
+      this.findJejuEmdRegions(query),
+    ]);
+
+    const combined = new Map<string, RegionSearchItemDto>();
+
+    for (const region of canonicalRegions) {
+      combined.set(`region:${region.id}`, {
+        kind: 'region',
+        regionId: region.id,
+        level: region.level,
+        name: region.name,
+        sidoName:
+          region.level === 'sido'
+            ? region.name
+            : (region.parent?.name ?? region.name),
+      });
+    }
+
+    for (const emd of emdRegions) {
+      combined.set(`emd:${emd.regionId}:${emd.name}`, emd);
+    }
+
+    const allItems = [...combined.values()].sort((left, right) => {
+      const byName = left.name.localeCompare(right.name, 'ko-KR');
+      if (byName !== 0) return byName;
+
+      const leftKey = `${left.kind}:${left.regionId}:${left.name}`;
+      const rightKey = `${right.kind}:${right.regionId}:${right.name}`;
+      return leftKey.localeCompare(rightKey);
+    });
+    const total = allItems.length;
+
+    return pageResult(
+      query,
+      page,
+      pageSize,
+      total,
+      allItems.slice(skip, skip + pageSize),
+    );
+  }
+
+  async searchFestivals(dto: FestivalSearchQueryDto) {
+    const { query, page, pageSize, skip } = pagination(dto);
+    const where: Prisma.FestivalWhereInput = {
+      isSearchable: true,
+      OR: [
+        { name: { contains: query, mode: 'insensitive' } },
+        { address: { contains: query, mode: 'insensitive' } },
+      ],
+      ...(dto.regionId ? { regionId: dto.regionId } : {}),
+      ...(dto.emdName ? { emdName: dto.emdName } : {}),
+    };
+
+    const [total, festivals] = await this.prisma.$transaction([
+      this.prisma.festival.count({ where }),
+      this.prisma.festival.findMany({
+        where,
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        skip,
+        take: pageSize,
+        select: {
+          id: true,
+          externalId: true,
+          name: true,
+          address: true,
+          regionId: true,
+          emdName: true,
+          riName: true,
+          lat: true,
+          lng: true,
+          eventStartDate: true,
+          eventEndDate: true,
+          region: {
+            select: {
+              level: true,
+              name: true,
+              parent: { select: { name: true } },
+            },
+          },
+        },
+      }),
+    ]);
+
+    const items = festivals.map((festival) => ({
+      id: festival.id,
+      externalId: festival.externalId,
+      name: festival.name,
+      address: festival.address,
+      regionId: festival.regionId,
+      regionName: festival.region?.name ?? null,
+      sidoName:
+        festival.region?.level === 'sido'
+          ? festival.region.name
+          : (festival.region?.parent?.name ?? null),
+      emdName: festival.emdName,
+      riName: festival.riName,
+      lat: festival.lat,
+      lng: festival.lng,
+      eventStartDate: festival.eventStartDate,
+      eventEndDate: festival.eventEndDate,
+    }));
+
+    return pageResult(query, page, pageSize, total, items);
+  }
+
+  async searchUsers(dto: SearchQueryDto) {
+    const { query, page, pageSize, skip } = pagination(dto);
+    const where: Prisma.UserWhereInput = {
+      nickname: { contains: query, mode: 'insensitive' },
+      status: 'active',
+      deletedAt: null,
+    };
+
+    const [total, users] = await this.prisma.$transaction([
+      this.prisma.user.count({ where }),
+      this.prisma.user.findMany({
+        where,
+        orderBy: [{ nickname: 'asc' }, { id: 'asc' }],
+        skip,
+        take: pageSize,
+        select: {
+          id: true,
+          nickname: true,
+          bio: true,
+        },
+      }),
+    ]);
+
+    const items = users.map((user) => ({
+      id: user.id.toString(),
+      nickname: user.nickname,
+      bio: user.bio,
+    }));
+
+    return pageResult(query, page, pageSize, total, items);
+  }
+
+  async searchDiaries(dto: SearchQueryDto) {
+    const { query, page, pageSize, skip } = pagination(dto);
+    const where: Prisma.TripWhereInput = {
+      title: { contains: query, mode: 'insensitive' },
+      visibility: 'public',
+      isDeleted: false,
+      publishedAt: { not: null },
+    };
+
+    const [total, trips] = await this.prisma.$transaction([
+      this.prisma.trip.count({ where }),
+      this.prisma.trip.findMany({
+        where,
+        orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+        skip,
+        take: pageSize,
+        select: {
+          id: true,
+          title: true,
+          userId: true,
+          coverMediaId: true,
+          likeCount: true,
+          commentCount: true,
+          publishedAt: true,
+        },
+      }),
+    ]);
+
+    const tripIds = trips.map((trip) => trip.id);
+    const userIds = [
+      ...new Map(
+        trips.map((trip) => [trip.userId.toString(), trip.userId]),
+      ).values(),
+    ];
+    const coverMediaIds = [
+      ...new Map(
+        trips
+          .filter(
+            (trip): trip is typeof trip & { coverMediaId: bigint } =>
+              trip.coverMediaId !== null,
+          )
+          .map((trip) => [
+            trip.coverMediaId.toString(),
+            trip.coverMediaId,
+          ]),
+      ).values(),
+    ];
+
+    const [authors, tripRegions, coverMedia] = await Promise.all([
+      this.prisma.user.findMany({
+        where: { id: { in: userIds } },
+        select: { id: true, nickname: true },
+      }),
+      this.prisma.tripRegion.findMany({
+        where: { tripId: { in: tripIds } },
+        orderBy: [{ tripId: 'asc' }, { regionId: 'asc' }],
+        select: { tripId: true, regionId: true },
+      }),
+      this.prisma.media.findMany({
+        where: {
+          id: { in: coverMediaIds },
+          status: 'ready',
+        },
+        select: { id: true, storageKey: true },
+      }),
+    ]);
+
+    const authorNicknameById = new Map(
+      authors.map((author) => [author.id.toString(), author.nickname]),
+    );
+    const regionIdsByTripId = new Map<string, string[]>();
+
+    for (const tripRegion of tripRegions) {
+      const tripId = tripRegion.tripId.toString();
+      const regionIds = regionIdsByTripId.get(tripId) ?? [];
+      regionIds.push(tripRegion.regionId);
+      regionIdsByTripId.set(tripId, regionIds);
+    }
+
+    const coverUrlById = new Map(
+      await Promise.all(
+        coverMedia.map(
+          async (media) =>
+            [
+              media.id.toString(),
+              await this.s3.presignGet(
+                media.storageKey,
+                PUBLIC_S3_PRESIGN_TTL_SECONDS,
+                PUBLIC_MEDIA_CACHE_CONTROL,
+              ),
+            ] as const,
+        ),
+      ),
+    );
+
+    const items = trips.map((trip) => {
+      const tripId = trip.id.toString();
+      const coverMediaId = trip.coverMediaId?.toString();
+
+      return {
+        id: tripId,
+        title: trip.title!,
+        authorId: trip.userId.toString(),
+        authorNickname:
+          authorNicknameById.get(trip.userId.toString()) ?? null,
+        coverUrl: coverMediaId
+          ? (coverUrlById.get(coverMediaId) ?? null)
+          : null,
+        likeCount: trip.likeCount,
+        commentCount: trip.commentCount,
+        publishedAt: trip.publishedAt!,
+        regionIds: regionIdsByTripId.get(tripId) ?? [],
+      };
+    });
+
+    return pageResult(query, page, pageSize, total, items);
+  }
+
+  private async findJejuEmdRegions(
+    query: string,
+  ): Promise<RegionSearchItemDto[]> {
+    const jeju = await this.prisma.region.findFirst({
+      where: {
+        level: 'sido',
+        name: JEJU_SIDO_NAME,
+      },
+      select: {
+        name: true,
+        children: {
+          where: {
+            level: 'sgg',
+          },
+          select: { id: true, name: true },
+        },
+      },
+    });
+
+    if (!jeju || jeju.children.length === 0) return [];
+
+    const sggIds = jeju.children.map((sgg) => sgg.id);
+    const sggNameById = new Map(
+      jeju.children.map((sgg) => [sgg.id, sgg.name]),
+    );
+    const emdWhere = {
+      regionId: { in: sggIds },
+      isSearchable: true,
+      emdName: {
+        contains: query,
+        mode: Prisma.QueryMode.insensitive,
+        not: '',
+      },
+    } satisfies Prisma.PlaceWhereInput;
+
+    const [placeEmds, festivalEmds] = await Promise.all([
+      this.prisma.place.groupBy({
+        by: ['regionId', 'emdName'],
+        where: emdWhere,
+      }),
+      this.prisma.festival.groupBy({
+        by: ['regionId', 'emdName'],
+        where: emdWhere,
+      }),
+    ]);
+    const emdRegions = new Map<string, RegionSearchItemDto>();
+
+    for (const item of [...placeEmds, ...festivalEmds]) {
+      const regionId = item.regionId;
+      const emdName = item.emdName?.trim();
+      const sggName = regionId ? sggNameById.get(regionId) : undefined;
+
+      if (!regionId || !emdName || !sggName) continue;
+
+      const emdKey = emdName
+        .normalize('NFC')
+        .toLocaleLowerCase('ko-KR');
+
+      emdRegions.set(`${regionId}:${emdKey}`, {
+        kind: 'emd',
+        regionId,
+        level: 'emd',
+        name: emdName,
+        sidoName: jeju.name,
+        sggName,
+        emdName,
+      });
+    }
+
+    return [...emdRegions.values()];
+  }
+}
