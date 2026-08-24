@@ -1,0 +1,55 @@
+import { Transform, TransformFnParams, Type } from 'class-transformer';
+import {
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+function trimString({ value }: TransformFnParams): unknown {
+  return typeof value === 'string' ? value.trim() : value;
+}
+
+export class SearchQueryDto {
+  @ApiProperty({ description: '검색어', maxLength: 100 })
+  @Transform(trimString)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  q!: string;
+
+  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  pageSize?: number;
+}
+
+export class FestivalSearchQueryDto extends SearchQueryDto {
+  @ApiPropertyOptional({ description: 'canonical Region ID 정확히 일치' })
+  @Transform(trimString)
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  regionId?: string;
+
+  @ApiPropertyOptional({ description: '법정 읍면동명 정확히 일치' })
+  @Transform(trimString)
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  emdName?: string;
+}
