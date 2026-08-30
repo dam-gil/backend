@@ -19,18 +19,24 @@ export class RecommendNowQueryDto {
 // MAP-BE-014 흡수(P1) — 지도 행동 액션 추가. 기존 5종은 그대로 두고 뒤에 덧붙이기만 함(무회귀 —
 // 기존 클라이언트가 보내던 값은 계속 유효). 지도 액션은 대문자 SNAKE 로 통일해 기존 소문자 5종과
 // 눈으로 구분되게 했다(둘은 수집 시기·용도가 달라 나중에 집계에서 분리하기 쉬움).
+// MAP-BE-014 — 지도 행동 액션. 서버가 직접 쏘는 것과 클라이언트가 POST /behaviors 로 보내는 것을
+// 구분해 둔다(전자를 "껍데기"로 오해하지 않게). 상세 배선표는 docs/10_BACKEND_GUIDE.md §6-3.
 export const MAP_BEHAVIOR_ACTIONS = [
-  'MAP_ENTER',
-  'MAP_SEARCH',
-  'MAP_FILTER',
-  'MAP_MARKER_CLICK',
-  'PLACE_SAVE',
-  'PLACE_UNSAVE',
-  'PLACE_DETAIL_VIEW',
-  'DIARY_IMPRESSION',
-  'DIARY_CLICK',
-  'ROUTE_REQUEST',
-  'NAVIGATION_START', // MAP-BE-013 — 외부 안내 시작(자체 내비 미구현, 연결 시점 기록)
+  // ── server-emitted: 해당 API 가 호출되면 서버가 자동으로 남긴다 ──
+  'MAP_ENTER', // 찜 마커 조회 / bbox 영역 조회
+  'MAP_SEARCH', // 지도 검색(002)
+  'MAP_FILTER', // 카테고리 필터(004) — "전체"가 아닌 필터가 실제로 걸렸을 때만
+  'PLACE_SAVE', // 찜(006)
+  'PLACE_UNSAVE', // 찜 해제(007)
+  'PLACE_DETAIL_VIEW', // 장소 상세(005) — 마커를 탭하면 이게 호출되므로 사실상 마커 클릭과 동일 이벤트
+  'DIARY_IMPRESSION', // 관련 다이어리 목록 노출(008)
+  'ROUTE_REQUEST', // 길찾기(010)
+  'NAVIGATION_START', // 외부 안내 시작(013) — 자체 내비 미구현, 연결 시점만 기록
+
+  // ── client-emitted: 서버 호출이 없는 순수 앱 내 인터랙션이라 **프론트가 POST /behaviors 로 보낸다** ──
+  // 서버가 대신 쏠 수 없다(쏘면 의미 없는 중복 로그만 쌓임).
+  'MAP_MARKER_CLICK', // 마커 탭 — 상세를 열면 PLACE_DETAIL_VIEW 가 별도로 남으므로 보통은 불필요, 탭만 하고 안 여는 경우를 구분하고 싶을 때만
+  'DIARY_CLICK', // 관련 다이어리 카드 탭 — 앱 내 화면 전환이라 서버 호출 자체가 없음
 ] as const;
 
 export const BEHAVIOR_ACTIONS = ['view', 'save', 'like', 'watch', 'visit', ...MAP_BEHAVIOR_ACTIONS] as const;

@@ -3,7 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PlacesService } from '../places/places.service';
 import { BehaviorLoggerService } from '../../common/behavior/behavior-logger.service';
 import { haversineKm } from '../recommend/course-router';
-import { categoryOfCachedPlace, categoryOfTourItem, isExcludedFromMap, MapCategoryCode } from './map-category.util';
+import { categoryOfCachedPlace, categoryOfTourItem, isExcludedFromMap, MAP_CATEGORIES, MapCategoryCode } from './map-category.util';
 import { PlaceCacheBboxSource } from './map-bbox.source';
 import { BlockFilterService } from '../../common/moderation/block-filter.service';
 import { S3Service } from '../../integrations/s3/s3.service';
@@ -18,6 +18,28 @@ import { LatLng } from '../../integrations/kakao-mobility/kakao-mobility.service
 const BBOX_MAX_AREA_DEG2 = 25;
 const BBOX_DEFAULT_LIMIT = 100;
 const BBOX_MAX_LIMIT = 200;
+
+/**
+ * MAP-BE-014-④ — 결과 집합의 대표 regionId(최빈값). 행동로그에 raw 좌표 대신 넣는 지역 축으로,
+ * 개인화(SEARCH-DATA 관심 profile)에 실제로 쓸모 있는 건 좌표가 아니라 region 이라서다.
+ * **이미 조회해 온 row 만 훑으므로 추가 쿼리가 없다** — 비싸면 그냥 null 로 두는 게 낫다는 판단.
+ */
+function dominantRegionId(rows: { regionId?: number | null }[]): number | null {
+  const counts = new Map<number, number>();
+  for (const r of rows) {
+    if (r.regionId == null) continue;
+    counts.set(r.regionId, (counts.get(r.regionId) ?? 0) + 1);
+  }
+  let best: number | null = null;
+  let bestCount = 0;
+  for (const [regionId, n] of counts) {
+    if (n > bestCount) {
+      best = regionId;
+      bestCount = n;
+    }
+  }
+  return best;
+}
 
 /** TourAPI 좌표는 문자열로 오고 빈 문자열인 경우도 있어서, 숫자로 못 바꾸면 null 로 떨어뜨린다. */
 function toNum(v: unknown): number | null {
@@ -63,11 +85,12 @@ export class MapService {
     mode: TravelMode,
   ) {
     const result = await this.directions.getDirections(origin, destination, mode);
-    this.behavior.fire({
-      userId,
-      action: 'ROUTE_REQUEST',
-      contentId: destination.placeId ?? null,
-      meta: { mode, supported: result.supported, routeCount: result.routes.length }, // 좌표 제외(의도적)
+    // 축 보강(014-②)은 응답 경로를 막지 않게 fire-and-forget — place_cache 조회가 느리거나 실패해도
+    // 길찾기 자체는 이미 끝났다(social.service.logPlaceBehavior 와 동일 패턴).
+    void this.logRouteBehavior(userId, 'ROUTE_REQUEST', destination.placeId, {
+      mode,
+      supported: result.supported,
+      routeCount: result.routes.length,
     });
     return result;
   }
@@ -79,13 +102,37 @@ export class MapService {
    */
   async navigate(userId: bigint, destination: LatLng & { placeId?: string }, mode: TravelMode) {
     const params = buildNavigateParams(destination, undefined, mode, this.directions.isSupported(mode));
-    this.behavior.fire({
-      userId,
-      action: 'NAVIGATION_START',
-      contentId: destination.placeId ?? null,
-      meta: { mode, supported: params.supported }, // 좌표 제외(의도적)
-    });
+    void this.logRouteBehavior(userId, 'NAVIGATION_START', destination.placeId, { mode, supported: params.supported });
     return params;
+  }
+
+  /**
+   * 길찾기 계열 행동 적재(014-②) — place_id 로 categoryCode/regionId 축을 보강한다.
+   * ⚠️ 좌표는 절대 넣지 않는다(DATA-009-④). 축 보강 조회가 실패해도 액션 자체는 남긴다.
+   */
+  private async logRouteBehavior(
+    userId: bigint,
+    action: 'ROUTE_REQUEST' | 'NAVIGATION_START',
+    placeId: string | undefined,
+    meta: Record<string, unknown>,
+  ) {
+    let categoryCode: string | null = null;
+    let regionId: number | null = null;
+    if (placeId) {
+      try {
+        const cached = await this.prisma.placeCache.findUnique({
+          where: { contentId: placeId },
+          select: { source: true, contentTypeId: true, placeType: true, regionId: true },
+        });
+        if (cached) {
+          categoryCode = categoryOfCachedPlace(cached);
+          regionId = cached.regionId;
+        }
+      } catch {
+        /* 축 보강 실패는 무시 — 아래에서 액션은 그대로 기록 */
+      }
+    }
+    await this.behavior.log({ userId, action, contentId: placeId ?? null, categoryCode, regionId, meta });
   }
 
   /**
@@ -155,11 +202,18 @@ export class MapService {
       saved: savedIds.has(row.contentId),
     }));
 
+    // ⚠️ bbox 원본 좌표는 로그에 남기지 않는다 — P5 에서 정한 "좌표 원본 미적재"(DATA-009-④)와
+    // 정합. 뷰포트는 현위치만큼 민감하진 않아도 "사용자가 어디를 보고 있는지"가 영구 적재되는 건
+    // 같은 계열 문제고, 무엇보다 같은 트랙 안에서 규칙이 갈리면 안 된다.
+    // 대신 개인화(014-④ SEARCH-DATA 관심 profile)에 실제로 쓸모 있는 축은 raw 좌표가 아니라
+    // region 이므로, **이미 조회해 온 row 에서** 대표 regionId 를 뽑아 넣는다(추가 쿼리 0).
     this.behavior.fire({
       userId,
       action: 'MAP_ENTER',
-      meta: { bbox, categories, resultCount: items.length, truncated },
+      regionId: dominantRegionId(rows),
+      meta: { categories, resultCount: items.length, truncated },
     });
+    this.fireFilterEvent(userId, categories, dominantRegionId(rows));
 
     return {
       items,
@@ -182,7 +236,8 @@ export class MapService {
 
     const cached = await this.prisma.placeCache.findMany({
       where: { contentId: { in: saves.map((s) => s.contentId) } },
-      select: { contentId: true, title: true, addr1: true, lat: true, lng: true, source: true, contentTypeId: true, placeType: true },
+      // regionId 는 행동로그 축(014-②)용 — 좌표 대신 넣는 값이라 여기서 같이 가져온다(추가 쿼리 0).
+      select: { contentId: true, title: true, addr1: true, lat: true, lng: true, source: true, contentTypeId: true, placeType: true, regionId: true },
     });
     const byId = new Map(cached.map((c) => [c.contentId, c]));
     const allowed = new Set<string>(categories);
@@ -205,8 +260,29 @@ export class MapService {
       });
     }
 
-    this.behavior.fire({ userId, action: 'MAP_ENTER', meta: { markerCount: items.length } });
+    this.behavior.fire({
+      userId,
+      action: 'MAP_ENTER',
+      regionId: dominantRegionId(cached),
+      meta: { markerCount: items.length, categories },
+    });
+    this.fireFilterEvent(userId, categories, dominantRegionId(cached));
     return { items, total: items.length };
+  }
+
+  /**
+   * MAP-BE-004/014 — 카테고리 필터 행동. "전체(7종)"는 필터를 안 건 것과 같으므로 그때는 안 쏜다
+   * (안 그러면 모든 지도 조회가 MAP_FILTER 를 남겨 신호가 무의미해진다).
+   */
+  private fireFilterEvent(userId: bigint, categories: MapCategoryCode[], regionId: number | null) {
+    if (categories.length >= MAP_CATEGORIES.length) return;
+    this.behavior.fire({
+      userId,
+      action: 'MAP_FILTER',
+      regionId,
+      categoryCode: categories.length === 1 ? categories[0] : null, // 단일 선택일 때만 축으로 확정
+      meta: { categories },
+    });
   }
 
   /**
@@ -243,7 +319,13 @@ export class MapService {
       saved: savedIds.has(String(item.contentid)),
     }));
 
-    this.behavior.fire({ userId, action: 'MAP_SEARCH', meta: { q, categories, resultCount: items.length } });
+    this.behavior.fire({
+      userId,
+      action: 'MAP_SEARCH',
+      categoryCode: categories.length === 1 ? categories[0] : null, // 단일 선택일 때만 축으로 확정(014-②)
+      meta: { q, categories, resultCount: items.length },
+    });
+    this.fireFilterEvent(userId, categories, null); // 검색에도 카테고리 필터가 걸릴 수 있음(004)
     return { items, total: items.length };
   }
 
@@ -264,7 +346,7 @@ export class MapService {
       this.diaryCount(placeId, userId),
       this.prisma.placeCache.findUnique({
         where: { contentId: placeId },
-        select: { lat: true, lng: true, source: true, contentTypeId: true, placeType: true },
+        select: { lat: true, lng: true, source: true, contentTypeId: true, placeType: true, regionId: true },
       }),
     ]);
 
@@ -280,7 +362,13 @@ export class MapService {
       : cached
         ? categoryOfCachedPlace(cached)
         : 'OTHER';
-    this.behavior.fire({ userId, action: 'PLACE_DETAIL_VIEW', contentId: placeId, categoryCode });
+    this.behavior.fire({
+      userId,
+      action: 'PLACE_DETAIL_VIEW',
+      contentId: placeId, // 014-② place_id
+      categoryCode,
+      regionId: cached?.regionId ?? null, // 위에서 이미 조회한 row 재사용(추가 쿼리 0)
+    });
 
     return {
       ...detail,
@@ -394,8 +482,8 @@ export class MapService {
     this.behavior.fire({
       userId: viewerId,
       action: 'DIARY_IMPRESSION',
-      contentId: placeId,
-      meta: { tripIds: pageItems.map((t) => t.id.toString()), page },
+      contentId: placeId, // 014-③ — 추천이 시작된 place_id
+      meta: { diaryIds: pageItems.map((t) => t.id.toString()), page }, // 014-③ — 노출된 diary_id 목록
     });
 
     return {
