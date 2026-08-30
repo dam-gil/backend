@@ -571,10 +571,17 @@ async function main() {
       token,
       body: { origin: SEOUL, destination: { ...NAMSAN, placeId: P_ATTRACTION }, mode: 'CAR' },
     });
+    // ⚠️ 거리 "완전 일치"로 단언하면 안 된다 — 카카오는 실시간 교통을 반영해 같은 출발·도착이라도
+    // 시점에 따라 경로가 바뀐다(실측: 같은 좌표가 6308m → 6035m). 012 의 의도는 "수단을 바꿨다
+    // 돌아와도 출발·도착이 유지된다"이므로, 같은 구간임을 보일 정도의 허용오차로 검증한다.
+    const againDist = carAgain.json?.routes?.[0]?.distanceMeters;
     check(
-      'MAP-BE-012 수단 변경 후 CAR 로 되돌려도 출발·도착 유지(동일 거리)',
-      carAgain.json?.routes?.[0]?.distanceMeters === route0?.distanceMeters,
-      `first=${route0?.distanceMeters} again=${carAgain.json?.routes?.[0]?.distanceMeters}`,
+      'MAP-BE-012 수단 변경 후 CAR 로 되돌려도 출발·도착 유지(같은 구간 경로)',
+      carAgain.json?.supported === true &&
+        typeof againDist === 'number' &&
+        typeof route0?.distanceMeters === 'number' &&
+        Math.abs(againDist - route0.distanceMeters) / route0.distanceMeters < 0.3,
+      `first=${route0?.distanceMeters} again=${againDist} (실시간 교통으로 소폭 변동은 정상)`,
     );
     await sleep(450);
 
@@ -621,6 +628,99 @@ async function main() {
     );
     const routeEvents = await prisma.behaviorLog.findMany({ where: { userId: BigInt(USER), action: 'ROUTE_REQUEST' } });
     check('MAP-BE-014 ROUTE_REQUEST 기록됨(미지원 수단 포함)', routeEvents.length >= 4, `count=${routeEvents.length}`);
+    await sleep(450);
+
+    // ── P6: 009 거리 마감 + 014 행동이벤트 총정리 ────────────────────────────
+    // A. MAP-BE-009 — 서버가 직선거리를 계산해 주고, 길찾기 실이동거리와 필드가 분리되는지.
+    const p6Detail = await hit(`/api/v1/map/places/${P_ATTRACTION}?lat=37.6&lng=127.0`, { token });
+    const p6DetailNoLoc = await hit(`/api/v1/map/places/${P_ATTRACTION}`, { token });
+    check(
+      'MAP-BE-009 현위치 주면 서버가 직선거리(distanceKm) 계산해 반환',
+      typeof p6Detail.json?.distanceKm === 'number' && p6Detail.json.distanceKm > 0,
+      `distanceKm=${p6Detail.json?.distanceKm}`,
+    );
+    check('MAP-BE-009 현위치 없으면 distanceKm 키 자체가 없음(미제공과 0km 구분)', !('distanceKm' in (p6DetailNoLoc.json ?? {})), `keys=${Object.keys(p6DetailNoLoc.json ?? {}).filter((k) => k.includes('distance')).join(',') || '(없음)'}`);
+    check(
+      'MAP-BE-009-④ 상세의 직선거리(distanceKm)와 길찾기 실이동거리(distanceMeters)가 다른 필드로 분리',
+      'distanceKm' in (p6Detail.json ?? {}) &&
+        !('distanceMeters' in (p6Detail.json ?? {})) &&
+        typeof route0?.distanceMeters === 'number' &&
+        !('distanceKm' in (route0 ?? {})),
+      `상세=${Object.keys(p6Detail.json ?? {}).filter((k) => k.toLowerCase().includes('distance')).join(',')} 경로=${Object.keys(route0 ?? {}).filter((k: string) => k.toLowerCase().includes('distance')).join(',')}`,
+    );
+    await sleep(450);
+
+    // B. MAP-BE-014 — 서버 발화 액션이 전부 실제로 적재됐는지(껍데기 0개)
+    const SERVER_EMITTED = ['MAP_ENTER', 'MAP_SEARCH', 'MAP_FILTER', 'PLACE_SAVE', 'PLACE_UNSAVE', 'PLACE_DETAIL_VIEW', 'DIARY_IMPRESSION', 'ROUTE_REQUEST', 'NAVIGATION_START'];
+    const logged = await prisma.behaviorLog.groupBy({ by: ['action'], where: { userId: BigInt(USER) }, _count: { _all: true } });
+    const loggedActions = new Set(logged.map((l) => l.action));
+    const missing = SERVER_EMITTED.filter((a) => !loggedActions.has(a));
+    check(
+      'MAP-BE-014 서버 발화 액션 9종이 전부 실제로 적재됨(껍데기 0개)',
+      missing.length === 0,
+      `적재됨=${[...loggedActions].sort().join(',')} 누락=${missing.join(',') || '없음'}`,
+    );
+
+    // client-emitted 2종은 서버가 안 쏘는 게 정상 — 대신 POST /behaviors 로 받을 수 있어야 한다.
+    check(
+      'MAP-BE-014 client-emitted 액션은 서버가 안 쏨(정상)',
+      !loggedActions.has('MAP_MARKER_CLICK') && !loggedActions.has('DIARY_CLICK'),
+      `서버발화여부=${loggedActions.has('MAP_MARKER_CLICK')}/${loggedActions.has('DIARY_CLICK')}`,
+    );
+    const clientEmit = await hit('/api/v1/behaviors', { method: 'POST', token, body: { action: 'DIARY_CLICK', contentId: P_ATTRACTION, categoryCode: 'ATTRACTION' } });
+    check('MAP-BE-014 client-emitted 액션을 POST /behaviors 로 보낼 수 있음', clientEmit.status === 201, `status=${clientEmit.status}`);
+    await sleep(500);
+    const markerClick = await hit('/api/v1/behaviors', { method: 'POST', token, body: { action: 'MAP_MARKER_CLICK', contentId: P_ATTRACTION } });
+    check('MAP-BE-014 MAP_MARKER_CLICK 도 클라이언트 전송 가능', markerClick.status === 201, `status=${markerClick.status}`);
+    await sleep(500);
+
+    // 014-② 장소 행동 축(place_id/category_code/region_id)
+    const detailView = await prisma.behaviorLog.findFirst({ where: { userId: BigInt(USER), action: 'PLACE_DETAIL_VIEW' }, orderBy: { id: 'desc' } });
+    check(
+      'MAP-BE-014-② PLACE_DETAIL_VIEW 에 place_id·category_code·region_id 연결',
+      detailView?.contentId === P_ATTRACTION && detailView?.categoryCode === 'ATTRACTION' && detailView?.regionId === 100,
+      `contentId=${detailView?.contentId} category=${detailView?.categoryCode} region=${detailView?.regionId}`,
+    );
+    const routeReq = await prisma.behaviorLog.findFirst({ where: { userId: BigInt(USER), action: 'ROUTE_REQUEST', contentId: P_ATTRACTION }, orderBy: { id: 'desc' } });
+    check(
+      'MAP-BE-014-② ROUTE_REQUEST 에도 category_code 축 보강',
+      routeReq?.categoryCode === 'ATTRACTION' && routeReq?.regionId === 100,
+      `category=${routeReq?.categoryCode} region=${routeReq?.regionId}`,
+    );
+
+    // 014-③ 다이어리 행동(diary_id + 시작 place_id)
+    const impression = await prisma.behaviorLog.findFirst({ where: { userId: BigInt(USER), action: 'DIARY_IMPRESSION' }, orderBy: { id: 'desc' } });
+    const impMeta: any = impression?.meta ?? {};
+    check(
+      'MAP-BE-014-③ DIARY_IMPRESSION 에 시작 place_id(contentId) + diary_id 목록',
+      impression?.contentId === P_ATTRACTION && Array.isArray(impMeta.diaryIds) && impMeta.diaryIds.length > 0,
+      `contentId=${impression?.contentId} diaryIds=${JSON.stringify(impMeta.diaryIds)}`,
+    );
+
+    // MAP_FILTER — "전체"일 땐 안 쏘고, 실제 필터가 걸렸을 때만
+    const filterEvents = await prisma.behaviorLog.findMany({ where: { userId: BigInt(USER), action: 'MAP_FILTER' } });
+    check(
+      'MAP-BE-004/014 MAP_FILTER 는 실제 필터가 걸렸을 때만 발화(전체 선택은 안 쏨)',
+      filterEvents.length > 0 && filterEvents.every((e) => Array.isArray((e.meta as any)?.categories) && (e.meta as any).categories.length < 7),
+      `count=${filterEvents.length} sample=${JSON.stringify(filterEvents[0]?.meta)}`,
+    );
+
+    // ⚠️ P5 정합 — 어떤 행동로그에도 좌표 원본이 없어야 한다(bbox 포함)
+    const allLogs = await prisma.behaviorLog.findMany({ where: { userId: BigInt(USER) } });
+    const coordLeak = allLogs.filter((l) => {
+      const blob = JSON.stringify(l.meta ?? {});
+      return /"(swLat|swLng|neLat|neLng|lat|lng)"\s*:/.test(blob) || blob.includes('37.5') || blob.includes('126.9');
+    });
+    check(
+      'P6/P5 정합 — 행동로그 어디에도 좌표 원본이 저장되지 않음(bbox 포함)',
+      coordLeak.length === 0,
+      `누출=${coordLeak.length}건 ${coordLeak.slice(0, 2).map((l) => `${l.action}:${JSON.stringify(l.meta)}`).join(' | ')}`,
+    );
+    check(
+      'P6 bbox 조회의 MAP_ENTER 는 좌표 대신 regionId 축을 남김',
+      allLogs.some((l) => l.action === 'MAP_ENTER' && l.regionId != null),
+      `MAP_ENTER regionIds=${allLogs.filter((l) => l.action === 'MAP_ENTER').map((l) => l.regionId).join(',')}`,
+    );
     await sleep(450);
 
     // ── 기존 무회귀 ──
