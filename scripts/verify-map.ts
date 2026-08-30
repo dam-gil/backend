@@ -306,6 +306,120 @@ async function main() {
     check('MAP-BE-003 인증 필요(비인증 401)', bboxNoAuth.status === 401, `status=${bboxNoAuth.status}`);
     await sleep(450);
 
+    // ── MAP-BE-008: 관련 다이어리 목록 ──
+    // 위 mk() 로 이미 completed+public 1건이 있다. 여기에 랭킹·필터 검증용을 더 만든다.
+    const DIARY_AUTHOR = 90402; // 활성 작성자(다른 사람 다이어리도 나와야 함)
+    const WITHDRAWN_AUTHOR = 90403; // 탈퇴 작성자 — 트립은 남아있지만 목록에서 빠져야 함
+    for (const id of [DIARY_AUTHOR, WITHDRAWN_AUTHOR]) {
+      await prisma.user.upsert({
+        where: { id: BigInt(id) },
+        create: { id: BigInt(id), email: `map-diary-${id}@test.local`, nickname: `작성자${id}` },
+        update: { deletedAt: null, status: 'active', nickname: `작성자${id}` },
+      });
+    }
+
+    const mkDiary = async (authorId: number, likeCount: number, publishedAt: Date, opts: { withCover?: boolean } = {}) => {
+      let coverMediaId: bigint | undefined;
+      if (opts.withCover) {
+        const m = await prisma.media.create({
+          data: { ownerId: BigInt(authorId), mime: 'image/jpeg', storageKey: `verify/map-diary-${authorId}-${likeCount}`, thumbKey: `verify/map-diary-thumb-${authorId}-${likeCount}`, status: 'ready' },
+        });
+        coverMediaId = m.id;
+      }
+      const trip = await prisma.trip.create({
+        data: { userId: BigInt(authorId), title: `다이어리 like=${likeCount}`, status: 'completed', visibility: 'public', likeCount, publishedAt, coverMediaId },
+      });
+      await prisma.tripItem.create({ data: { tripId: trip.id, kind: 'photo', capturedAt: new Date(), placeContentId: P_ATTRACTION, order: 1 } });
+      return trip.id;
+    };
+
+    const dHigh = await mkDiary(DIARY_AUTHOR, 10, new Date('2026-01-01'), { withCover: true }); // 최고 점수
+    const dTieOld = await mkDiary(DIARY_AUTHOR, 5, new Date('2026-01-01')); // 동점(오래됨)
+    const dTieNew = await mkDiary(DIARY_AUTHOR, 5, new Date('2026-06-01')); // 동점(최신) → 앞서야 함
+    const dWithdrawn = await mkDiary(WITHDRAWN_AUTHOR, 99, new Date('2026-07-01')); // 점수 최고지만 탈퇴 → 제외
+    // 확정 전 상태에서 한 번 조회해 "탈퇴 처리 전에는 보이던" 것을 확인
+    const beforeWithdraw = await hit(`/api/v1/map/places/${P_ATTRACTION}/diaries?pageSize=50`, { token });
+    const beforeIds = (beforeWithdraw.json?.items ?? []).map((i: any) => i.tripId);
+    check('MAP-BE-008 작성자가 활성일 땐 그 다이어리가 목록에 있음(대조군)', beforeIds.includes(dWithdrawn.toString()), `ids=${beforeIds.join(',')}`);
+    await sleep(450);
+
+    // 작성자만 탈퇴 처리(트립은 그대로 남김 — P4 에서 tombstone 이 먼저 확정되고 diary target 이
+    // 실패하면 실제로 생길 수 있는 상태)
+    await prisma.user.update({ where: { id: BigInt(WITHDRAWN_AUTHOR) }, data: { deletedAt: new Date(), status: 'deleted' } });
+
+    const diaries = await hit(`/api/v1/map/places/${P_ATTRACTION}/diaries?pageSize=50`, { token });
+    const dItems: any[] = diaries.json?.items ?? [];
+    const dIds = dItems.map((i) => i.tripId);
+    check('MAP-BE-008 관련 다이어리 목록 200', diaries.status === 200, `status=${diaries.status}`);
+    check('MAP-BE-008/015 탈퇴 작성자의 다이어리 제외', !dIds.includes(dWithdrawn.toString()), `ids=${dIds.join(',')}`);
+    check(
+      'MAP-BE-008/015 비공개·미완료·삭제 다이어리 제외',
+      !dIds.includes(tripIds[1].toString()) && !dIds.includes(tripIds[2].toString()) && !dIds.includes(tripIds[3].toString()),
+      `ids=${dIds.join(',')}`,
+    );
+    check('MAP-BE-008 COMPLETED+PUBLIC 다이어리는 포함', dIds.includes(dHigh.toString()) && dIds.includes(tripIds[0].toString()), `ids=${dIds.join(',')}`);
+    await sleep(450);
+
+    // 카드 필드
+    const cardHigh = dItems.find((i) => i.tripId === dHigh.toString());
+    check(
+      'MAP-BE-008 카드 필드(제목·작성자·게시일·좋아요수·점수)',
+      cardHigh && cardHigh.title === '다이어리 like=10' && cardHigh.authorNickname === `작성자${DIARY_AUTHOR}` && typeof cardHigh.publishedAt === 'string' && cardHigh.likeCount === 10 && typeof cardHigh.relevanceScore === 'number',
+      `card=${JSON.stringify(cardHigh)}`,
+    );
+    check('MAP-BE-008 썸네일 presign(표지 있는 다이어리)', typeof cardHigh?.thumbnailUrl === 'string' && cardHigh.thumbnailUrl.includes('map-diary-thumb'), `thumb=${cardHigh?.thumbnailUrl}`);
+    const cardNoCover = dItems.find((i) => i.tripId === dTieOld.toString());
+    check('MAP-BE-008 표지 없으면 thumbnailUrl=null(에러 아님)', cardNoCover?.thumbnailUrl === null, `thumb=${cardNoCover?.thumbnailUrl}`);
+
+    // 랭킹
+    check('MAP-BE-008 랭킹 — 좋아요 많은 다이어리가 위', dIds.indexOf(dHigh.toString()) < dIds.indexOf(dTieNew.toString()), `order=${dIds.join(',')}`);
+    check(
+      'MAP-BE-008 랭킹 — 동점이면 최신 게시일 우선',
+      dIds.indexOf(dTieNew.toString()) < dIds.indexOf(dTieOld.toString()),
+      `tieNew=${dIds.indexOf(dTieNew.toString())} tieOld=${dIds.indexOf(dTieOld.toString())}`,
+    );
+    const scoreHigh = cardHigh?.relevanceScore;
+    const scoreTie = dItems.find((i) => i.tripId === dTieNew.toString())?.relevanceScore;
+    check('MAP-BE-008 점수가 좋아요에 따라 실제로 다름', typeof scoreHigh === 'number' && typeof scoreTie === 'number' && scoreHigh > scoreTie, `high=${scoreHigh} tie=${scoreTie}`);
+
+    // signals 플래그(정직성)
+    check(
+      'MAP-BE-008 signals 로 미집계 신호를 정직하게 노출',
+      diaries.json?.signals?.like === 'available' && diaries.json?.signals?.save === 'not_collected' && diaries.json?.signals?.view === 'not_collected',
+      `signals=${JSON.stringify(diaries.json?.signals)} damping=${diaries.json?.damping}`,
+    );
+    await sleep(450);
+
+    // diaryCount 와 목록 길이 일치(P1 소수정의 핵심)
+    const detailAfter = await hit(`/api/v1/map/places/${P_ATTRACTION}`, { token });
+    check(
+      'MAP-BE-005/008 상세 diaryCount 와 목록 total 이 정확히 일치(탈퇴 필터 포함)',
+      detailAfter.json?.diaryCount === diaries.json?.total,
+      `diaryCount=${detailAfter.json?.diaryCount} listTotal=${diaries.json?.total}`,
+    );
+    await sleep(450);
+
+    // 페이지네이션
+    const p1 = await hit(`/api/v1/map/places/${P_ATTRACTION}/diaries?page=1&pageSize=2`, { token });
+    const p2 = await hit(`/api/v1/map/places/${P_ATTRACTION}/diaries?page=2&pageSize=2`, { token });
+    const p1Ids = (p1.json?.items ?? []).map((i: any) => i.tripId);
+    const p2Ids = (p2.json?.items ?? []).map((i: any) => i.tripId);
+    check('MAP-BE-008 페이지네이션 — pageSize 만큼', p1Ids.length === 2, `count=${p1Ids.length}`);
+    check('MAP-BE-008 페이지네이션 — page2 는 겹치지 않음', p1Ids.every((id: string) => !p2Ids.includes(id)), `p1=${p1Ids.join(',')} p2=${p2Ids.join(',')}`);
+    check('MAP-BE-008 페이지네이션 — hasNext/total 정합', p1.json?.hasNext === (2 < p1.json?.total), `hasNext=${p1.json?.hasNext} total=${p1.json?.total}`);
+    await sleep(2100);
+
+    // 빈 장소
+    const emptyDiaries = await hit(`/api/v1/map/places/${P_CULTURE}/diaries`, { token });
+    check('MAP-BE-008 방문 다이어리 없는 장소는 빈 목록 200', emptyDiaries.status === 200 && emptyDiaries.json?.total === 0 && Array.isArray(emptyDiaries.json?.items), `body=${JSON.stringify(emptyDiaries.json?.items)} total=${emptyDiaries.json?.total}`);
+    await sleep(450);
+
+    // 정리
+    await prisma.tripItem.deleteMany({ where: { tripId: { in: [dHigh, dTieOld, dTieNew, dWithdrawn] } } });
+    await prisma.trip.deleteMany({ where: { id: { in: [dHigh, dTieOld, dTieNew, dWithdrawn] } } });
+    await prisma.media.deleteMany({ where: { ownerId: { in: [BigInt(DIARY_AUTHOR), BigInt(WITHDRAWN_AUTHOR)] } } });
+    await prisma.user.deleteMany({ where: { id: { in: [BigInt(DIARY_AUTHOR), BigInt(WITHDRAWN_AUTHOR)] } } });
+
     // ── 기존 무회귀 ──
     const legacySaves = await hit('/api/v1/saves', { token });
     check('무회귀 — 기존 GET /saves 정상(place 조인 유지)', Array.isArray(legacySaves.json) && legacySaves.json.length > 0 && 'place' in legacySaves.json[0], `count=${legacySaves.json?.length}`);

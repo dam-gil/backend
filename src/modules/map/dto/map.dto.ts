@@ -41,3 +41,9 @@ export class MapPlaceDetailQueryDto {
   @IsNumber()
   lng?: number;
 }
+
+/** MAP-BE-008 — 관련 다이어리 목록 페이지네이션(우리 목록 컨벤션 정합). */
+export class MapDiaryQueryDto {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) pageSize?: number;
+}
