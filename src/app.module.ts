@@ -29,6 +29,8 @@ import { RegionsModule } from './modules/regions/regions.module';
 import { BlockFilterModule } from './common/moderation/block-filter.module';
 import { SettingsModule } from './modules/settings/settings.module';
 import { SearchModule } from './modules/search/search.module';
+import { MapModule } from './modules/map/map.module';
+import { BehaviorLoggerModule } from './common/behavior/behavior-logger.module';
 
 @Module({
   imports: [
@@ -62,6 +64,7 @@ import { SearchModule } from './modules/search/search.module';
     TripsModule, // B4 — 여행 세션·기록 + 위치 자동 장소매칭
     MediaModule, // B5 — 미디어 presigned 업로드 + 인코딩/썸네일
     BlockFilterModule, // 공통 — 양방향 차단 제외 필터(@Global)
+    BehaviorLoggerModule, // 공통 — 행동 이벤트 best-effort 적재(@Global, MAP-BE-014)
     SocialModule, // B6 — 좋아요/댓글/장소 찜
     FeedModule, // B6 — 개인/공개 피드
     ModerationModule, // B7 — 신고/차단/문의 + 계정·데이터 삭제
@@ -70,6 +73,7 @@ import { SearchModule } from './modules/search/search.module';
     RegionsModule, // COM-DATA-003 — 지역 코드 표준화(TourRegion/TourRegionAlias, resolveRegion) — 컨트롤러 없음, 후속 모듈이 점진 이관 시 주입
     SettingsModule, // MP 흡수(P6) — 설정 메뉴·피드백·서비스 문서 버전관리(MP-BE-018/019/020)
     SearchModule,
+    MapModule, // MAP 흡수(P1) — 지도 찜마커·검색·상세 enrich(MAP-BE-001/002/004/005/009/014/015)
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter }, // 표준 에러 응답

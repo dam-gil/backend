@@ -35,7 +35,8 @@
     "settings:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-settings.ts",
     "account-deletion:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-account-deletion.ts",
     "refresh-token:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-refresh-token.ts",
-    "festival:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-festival.ts"
+    "festival:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-festival.ts",
+    "map:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-map.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",

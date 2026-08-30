@@ -1,12 +1,15 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BlockFilterService } from '../../common/moderation/block-filter.service';
+import { BehaviorLoggerService } from '../../common/behavior/behavior-logger.service';
+import { categoryOfCachedPlace } from '../map/map-category.util';
 
 @Injectable()
 export class SocialService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly blockFilter: BlockFilterService,
+    private readonly behavior: BehaviorLoggerService,
   ) {}
 
   /**
@@ -128,7 +131,32 @@ export class SocialService {
       create: { userId, contentId },
       update: {},
     });
+    // MAP-BE-014 — best-effort 행동 적재. 응답 계약은 그대로(무회귀), 실패해도 찜은 이미 성공.
+    void this.logPlaceBehavior(userId, contentId, 'PLACE_SAVE');
     return { saved: true, contentId };
+  }
+
+  /**
+   * 찜/해제 행동을 카테고리·지역 축과 함께 남긴다(MAP-BE-014). place_cache 조회가 실패하거나
+   * 캐시에 없으면 축 없이 액션만 기록 — 이 조회 때문에 찜 API 가 느려지거나 실패하면 안 되므로
+   * 전부 fire-and-forget + 예외 삼킴(BehaviorLoggerService 자체도 throw 안 함).
+   */
+  private async logPlaceBehavior(userId: bigint, contentId: string, action: 'PLACE_SAVE' | 'PLACE_UNSAVE') {
+    let categoryCode: string | null = null;
+    let regionId: number | null = null;
+    try {
+      const cached = await this.prisma.placeCache.findUnique({
+        where: { contentId },
+        select: { source: true, contentTypeId: true, placeType: true, regionId: true },
+      });
+      if (cached) {
+        categoryCode = categoryOfCachedPlace(cached);
+        regionId = cached.regionId;
+      }
+    } catch {
+      /* 축 보강 실패는 무시 — 액션 자체는 아래에서 기록 */
+    }
+    await this.behavior.log({ userId, action, contentId, categoryCode, regionId });
   }
 
   /** 내 찜 목록 — place_cache 캐시가 있으면 상세 조인. */
@@ -159,6 +187,7 @@ export class SocialService {
 
   async unsave(userId: bigint, contentId: string) {
     await this.prisma.savedPlace.deleteMany({ where: { userId, contentId } });
+    void this.logPlaceBehavior(userId, contentId, 'PLACE_UNSAVE'); // MAP-BE-014 (best-effort)
     return { deleted: true };
   }
 }
