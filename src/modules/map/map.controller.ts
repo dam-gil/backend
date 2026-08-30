@@ -2,8 +2,8 @@ import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { MapBboxQueryDto, MapPlaceDetailQueryDto, MapSearchQueryDto } from './dto/map.dto';
-import { MapBboxResponseDto, MapMarkersResponseDto, MapPlaceDetailResponseDto, MapSearchResponseDto } from './dto/map-response.dto';
+import { MapBboxQueryDto, MapDiaryQueryDto, MapPlaceDetailQueryDto, MapSearchQueryDto } from './dto/map.dto';
+import { MapBboxResponseDto, MapDiaryListResponseDto, MapMarkersResponseDto, MapPlaceDetailResponseDto, MapSearchResponseDto } from './dto/map-response.dto';
 import { MAP_CATEGORIES, parseMapCategories } from './map-category.util';
 import { MapService } from './map.service';
 
@@ -55,6 +55,19 @@ export class MapController {
   @Get('search')
   search(@CurrentUser() u: AuthUser, @Query() query: MapSearchQueryDto) {
     return this.map.search(u.id, query.q, parseMapCategories(query.category), query.rows ?? '15');
+  }
+
+  @ApiOperation({
+    summary: '장소의 관련 다이어리 목록 — MAP-BE-008',
+    description:
+      '그 장소를 방문한 COMPLETED+PUBLIC 다이어리를 랭킹해서 반환(삭제·탈퇴 작성자·비공개·차단 제외). ' +
+      '상세(MAP-BE-005)의 diaryCount 와 완전히 같은 필터를 쓰므로 개수와 목록 길이가 항상 일치한다. ' +
+      '⚠️ 응답의 signals 를 확인할 것 — save·view 신호는 아직 집계되지 않아 점수가 실질 좋아요순으로 축약된다.',
+  })
+  @ApiResponse({ status: 200, type: MapDiaryListResponseDto })
+  @Get('places/:placeId/diaries')
+  relatedDiaries(@CurrentUser() u: AuthUser, @Param('placeId') placeId: string, @Query() query: MapDiaryQueryDto) {
+    return this.map.relatedDiaries(u.id, placeId, query.page ?? 1, query.pageSize ?? 20);
   }
 
   @ApiOperation({

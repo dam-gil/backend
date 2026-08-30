@@ -5,6 +5,10 @@ import { BehaviorLoggerService } from '../../common/behavior/behavior-logger.ser
 import { haversineKm } from '../recommend/course-router';
 import { categoryOfCachedPlace, categoryOfTourItem, isExcludedFromMap, MapCategoryCode } from './map-category.util';
 import { PlaceCacheBboxSource } from './map-bbox.source';
+import { BlockFilterService } from '../../common/moderation/block-filter.service';
+import { S3Service } from '../../integrations/s3/s3.service';
+import { PRIVATE_MEDIA_CACHE_CONTROL, S3_PRESIGN_TTL_SECONDS } from '../media/media.constants';
+import { compareDiaryRank, MAP_DIARY_RANK_DAMPING, MAP_DIARY_SIGNALS, scoreDiary } from './map-diary-rank';
 
 /** MAP-BE-003 — 뷰포트 상한. 줌 레벨을 클라이언트에서 받는 대신 서버가 bbox 면적으로 판단한다
  *  (클라이언트마다 줌 정의가 달라도 서버 기준이 흔들리지 않게). 한국 전역이 대략 6°×6° 라
@@ -38,6 +42,8 @@ export class MapService {
     private readonly places: PlacesService,
     private readonly behavior: BehaviorLoggerService,
     private readonly bboxSource: PlaceCacheBboxSource,
+    private readonly blockFilter: BlockFilterService,
+    private readonly s3: S3Service,
   ) {}
 
   /**
@@ -213,7 +219,7 @@ export class MapService {
       this.prisma.savedPlace
         .findUnique({ where: { userId_contentId: { userId, contentId: placeId } } })
         .then((r) => r != null),
-      this.diaryCount(placeId),
+      this.diaryCount(placeId, userId),
       this.prisma.placeCache.findUnique({
         where: { contentId: placeId },
         select: { lat: true, lng: true, source: true, contentTypeId: true, placeType: true },
@@ -254,8 +260,23 @@ export class MapService {
    * TripItem 의 자동매칭(placeContentId)/사용자확정(confirmedPlaceContentId) 둘 다 인정하고,
    * 제외된 기록(isExcluded)은 빼고, 같은 트립이 여러 번 들르면 1로 센다(distinct tripId).
    */
-  private async diaryCount(placeId: string): Promise<number> {
-    // ⚠️ TripItem 은 스칼라 FK 정책(§3-2)이라 `trip: {...}` 관계 필터를 쓸 수 없다 — tripId 를 먼저
+  private async diaryCount(placeId: string, viewerId: bigint): Promise<number> {
+    return (await this.relatedTrips(placeId, viewerId)).length;
+  }
+
+  /**
+   * MAP-BE-008/015 — 이 장소를 방문한 "공개된 완료 다이어리" 목록(정렬 전 원본).
+   *
+   * ⚠️ 상세의 diaryCount(005)와 관련 다이어리 목록(008)이 **반드시 같은 필터를 쓰도록** 여기 하나로
+   * 모았다. 예전엔 diaryCount 가 탈퇴 작성자를 안 걸러서, "작성자는 탈퇴했는데 트립은 남은" 상태
+   * (P4 설계상 tombstone 이 먼저 확정되고 diary target 이 실패하면 실제로 생길 수 있다)에서
+   * 개수와 목록 길이가 어긋날 수 있었다.
+   *
+   * 필터: 기록이 그 장소를 가리킴(자동매칭 또는 사용자확정, 제외되지 않은 기록) → 트립이
+   * completed + public + 미삭제 → 작성자가 탈퇴하지 않음 → 요청자와 상호 차단 아님.
+   */
+  private async relatedTrips(placeId: string, viewerId: bigint) {
+    // TripItem 은 스칼라 FK 정책(§3-2)이라 `trip: {...}` 관계 필터를 쓸 수 없다 — tripId 를 먼저
     // 모으고 Trip 을 별도로 거른다(관계를 안 쓰는 이 코드베이스의 기존 조인 패턴과 동일).
     const items = await this.prisma.tripItem.findMany({
       where: {
@@ -265,16 +286,93 @@ export class MapService {
       select: { tripId: true },
       distinct: ['tripId'],
     });
-    if (!items.length) return 0;
+    if (!items.length) return [];
 
-    return this.prisma.trip.count({
+    const blocked = await this.blockFilter.blockedIds(viewerId);
+    const trips = await this.prisma.trip.findMany({
       where: {
         id: { in: items.map((i) => i.tripId) },
         status: 'completed',
         visibility: 'public',
         isDeleted: false,
+        ...(blocked.length ? { userId: { notIn: blocked } } : {}),
       },
+      select: { id: true, userId: true, title: true, coverMediaId: true, publishedAt: true, likeCount: true },
     });
+    if (!trips.length) return [];
+
+    // 탈퇴 작성자 제외 — User 도 관계 없이 별도 조회(스칼라 FK 정책)
+    const authors = await this.prisma.user.findMany({
+      where: { id: { in: [...new Set(trips.map((t) => t.userId))] }, deletedAt: null, status: 'active' },
+      select: { id: true, nickname: true },
+    });
+    const authorById = new Map(authors.map((a) => [a.id, a]));
+
+    return trips
+      .filter((t) => authorById.has(t.userId))
+      .map((t) => ({ ...t, authorNickname: authorById.get(t.userId)!.nickname }));
+  }
+
+  /**
+   * MAP-BE-008 — 장소별 관련 다이어리 목록(랭킹 + 페이지네이션).
+   * 랭킹 신호 현황과 한계는 map-diary-rank.ts 주석 참고 — 응답 signals 로도 노출한다.
+   */
+  async relatedDiaries(viewerId: bigint, placeId: string, page = 1, pageSize = 20) {
+    const trips = await this.relatedTrips(placeId, viewerId);
+
+    const ranked = trips
+      .map((t) => ({
+        ...t,
+        // save/view 는 미집계라 0 — scoreDiary 가 가중치·감쇠를 그대로 적용하되 결과적으로 like 만 반영
+        relevanceScore: scoreDiary({ likeCount: t.likeCount }),
+      }))
+      .sort(compareDiaryRank);
+
+    const total = ranked.length;
+    const pageItems = ranked.slice((page - 1) * pageSize, page * pageSize);
+
+    // 썸네일: 표지 미디어의 thumbKey presign(기존 listPublic 패턴 그대로, ready 인 것만)
+    const coverIds = pageItems.map((t) => t.coverMediaId).filter((id): id is bigint => id != null);
+    const covers = coverIds.length
+      ? await this.prisma.media.findMany({
+          where: { id: { in: coverIds }, status: 'ready' },
+          select: { id: true, thumbKey: true },
+        })
+      : [];
+    const thumbById = new Map(
+      await Promise.all(
+        covers
+          .filter((m): m is typeof m & { thumbKey: string } => !!m.thumbKey)
+          .map(async (m) => [m.id.toString(), await this.s3.presignGet(m.thumbKey, S3_PRESIGN_TTL_SECONDS, PRIVATE_MEDIA_CACHE_CONTROL)] as const),
+      ),
+    );
+
+    // MAP-BE-014 — 관련 다이어리가 화면에 노출된 사실을 남긴다(best-effort). 이 로그가 나중에
+    // 시청/노출 신호의 원천이 될 수 있지만, 그걸 랭킹 신호로 집계하는 건 search 트랙 소관이다.
+    this.behavior.fire({
+      userId: viewerId,
+      action: 'DIARY_IMPRESSION',
+      contentId: placeId,
+      meta: { tripIds: pageItems.map((t) => t.id.toString()), page },
+    });
+
+    return {
+      items: pageItems.map((t) => ({
+        tripId: t.id.toString(),
+        title: t.title,
+        thumbnailUrl: t.coverMediaId != null ? (thumbById.get(t.coverMediaId.toString()) ?? null) : null,
+        authorNickname: t.authorNickname,
+        publishedAt: t.publishedAt,
+        likeCount: t.likeCount,
+        relevanceScore: t.relevanceScore,
+      })),
+      total,
+      page,
+      pageSize,
+      hasNext: page * pageSize < total,
+      signals: MAP_DIARY_SIGNALS,
+      damping: MAP_DIARY_RANK_DAMPING,
+    };
   }
 
   private async savedIdSet(userId: bigint, contentIds: string[]): Promise<Set<string>> {

@@ -73,3 +73,37 @@ export class MapPlaceDetailResponseDto {
   })
   distanceKm?: number;
 }
+
+// MAP-BE-008 — 관련 다이어리 카드(기획 스샷: 썸네일·제목·작성자·날짜·좋아요수 2열 리스트)
+export class MapDiaryCardDto {
+  @ApiProperty({ example: '12' }) tripId!: string;
+  @ApiProperty({ nullable: true }) title!: string | null;
+  @ApiProperty({ nullable: true, description: '표지 미디어 썸네일 presigned URL(표지 없거나 인코딩 미완이면 null)' })
+  thumbnailUrl!: string | null;
+  @ApiProperty({ description: '작성자 닉네임(탈퇴 작성자의 다이어리는 목록에서 제외됨)' }) authorNickname!: string;
+  @ApiProperty({ nullable: true }) publishedAt!: string | null;
+  @ApiProperty() likeCount!: number;
+  @ApiProperty({ description: '랭킹 점수 = 5×저장 + 3×좋아요 + 1×시청(각 항 log1p 감쇠). 아래 signals 참고' })
+  relevanceScore!: number;
+}
+
+export class MapDiaryListResponseDto {
+  @ApiProperty({ type: [MapDiaryCardDto], description: 'COMPLETED+PUBLIC·미삭제·작성자 활성·차단 아님만. 없으면 빈 배열' })
+  items!: MapDiaryCardDto[];
+  @ApiProperty() total!: number;
+  @ApiProperty() page!: number;
+  @ApiProperty() pageSize!: number;
+  @ApiProperty() hasNext!: boolean;
+
+  @ApiProperty({
+    type: Object,
+    example: { like: 'available', save: 'not_collected', view: 'not_collected' },
+    description:
+      '⚠️ 랭킹 신호별 실제 집계 여부. save 는 다이어리 저장 모델이 레포에 없고, view 는 집계 코드·데이터가 없어 ' +
+      '둘 다 0으로 들어간다 — 즉 현재 점수는 실질 3×likeCount 라 정렬이 "좋아요순 → 최신순"으로 축약된다. ' +
+      '시청/노출 신호 집계는 MAP 트랙이 아니라 search 트랙(SEARCH-DATA) 소관이다.',
+  })
+  signals!: Record<string, string>;
+
+  @ApiProperty({ description: 'log1p 감쇠 적용 여부(신호가 1개뿐인 현재는 순위 불변)' }) damping!: boolean;
+}
