@@ -222,6 +222,90 @@ async function main() {
       `actions=${[...actionSet].join(',')}`,
     );
 
+    // ── MAP-BE-003: bbox 영역 조회 ──
+    // 시드 좌표는 lat 37.5~37.54 / lng 127.0~127.04 에 몰려 있고, 숙박(37.53)·무좌표도 그 안에 있다.
+    // ⚠️ 로컬 place_cache 에는 앞선 검증들이 write-through 한 실제 서울 장소(경복궁 등)가 이미
+    // 들어있다 — 그래서 "총 몇 건"으로 단언하지 않고, **시드한 장소가 규칙대로 포함/제외됐는지**로
+    // 검증한다(실데이터 유무와 무관하게 결정적).
+    const BBOX_ALL = 'swLat=37.4&swLng=126.9&neLat=37.6&neLng=127.1'; // 시드 전체 포함
+    const bboxAll = await hit(`/api/v1/map/places?${BBOX_ALL}&limit=200`, { token });
+    const bIds: string[] = (bboxAll.json?.items ?? []).map((i: any) => i.placeId);
+    check('MAP-BE-003 bbox 조회 200', bboxAll.status === 200, `status=${bboxAll.status}`);
+    check(
+      'MAP-BE-003 영역 안 시드 장소 포함(관광지·문화·음식·타인찜)',
+      [P_ATTRACTION, P_CULTURE, P_FOOD, P_ONLY_OTHER].every((id) => bIds.includes(id)),
+      `ids=${bIds.filter((i) => i.startsWith('map-verify')).join(',')}`,
+    );
+    check(
+      'MAP-BE-003 숙박·무좌표는 영역 안이어도 제외',
+      !bIds.includes(P_LODGING) && !bIds.includes(P_NOCOORD),
+      `lodging포함=${bIds.includes(P_LODGING)} nocoord포함=${bIds.includes(P_NOCOORD)}`,
+    );
+    check('MAP-BE-003 동일 placeId 중복 없음', bIds.length === new Set(bIds).size, `len=${bIds.length} uniq=${new Set(bIds).size}`);
+    check(
+      'MAP-BE-003 커버리지·ACTIVE 한계가 응답에 정직하게 노출됨',
+      bboxAll.json?.source === 'place_cache' && bboxAll.json?.coverage === 'partial' && bboxAll.json?.activeFilter === false,
+      `source=${bboxAll.json?.source} coverage=${bboxAll.json?.coverage} activeFilter=${bboxAll.json?.activeFilter}`,
+    );
+    check('MAP-BE-003 마커와 동일한 공통형식(placeId/lat/lng/categoryCode/saved)', bIds.length > 0 && (bboxAll.json.items ?? []).every((i: any) => i.placeId && typeof i.lat === 'number' && typeof i.lng === 'number' && i.categoryCode && typeof i.saved === 'boolean'), `first=${JSON.stringify(bboxAll.json?.items?.[0])}`);
+    await sleep(450);
+
+    // 카테고리 필터가 bbox 에도 적용(P1 로직 재사용)
+    const bboxCulture = await hit(`/api/v1/map/places?${BBOX_ALL}&category=CULTURE&limit=200`, { token });
+    const cIds: string[] = (bboxCulture.json?.items ?? []).map((i: any) => i.placeId);
+    check(
+      'MAP-BE-003/004 bbox + 카테고리 필터(CULTURE 만, 다른 시드 카테고리는 빠짐)',
+      cIds.includes(P_CULTURE) && !cIds.includes(P_ATTRACTION) && !cIds.includes(P_FOOD),
+      `seedIds=${cIds.filter((i) => i.startsWith('map-verify')).join(',')}`,
+    );
+    check(
+      'MAP-BE-003/004 필터 결과가 전부 요청한 카테고리',
+      cIds.length > 0 && (bboxCulture.json.items ?? []).every((i: any) => i.categoryCode === 'CULTURE'),
+      `codes=${[...new Set((bboxCulture.json?.items ?? []).map((i: any) => i.categoryCode))].join(',')}`,
+    );
+    await sleep(450);
+
+    // 좁은 영역 — 관광지(37.5,127.0) 한 점만 들어가게
+    const bboxTight = await hit('/api/v1/map/places?swLat=37.495&swLng=126.995&neLat=37.505&neLng=127.005', { token });
+    const tIds: string[] = (bboxTight.json?.items ?? []).map((i: any) => i.placeId);
+    check(
+      'MAP-BE-003 좁은 bbox 는 그 안의 장소만(관광지 포함, 밖의 문화·음식 제외)',
+      tIds.includes(P_ATTRACTION) && !tIds.includes(P_CULTURE) && !tIds.includes(P_FOOD),
+      `ids=${tIds.join(',')}`,
+    );
+    await sleep(2100);
+
+    // 빈 영역(제주 앞바다) — 빈 결과가 정상(에러 아님)
+    const bboxEmpty = await hit('/api/v1/map/places?swLat=33.0&swLng=125.0&neLat=33.1&neLng=125.1', { token });
+    check('MAP-BE-003 빈 영역은 빈 배열 + 200(에러 아님)', bboxEmpty.status === 200 && bboxEmpty.json?.total === 0 && Array.isArray(bboxEmpty.json?.items), `status=${bboxEmpty.status} body=${JSON.stringify(bboxEmpty.json)}`);
+    await sleep(450);
+
+    // max count 제한 — limit=2 로 자르고 truncated 표시
+    const bboxLimited = await hit(`/api/v1/map/places?${BBOX_ALL}&limit=2`, { token });
+    check(
+      'MAP-BE-003 limit 으로 최대 개수 제한 + truncated=true',
+      bboxLimited.json?.total === 2 && bboxLimited.json?.truncated === true,
+      `total=${bboxLimited.json?.total} truncated=${bboxLimited.json?.truncated}`,
+    );
+    await sleep(2100);
+    const bboxNotTruncated = await hit('/api/v1/map/places?swLat=37.495&swLng=126.995&neLat=37.505&neLng=127.005&limit=200', { token });
+    check('MAP-BE-003 결과가 limit 이하면 truncated=false', bboxNotTruncated.json?.truncated === false, `truncated=${bboxNotTruncated.json?.truncated} total=${bboxNotTruncated.json?.total}`);
+    await sleep(2100);
+
+    // 잘못된 bbox
+    const bboxInverted = await hit('/api/v1/map/places?swLat=37.6&swLng=127.1&neLat=37.4&neLng=126.9', { token });
+    check('MAP-BE-003 sw>=ne 는 400 VALIDATION', bboxInverted.status === 400 && bboxInverted.json?.error?.code === 'VALIDATION', `status=${bboxInverted.status} code=${bboxInverted.json?.error?.code}`);
+    await sleep(600);
+    const bboxHuge = await hit('/api/v1/map/places?swLat=20&swLng=100&neLat=50&neLng=140', { token });
+    check('MAP-BE-003 과대 영역은 400 BBOX_TOO_LARGE(전수 스캔 방지)', bboxHuge.status === 400 && bboxHuge.json?.error?.code === 'BBOX_TOO_LARGE', `status=${bboxHuge.status} code=${bboxHuge.json?.error?.code}`);
+    await sleep(600);
+    const bboxMissing = await hit('/api/v1/map/places?swLat=37.4&swLng=126.9', { token });
+    check('MAP-BE-003 bbox 파라미터 누락은 400', bboxMissing.status === 400, `status=${bboxMissing.status}`);
+    await sleep(600);
+    const bboxNoAuth = await hit(`/api/v1/map/places?${BBOX_ALL}`);
+    check('MAP-BE-003 인증 필요(비인증 401)', bboxNoAuth.status === 401, `status=${bboxNoAuth.status}`);
+    await sleep(450);
+
     // ── 기존 무회귀 ──
     const legacySaves = await hit('/api/v1/saves', { token });
     check('무회귀 — 기존 GET /saves 정상(place 조인 유지)', Array.isArray(legacySaves.json) && legacySaves.json.length > 0 && 'place' in legacySaves.json[0], `count=${legacySaves.json?.length}`);
