@@ -1,9 +1,9 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { MapBboxQueryDto, MapDiaryQueryDto, MapPlaceDetailQueryDto, MapSearchQueryDto } from './dto/map.dto';
-import { MapBboxResponseDto, MapDiaryListResponseDto, MapMarkersResponseDto, MapPlaceDetailResponseDto, MapSearchResponseDto } from './dto/map-response.dto';
+import { DirectionsRequestDto, MapBboxQueryDto, MapDiaryQueryDto, MapPlaceDetailQueryDto, MapSearchQueryDto } from './dto/map.dto';
+import { DirectionsResponseDto, MapBboxResponseDto, MapDiaryListResponseDto, MapMarkersResponseDto, MapPlaceDetailResponseDto, MapSearchResponseDto, NavigateResponseDto } from './dto/map-response.dto';
 import { MAP_CATEGORIES, parseMapCategories } from './map-category.util';
 import { MapService } from './map.service';
 
@@ -15,6 +15,38 @@ import { MapService } from './map.service';
 @UseGuards(JwtAuthGuard)
 export class MapController {
   constructor(private readonly map: MapService) {}
+
+
+  @ApiOperation({
+    summary: '길찾기 — MAP-BE-010/011/012',
+    description:
+      '서버가 카카오 모빌리티를 대리 호출하고 공통 구조(MAP-DATA-011)로 정규화한다(REST 키는 프론트에 안 나감). ' +
+      '⚠️ 실제 경로가 나오는 수단은 CAR 뿐 — TRANSIT/WALK/BICYCLE 은 supported:false + reason:PROVIDER_UNSUPPORTED 로 200 반환(에러 아님)하며 외부 호출도 하지 않는다. ' +
+      '이동수단 변경(012)은 같은 body 에 mode 만 바꿔 재호출하면 출발·도착이 그대로 유지된다. ' +
+      '좌표를 body 로 받는 이유는 쿼리스트링에 현위치가 남지 않게 하기 위함(DATA-009-④).',
+  })
+  @ApiResponse({ status: 200, type: DirectionsResponseDto })
+  @ApiResponse({ status: 400, description: 'VALIDATION(좌표·수단 오류)' })
+  @ApiResponse({ status: 503, description: 'DIRECTIONS_UPSTREAM_FAILED(외부 길찾기 일시 장애 — 지도/상세 기능에는 영향 없음)' })
+  @HttpCode(HttpStatus.OK)
+  @Post('directions')
+  directions(@CurrentUser() u: AuthUser, @Body() dto: DirectionsRequestDto) {
+    return this.map.getDirections(u.id, dto.origin, dto.destination, dto.mode);
+  }
+
+  @ApiOperation({
+    summary: '외부 안내(내비) 연결 파라미터 — MAP-BE-013',
+    description:
+      '자체 turn-by-turn 은 구현하지 않는다 — 카카오내비 앱 딥링크/웹 폴백 URL 만 만들어 넘긴다. ' +
+      '안내 시작 전에 수단 지원 여부를 확인하고, 미지원이면 링크 없이 unsupported 상태를 반환한다. ' +
+      'NAVIGATION_START 는 best-effort 로 기록되며 적재 실패가 안내 연결을 막지 않는다.',
+  })
+  @ApiResponse({ status: 200, type: NavigateResponseDto })
+  @HttpCode(HttpStatus.OK)
+  @Post('directions/navigate')
+  navigate(@CurrentUser() u: AuthUser, @Body() dto: DirectionsRequestDto) {
+    return this.map.navigate(u.id, dto.destination, dto.mode);
+  }
 
   @ApiOperation({
     summary: '초기 지도 찜 마커 — MAP-BE-001',
