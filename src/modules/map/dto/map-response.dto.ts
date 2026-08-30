@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { MAP_CATEGORIES } from '../map-category.util';
+import { TRAVEL_MODES } from '../map-directions.service';
 
 export class MapPlaceItemDto {
   @ApiProperty({ example: '126508', description: 'TourAPI contentId 또는 kakao_ 접두 id' }) placeId!: string;
@@ -130,7 +131,7 @@ export class NormalizedRouteDto {
 }
 
 export class DirectionsResponseDto {
-  @ApiProperty({ example: 'CAR', description: 'CAR | TRANSIT | WALK | BICYCLE' }) mode!: string;
+  @ApiProperty({ enum: [...TRAVEL_MODES], example: 'CAR', description: '요청한 이동수단이 그대로 반환된다(서버 무상태).' }) mode!: string;
 
   @ApiProperty({
     description:
@@ -152,7 +153,7 @@ export class DirectionsResponseDto {
 
 // ── MAP-BE-013 — 외부 안내(내비) 연결 파라미터 ────────────────────────────
 export class NavigateResponseDto {
-  @ApiProperty({ example: 'CAR' }) mode!: string;
+  @ApiProperty({ enum: [...TRAVEL_MODES], example: 'CAR' }) mode!: string;
   @ApiProperty() supported!: boolean;
   @ApiProperty({ required: false }) reason?: string;
   @ApiProperty({ nullable: true, description: '카카오내비 앱 딥링크(모바일). 미지원 수단이면 null' })

@@ -1,10 +1,20 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
+import { MAP_CATEGORIES } from '../map-category.util';
 import { TRAVEL_MODES, TravelMode } from '../map-directions.service';
 
 /** category 는 문자열(콤마구분) 또는 배열 둘 다 허용 — 파싱·검증은 parseMapCategories() 가 담당(400 포함). */
 export class MapCategoryQueryDto {
-  @IsOptional() category?: string | string[];
+  // ⚠️ 타입이 `string | string[]` 유니온이라 swagger CLI 플러그인이 스키마를 추론하지 못하고
+  // `$ref: Object` 라는 무의미한 스키마를 만든다 — 그래서 문서용 타입을 명시한다(런타임 동작 무관).
+  @ApiPropertyOptional({
+    type: String,
+    example: 'ATTRACTION,CAFE',
+    description: `콤마구분 복수 선택(배열 형태도 허용). 미지정=전체(${MAP_CATEGORIES.join('/')})`,
+  })
+  @IsOptional()
+  category?: string | string[];
 }
 
 export class MapSearchQueryDto extends MapCategoryQueryDto {
@@ -67,4 +77,22 @@ export class DirectionsRequestDto {
   @ValidateNested() @Type(() => DirectionsDestinationDto) destination!: DirectionsDestinationDto;
   /** 012 — 수단만 바꿔 재호출하면 출발·도착이 그대로 유지된다(서버 무상태). */
   @IsIn(TRAVEL_MODES) mode!: TravelMode;
+}
+
+/**
+ * MAP-BE-013 — 안내(내비) 연결 **문서 전용** body 스키마.
+ *
+ * navigate 핸들러는 `destination`·`mode` 만 쓰고 `origin` 은 읽지 않는다(런타임도 강제하지 않음 —
+ * origin 없이 200 반환 실측). 그런데 요청 DTO 를 directions 와 공유하면 문서상 origin 이 required 로
+ * 보여서, **프론트가 쓰지도 않는 현위치 좌표를 보내도록 유도**한다. 이는 "내비 딥링크에 출발지를 싣지
+ * 않는다"(DATA-009-④와 같은 취지)는 결정과 정면으로 충돌한다.
+ * → 그래서 @ApiBody 로 이 스키마를 씌워 문서에서 origin 을 지운다. 내비 앱이 현위치를 알아서
+ *   출발지로 잡으므로 origin 자체가 불필요하다. (런타임 검증은 DirectionsRequestDto 그대로 — 무변경)
+ */
+export class NavigateRequestDto {
+  @ApiProperty({ type: DirectionsDestinationDto })
+  destination!: DirectionsDestinationDto;
+
+  @ApiProperty({ enum: [...TRAVEL_MODES], example: 'CAR' })
+  mode!: TravelMode;
 }
