@@ -143,6 +143,66 @@ async function main() {
     );
     await sleep(450);
 
+    // ── 같은 초 이중 발급(jti 회귀) ──
+    // ⚠️ 이 블록이 이 스크립트의 핵심 회귀 방지선이다. jti 도입 전에는 refresh 페이로드가
+    // {sub,typ,ver,iat,exp} 로 전부 결정론적이라, 같은 유저가 **같은 초에** 두 번 발급받으면
+    // iat 까지 같아져 토큰 문자열이 완전히 동일해지고 → 같은 sha256 → tokenHash UNIQUE 위반 →
+    // 409 CONFLICT 로 로그인이 실패했다(실배포된 버그).
+    // 기존 검증은 signup 과 login 사이에 sleep(450) 이 있어서 대부분 초 경계를 넘어가 이 케이스를
+    // 우연히 비켜갔다 — 그래서 여기서는 **의도적으로 sleep 없이** 붙여서 호출한다.
+    const SAME_SEC_EMAIL = 'verify-p5-same-second@test.local';
+    const prevSameSec = await prisma.user.findUnique({ where: { email: SAME_SEC_EMAIL } });
+    if (prevSameSec) {
+      await prisma.refreshToken.deleteMany({ where: { userId: prevSameSec.id } });
+      await prisma.accountDeletionJob.deleteMany({ where: { userId: prevSameSec.id } });
+      await prisma.userProfile.deleteMany({ where: { userId: prevSameSec.id } });
+      await prisma.userAgreement.deleteMany({ where: { userId: prevSameSec.id } });
+      await prisma.user.delete({ where: { id: prevSameSec.id } });
+    }
+
+    // (1) 가입 직후 곧바로 로그인 — sleep 없이 연속 호출
+    const ssSignup = await hit('/api/v1/auth/signup', { method: 'POST', body: { email: SAME_SEC_EMAIL, password: PASSWORD, nickname: '동시발급검증', agreements: AGREEMENTS } });
+    const ssLogin = await hit('/api/v1/auth/login', { method: 'POST', body: { email: SAME_SEC_EMAIL, password: PASSWORD } });
+    const ssUserId = BigInt((jwt.decode(ssSignup.json.access) as any).sub);
+    const sameSecond = (jwt.decode(ssSignup.json.refresh) as any).iat === (jwt.decode(ssLogin.json?.refresh ?? '') as any)?.iat;
+    check(
+      'jti 회귀 — 가입 직후 즉시 로그인 둘 다 성공(409 없음)',
+      ssSignup.status === 201 && ssLogin.status === 201,
+      `signup=${ssSignup.status} login=${ssLogin.status} error=${JSON.stringify(ssLogin.json?.error)}`,
+    );
+    check(
+      '두 토큰이 서로 다름(jti 로 고유화) — 같은 초 발급이었는지도 함께 보고',
+      ssSignup.json?.refresh !== ssLogin.json?.refresh,
+      `같은초발급=${sameSecond} (같은 초였다면 jti 없이는 반드시 실패했을 케이스)`,
+    );
+    const ssRows = await prisma.refreshToken.count({ where: { userId: ssUserId } });
+    check('두 세션이 각각 RefreshToken row 로 남음(2개)', ssRows === 2, `count=${ssRows}`);
+    await sleep(2100);
+
+    // (2) 동시 2발급 — Promise.all 로 진짜 병렬(같은 초가 거의 확실)
+    const [par1, par2] = await Promise.all([
+      hit('/api/v1/auth/login', { method: 'POST', body: { email: SAME_SEC_EMAIL, password: PASSWORD } }),
+      hit('/api/v1/auth/login', { method: 'POST', body: { email: SAME_SEC_EMAIL, password: PASSWORD } }),
+    ]);
+    check(
+      'jti 회귀 — 동시 2발급 둘 다 성공(409 없음)',
+      par1.status === 201 && par2.status === 201,
+      `p1=${par1.status} p2=${par2.status} e1=${JSON.stringify(par1.json?.error)} e2=${JSON.stringify(par2.json?.error)}`,
+    );
+    check('동시 발급된 두 토큰도 서로 다름', par1.json?.refresh !== par2.json?.refresh);
+
+    // 둘 다 실제로 쓸 수 있어야 함(문자열만 다른 게 아니라 각각 유효한 세션)
+    await sleep(2100);
+    const par1Refresh = await hit('/api/v1/auth/refresh', { method: 'POST', body: { refreshToken: par1.json.refresh } });
+    const par2Refresh = await hit('/api/v1/auth/refresh', { method: 'POST', body: { refreshToken: par2.json.refresh } });
+    check('동시 발급된 두 세션이 각각 독립적으로 refresh 됨', par1Refresh.status === 201 && par2Refresh.status === 201, `p1=${par1Refresh.status} p2=${par2Refresh.status}`);
+
+    await prisma.refreshToken.deleteMany({ where: { userId: ssUserId } });
+    await prisma.userProfile.deleteMany({ where: { userId: ssUserId } });
+    await prisma.userAgreement.deleteMany({ where: { userId: ssUserId } });
+    await prisma.user.delete({ where: { id: ssUserId } });
+    await sleep(2100);
+
     // ── P4 연동 무회귀 — 탈퇴 시 refresh_tokens purge + 세션 전부 401 ──
     const reLogin = await hit('/api/v1/auth/login', { method: 'POST', body: { email: EMAIL, password: PASSWORD } });
     const sessionForDeletion = reLogin.json as { access: string; refresh: string };
