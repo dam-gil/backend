@@ -9,6 +9,8 @@ import { BlockFilterService } from '../../common/moderation/block-filter.service
 import { S3Service } from '../../integrations/s3/s3.service';
 import { PRIVATE_MEDIA_CACHE_CONTROL, S3_PRESIGN_TTL_SECONDS } from '../media/media.constants';
 import { compareDiaryRank, MAP_DIARY_RANK_DAMPING, MAP_DIARY_SIGNALS, scoreDiary } from './map-diary-rank';
+import { buildNavigateParams, MapDirectionsService, TravelMode } from './map-directions.service';
+import { LatLng } from '../../integrations/kakao-mobility/kakao-mobility.service';
 
 /** MAP-BE-003 — 뷰포트 상한. 줌 레벨을 클라이언트에서 받는 대신 서버가 bbox 면적으로 판단한다
  *  (클라이언트마다 줌 정의가 달라도 서버 기준이 흔들리지 않게). 한국 전역이 대략 6°×6° 라
@@ -44,7 +46,47 @@ export class MapService {
     private readonly bboxSource: PlaceCacheBboxSource,
     private readonly blockFilter: BlockFilterService,
     private readonly s3: S3Service,
+    private readonly directions: MapDirectionsService,
   ) {}
+
+  /**
+   * MAP-BE-010/011/012 — 길찾기. 미지원 수단은 MapDirectionsService 가 외부 호출 없이 즉시
+   * unsupported 로 돌려준다(에러 아님).
+   *
+   * 개인정보: 행동로그에는 **좌표를 남기지 않는다** — 도착지 placeId 와 mode 만 기록해서
+   * "현위치는 경로 계산에만 쓰고 장기 보관 금지"(DATA-009-④)를 지킨다.
+   */
+  async getDirections(
+    userId: bigint,
+    origin: LatLng,
+    destination: LatLng & { placeId?: string },
+    mode: TravelMode,
+  ) {
+    const result = await this.directions.getDirections(origin, destination, mode);
+    this.behavior.fire({
+      userId,
+      action: 'ROUTE_REQUEST',
+      contentId: destination.placeId ?? null,
+      meta: { mode, supported: result.supported, routeCount: result.routes.length }, // 좌표 제외(의도적)
+    });
+    return result;
+  }
+
+  /**
+   * MAP-BE-013 — 외부 안내 연결. 안내 시작 전에 수단 지원 여부를 확인하고, 자체 turn-by-turn 은
+   * 만들지 않고 카카오내비 앱/웹 파라미터만 생성한다. NAVIGATION_START 기록은 best-effort —
+   * 로그 적재가 실패해도 안내 연결 자체는 성공해야 한다(§2-6).
+   */
+  async navigate(userId: bigint, destination: LatLng & { placeId?: string }, mode: TravelMode) {
+    const params = buildNavigateParams(destination, undefined, mode, this.directions.isSupported(mode));
+    this.behavior.fire({
+      userId,
+      action: 'NAVIGATION_START',
+      contentId: destination.placeId ?? null,
+      meta: { mode, supported: params.supported }, // 좌표 제외(의도적)
+    });
+    return params;
+  }
 
   /**
    * MAP-BE-003 — 현재 지도 영역(bbox) 안의 장소 조회.

@@ -37,6 +37,11 @@ function check(label: string, ok: boolean, detail?: string) {
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** ExternalApiDailyStat.date 는 서버 로컬 기준 YYYYMMDD 문자열(모델 주석 참고). */
+function kstYmd(): string {
+  return new Date().toISOString().slice(0, 10).replace(/-/g, '');
+}
+
 function tokenFor(userId: number) {
   return jwt.sign({ sub: String(userId) }, process.env.JWT_SECRET!, { expiresIn: '10m' });
 }
@@ -496,6 +501,127 @@ async function main() {
     await prisma.trip.deleteMany({ where: { id: { in: [dHigh, dTieOld, dTieNew, dWithdrawn] } } });
     await prisma.media.deleteMany({ where: { ownerId: { in: [BigInt(DIARY_AUTHOR), BigInt(WITHDRAWN_AUTHOR)] } } });
     await prisma.user.deleteMany({ where: { id: { in: [BigInt(DIARY_AUTHOR), BigInt(WITHDRAWN_AUTHOR)] } } });
+
+    // ── P5: 길찾기(MAP-BE-010/011/012/013) ─────────────────────────────────
+    // ⚠️ CAR 만 실제 외부 호출(카카오 모빌리티 실 API) — 쿼터 절약 위해 최소 횟수만.
+    const SEOUL = { lat: 37.5796, lng: 126.977 }; // 경복궁
+    const NAMSAN = { lat: 37.5512, lng: 126.9883 };
+
+    const carRoute = await hit('/api/v1/map/directions', {
+      method: 'POST',
+      token,
+      body: { origin: SEOUL, destination: { ...NAMSAN, placeId: P_ATTRACTION }, mode: 'CAR' },
+    });
+    check('MAP-BE-010/011 CAR 길찾기 200 + supported', carRoute.status === 200 && carRoute.json?.supported === true, `status=${carRoute.status} body=${JSON.stringify(carRoute.json?.reason ?? '')}`);
+    const route0 = carRoute.json?.routes?.[0];
+    check(
+      'MAP-BE-011 공통 구조 정규화(거리·시간·routeType)',
+      route0 && route0.routeType === 'recommended' && route0.distanceMeters > 0 && route0.durationSeconds > 0,
+      `route=${JSON.stringify(route0 && { routeType: route0.routeType, distanceMeters: route0.distanceMeters, durationSeconds: route0.durationSeconds, cost: route0.cost })}`,
+    );
+    check('MAP-BE-011 provider 표기', carRoute.json?.provider === 'kakao-mobility', `provider=${carRoute.json?.provider}`);
+    check(
+      'MAP-BE-011 대안 경로를 지어내지 않음(카카오가 1개만 주므로 alternative 없음)',
+      (carRoute.json?.routes ?? []).filter((r: any) => r.routeType === 'alternative').length === 0,
+      `routeTypes=${(carRoute.json?.routes ?? []).map((r: any) => r.routeType).join(',')}`,
+    );
+
+    // polyline 좌표 순서 정합 — 카카오는 [lng,lat] flat 이라 뒤집어 담아야 한다.
+    // 서울권 경로면 lat 은 33~39, lng 은 124~132 범위에 있어야 한다(뒤집혔으면 즉시 범위를 벗어남).
+    const poly: any[] = route0?.polyline ?? [];
+    check(
+      'MAP-BE-011 polyline 좌표 순서 정합(lat/lng 안 뒤바뀜)',
+      poly.length > 1 && poly.every((p) => p.lat > 33 && p.lat < 39 && p.lng > 124 && p.lng < 132),
+      `points=${poly.length} first=${JSON.stringify(poly[0])}`,
+    );
+    check('MAP-BE-011 polyline 이 출발지 근처에서 시작', poly.length > 0 && Math.abs(poly[0].lat - SEOUL.lat) < 0.05 && Math.abs(poly[0].lng - SEOUL.lng) < 0.05, `first=${JSON.stringify(poly[0])}`);
+
+    // 키 비노출 — 응답 전체를 문자열로 훑어 REST 키가 섞이지 않았는지
+    const kakaoKey = (process.env.KAKAO_REST_KEY ?? '').trim();
+    check(
+      'P5 키 비노출 — 응답 어디에도 KAKAO_REST_KEY 없음',
+      kakaoKey.length > 0 && !JSON.stringify(carRoute.json).includes(kakaoKey),
+      `keyLen=${kakaoKey.length}`,
+    );
+    await sleep(450);
+
+    // 미지원 3종 — 200 + supported:false + PROVIDER_UNSUPPORTED, 외부 호출 0회
+    const statsBefore = await prisma.externalApiDailyStat.findFirst({ where: { service: 'kakao', date: kstYmd() } });
+    const callsBefore = statsBefore?.callCount ?? 0;
+    for (const mode of ['TRANSIT', 'WALK', 'BICYCLE']) {
+      const r = await hit('/api/v1/map/directions', { method: 'POST', token, body: { origin: SEOUL, destination: NAMSAN, mode } });
+      check(
+        `MAP-BE-010/012 ${mode} 은 200 + supported:false + PROVIDER_UNSUPPORTED(에러 아님)`,
+        r.status === 200 && r.json?.supported === false && r.json?.reason === 'PROVIDER_UNSUPPORTED' && Array.isArray(r.json?.routes) && r.json.routes.length === 0 && r.json?.provider === null,
+        `status=${r.status} body=${JSON.stringify(r.json)}`,
+      );
+      await sleep(500);
+    }
+    const statsAfter = await prisma.externalApiDailyStat.findFirst({ where: { service: 'kakao', date: kstYmd() } });
+    check(
+      'MAP-BE-010 미지원 수단은 외부 호출을 아예 안 함(카카오 호출수 증가 0)',
+      (statsAfter?.callCount ?? 0) === callsBefore,
+      `before=${callsBefore} after=${statsAfter?.callCount ?? 0}`,
+    );
+    await sleep(450);
+
+    // 012 — 수단만 바꿔 재호출해도 출발·도착 유지(서버 무상태라 body 그대로면 동일 결과)
+    const carAgain = await hit('/api/v1/map/directions', {
+      method: 'POST',
+      token,
+      body: { origin: SEOUL, destination: { ...NAMSAN, placeId: P_ATTRACTION }, mode: 'CAR' },
+    });
+    check(
+      'MAP-BE-012 수단 변경 후 CAR 로 되돌려도 출발·도착 유지(동일 거리)',
+      carAgain.json?.routes?.[0]?.distanceMeters === route0?.distanceMeters,
+      `first=${route0?.distanceMeters} again=${carAgain.json?.routes?.[0]?.distanceMeters}`,
+    );
+    await sleep(450);
+
+    // 유효성
+    const badCoord = await hit('/api/v1/map/directions', { method: 'POST', token, body: { origin: { lat: 999, lng: 126.9 }, destination: NAMSAN, mode: 'CAR' } });
+    check('MAP-BE-010 잘못된 좌표는 400', badCoord.status === 400, `status=${badCoord.status}`);
+    await sleep(500);
+    const badMode = await hit('/api/v1/map/directions', { method: 'POST', token, body: { origin: SEOUL, destination: NAMSAN, mode: 'TELEPORT' } });
+    check('MAP-BE-010 알 수 없는 이동수단은 400', badMode.status === 400, `status=${badMode.status}`);
+    await sleep(500);
+    const noAuthRoute = await hit('/api/v1/map/directions', { method: 'POST', body: { origin: SEOUL, destination: NAMSAN, mode: 'CAR' } });
+    check('P5 길찾기도 인증 필요(비인증 401)', noAuthRoute.status === 401, `status=${noAuthRoute.status}`);
+    await sleep(2100);
+
+    // 013 — 외부 안내 파라미터 + NAVIGATION_START
+    const nav = await hit('/api/v1/map/directions/navigate', {
+      method: 'POST',
+      token,
+      body: { origin: SEOUL, destination: { ...NAMSAN, placeId: P_ATTRACTION }, mode: 'CAR' },
+    });
+    check(
+      'MAP-BE-013 안내 파라미터 생성(딥링크·웹폴백)',
+      nav.status === 200 && nav.json?.supported === true && typeof nav.json?.deepLink === 'string' && typeof nav.json?.webUrl === 'string' && nav.json?.handoff === 'external-navi',
+      `body=${JSON.stringify(nav.json)}`,
+    );
+    check(
+      'MAP-BE-013 안내 링크에 출발지(현위치) 좌표가 안 실림(DATA-009-④)',
+      !String(nav.json?.deepLink).includes(String(SEOUL.lat)) && !String(nav.json?.webUrl).includes(String(SEOUL.lat)),
+      `deepLink=${nav.json?.deepLink}`,
+    );
+    const navUnsupported = await hit('/api/v1/map/directions/navigate', { method: 'POST', token, body: { origin: SEOUL, destination: NAMSAN, mode: 'WALK' } });
+    check(
+      'MAP-BE-013 미지원 수단은 링크 없이 unsupported',
+      navUnsupported.json?.supported === false && navUnsupported.json?.deepLink === null && navUnsupported.json?.webUrl === null,
+      `body=${JSON.stringify(navUnsupported.json)}`,
+    );
+    await sleep(450);
+    const navEvents = await prisma.behaviorLog.findMany({ where: { userId: BigInt(USER), action: 'NAVIGATION_START' } });
+    check('MAP-BE-013/014 NAVIGATION_START 기록됨', navEvents.length >= 1, `count=${navEvents.length}`);
+    check(
+      'MAP-BE-013 행동로그에 좌표가 저장되지 않음(placeId·mode 만)',
+      navEvents.every((e) => !JSON.stringify(e.meta ?? {}).includes(String(SEOUL.lat))),
+      `meta=${JSON.stringify(navEvents[0]?.meta)}`,
+    );
+    const routeEvents = await prisma.behaviorLog.findMany({ where: { userId: BigInt(USER), action: 'ROUTE_REQUEST' } });
+    check('MAP-BE-014 ROUTE_REQUEST 기록됨(미지원 수단 포함)', routeEvents.length >= 4, `count=${routeEvents.length}`);
+    await sleep(450);
 
     // ── 기존 무회귀 ──
     const legacySaves = await hit('/api/v1/saves', { token });

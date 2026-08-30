@@ -30,6 +30,7 @@ export const MAP_BEHAVIOR_ACTIONS = [
   'DIARY_IMPRESSION',
   'DIARY_CLICK',
   'ROUTE_REQUEST',
+  'NAVIGATION_START', // MAP-BE-013 — 외부 안내 시작(자체 내비 미구현, 연결 시점 기록)
 ] as const;
 
 export const BEHAVIOR_ACTIONS = ['view', 'save', 'like', 'watch', 'visit', ...MAP_BEHAVIOR_ACTIONS] as const;

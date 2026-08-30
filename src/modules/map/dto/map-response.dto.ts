@@ -107,3 +107,58 @@ export class MapDiaryListResponseDto {
 
   @ApiProperty({ description: 'log1p 감쇠 적용 여부(신호가 1개뿐인 현재는 순위 불변)' }) damping!: boolean;
 }
+
+// ── MAP-BE-010/011 — 공통 경로 결과(MAP-DATA-011) ─────────────────────────
+export class RoutePointDto {
+  @ApiProperty() lat!: number;
+  @ApiProperty() lng!: number;
+}
+
+export class RouteCostDto {
+  @ApiProperty({ required: false, description: 'provider 가 준 경우에만 존재(예상 택시요금)' }) taxiFare?: number;
+  @ApiProperty({ required: false, description: 'provider 가 준 경우에만 존재(통행료)' }) tollFare?: number;
+}
+
+export class NormalizedRouteDto {
+  @ApiProperty({ example: 'recommended', description: 'recommended | alternative — API 가 실제로 준 경로만 표기(가짜 대안 생성 안 함)' })
+  routeType!: string;
+  @ApiProperty({ example: 6308 }) distanceMeters!: number;
+  @ApiProperty({ example: 1096 }) durationSeconds!: number;
+  @ApiProperty({ required: false, type: RouteCostDto }) cost?: RouteCostDto;
+  @ApiProperty({ type: [RoutePointDto], description: '경로 좌표열({lat,lng}) — provider 의 [lng,lat] flat 배열을 서버가 변환' })
+  polyline!: RoutePointDto[];
+}
+
+export class DirectionsResponseDto {
+  @ApiProperty({ example: 'CAR', description: 'CAR | TRANSIT | WALK | BICYCLE' }) mode!: string;
+
+  @ApiProperty({
+    description:
+      '⚠️ 실제로 경로가 나오는 수단은 CAR 뿐이다. TRANSIT/WALK/BICYCLE 은 false 로 반환되며 에러가 아니라 정의된 상태다. ' +
+      '카카오 모빌리티 REST 가 vehicle 파라미터를 조용히 무시하고 자동차 경로를 그대로 주기 때문에(실측 확인) ' +
+      '되는 척하지 않고 명시적으로 미지원 처리한다',
+  })
+  supported!: boolean;
+
+  @ApiProperty({ required: false, example: 'PROVIDER_UNSUPPORTED', description: 'supported=false 일 때의 사유' })
+  reason?: string;
+
+  @ApiProperty({ nullable: true, example: 'kakao-mobility', description: '미지원이면 null(외부 호출 자체를 안 함)' })
+  provider!: string | null;
+
+  @ApiProperty({ type: [NormalizedRouteDto], description: '미지원이거나 경로를 못 찾으면 빈 배열' })
+  routes!: NormalizedRouteDto[];
+}
+
+// ── MAP-BE-013 — 외부 안내(내비) 연결 파라미터 ────────────────────────────
+export class NavigateResponseDto {
+  @ApiProperty({ example: 'CAR' }) mode!: string;
+  @ApiProperty() supported!: boolean;
+  @ApiProperty({ required: false }) reason?: string;
+  @ApiProperty({ nullable: true, description: '카카오내비 앱 딥링크(모바일). 미지원 수단이면 null' })
+  deepLink!: string | null;
+  @ApiProperty({ nullable: true, description: '웹 폴백 URL(앱 미설치 시). 미지원 수단이면 null' })
+  webUrl!: string | null;
+  @ApiProperty({ description: '자체 turn-by-turn 은 구현하지 않는다 — SDK/외부 앱으로 연결만 한다' })
+  handoff!: string;
+}

@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
+import { TRAVEL_MODES, TravelMode } from '../map-directions.service';
 
 /** category 는 문자열(콤마구분) 또는 배열 둘 다 허용 — 파싱·검증은 parseMapCategories() 가 담당(400 포함). */
 export class MapCategoryQueryDto {
@@ -46,4 +47,24 @@ export class MapPlaceDetailQueryDto {
 export class MapDiaryQueryDto {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) pageSize?: number;
+}
+
+// ── MAP-BE-010/011/012/013 — 길찾기 ────────────────────────────────────────
+// ⚠️ 좌표를 body 로 받는다(POST). 쿼리스트링에 현위치를 넣으면 액세스 로그·리퍼러에 남아
+// "현위치는 경로 계산에만 쓰고 장기 보관 금지"(DATA-009-④)와 충돌한다.
+export class GeoPointDto {
+  @Type(() => Number) @IsNumber() @Min(-90) @Max(90) lat!: number;
+  @Type(() => Number) @IsNumber() @Min(-180) @Max(180) lng!: number;
+}
+
+export class DirectionsDestinationDto extends GeoPointDto {
+  /** 도착지 장소 id(선택) — 있으면 행동로그 축으로만 쓰고 좌표는 위 lat/lng 를 신뢰한다. */
+  @IsOptional() @IsString() @MaxLength(64) placeId?: string;
+}
+
+export class DirectionsRequestDto {
+  @ValidateNested() @Type(() => GeoPointDto) origin!: GeoPointDto;
+  @ValidateNested() @Type(() => DirectionsDestinationDto) destination!: DirectionsDestinationDto;
+  /** 012 — 수단만 바꿔 재호출하면 출발·도착이 그대로 유지된다(서버 무상태). */
+  @IsIn(TRAVEL_MODES) mode!: TravelMode;
 }
