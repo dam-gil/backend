@@ -7,7 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AGREEMENT_VERSION, REQUIRED_AGREEMENTS } from '../users/agreements.constants';
 import { AgreementsDto, SignupDto } from './dto/signup.dto';
@@ -283,9 +283,14 @@ export class AuthService {
     const refreshTtl = Number(this.config.get('JWT_REFRESH_TTL')) || 1209600;
     const sub = userId.toString();
 
+    // jti(발급마다 랜덤) — 없으면 refresh 페이로드가 {sub,typ,ver,iat,exp} 로 전부 결정론적이라,
+    // 같은 유저가 **같은 초에** 두 번 발급받으면(가입 직후 로그인, 두 기기 동시 로그인, 프론트 자동
+    // 재발급 재시도 등) iat 까지 같아져서 토큰 문자열이 완전히 동일해진다 → 같은 sha256 →
+    // refresh_tokens.tokenHash UNIQUE 위반 → 409 CONFLICT 로 로그인이 실패했다(MP-BE-021 P5 실배포 버그).
+    // access 는 DB 유니크 제약이 없어 굳이 안 넣는다(검증 로직도 typ 만 보므로 무영향).
     const [access, refresh] = await Promise.all([
       this.jwt.signAsync({ sub, typ: 'access' }, { secret, expiresIn: accessTtl }),
-      this.jwt.signAsync({ sub, typ: 'refresh', ver: tokenVersion }, { secret, expiresIn: refreshTtl }),
+      this.jwt.signAsync({ sub, typ: 'refresh', ver: tokenVersion, jti: randomUUID() }, { secret, expiresIn: refreshTtl }),
     ]);
 
     const tokenHash = hashToken(refresh);
