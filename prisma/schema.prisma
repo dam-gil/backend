@@ -748,10 +748,18 @@ model Inquiry {
 model BehaviorLog {
   id        BigInt   @id @default(autoincrement())
   userId    BigInt?
-  action    String // view/save/like/watch/visit
+  action    String // view/save/like/watch/visit + MAP-BE-014 지도 액션(recommend.dto.ts BEHAVIOR_ACTIONS 참고)
   contentId String?
   weight    Float    @default(1.0)
   createdAt DateTime @default(now())
+
+  // MAP-BE-014 흡수(P1, additive, 전부 nullable — 기존 행 백필 불필요).
+  // 지도 행동 분석이 "어느 카테고리/지역에서 일어났는지"를 집계하려면 contentId 만으로는 부족해서
+  // 축을 별도 컬럼으로 뺐다(meta Json 안에 넣으면 나중에 groupBy 집계가 어려움).
+  // regionId 는 place_cache.regionId 와 같은 TourRegion 합성 정수 id 체계.
+  categoryCode String? // PlaceCategoryCode 값(ATTRACTION/CULTURE/...) — enum 대신 String: 지도 외 액션엔 없을 수 있고 값 체계가 바뀌어도 로그가 깨지면 안 됨
+  regionId     Int?
+  meta         Json? // 위 축으로 안 떨어지는 부가 컨텍스트(검색어·필터 목록 등)
 
   @@index([userId, createdAt])
   @@map("behavior_logs")

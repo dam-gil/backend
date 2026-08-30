@@ -43,6 +43,9 @@ export class RecommendController {
   @ApiResponse({ status: 201, type: LogBehaviorResponseDto })
   @Post('behaviors')
   behavior(@CurrentUser() u: AuthUser, @Body() dto: CreateBehaviorDto) {
-    return this.recommend.logBehavior(u.id, dto.action, dto.contentId, dto.weight ?? 1.0);
+    return this.recommend.logBehavior(u.id, dto.action, dto.contentId, dto.weight ?? 1.0, {
+      categoryCode: dto.categoryCode,
+      regionId: dto.regionId,
+    });
   }
 }

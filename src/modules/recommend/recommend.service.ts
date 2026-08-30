@@ -368,9 +368,22 @@ export class RecommendService {
     };
   }
 
-  /** 행동 로그 적재 (추천 2단계용 — 지금은 수집만) */
-  async logBehavior(userId: bigint, action: string, contentId?: string, weight = 1.0) {
-    await this.prisma.behaviorLog.create({ data: { userId, action, contentId, weight } });
+  /**
+   * 행동 로그 적재 (추천 2단계용 — 지금은 수집만).
+   * MAP-BE-014 흡수(P1): 지도 액션의 집계 축(categoryCode/regionId)을 선택적으로 함께 저장.
+   * 여긴 사용자가 명시적으로 부르는 API 라 실패를 그대로 던진다(서버가 곁다리로 남기는 로그는
+   * BehaviorLoggerService 쪽 — 그건 best-effort 로 삼킨다).
+   */
+  async logBehavior(
+    userId: bigint,
+    action: string,
+    contentId?: string,
+    weight = 1.0,
+    axes?: { categoryCode?: string; regionId?: number },
+  ) {
+    await this.prisma.behaviorLog.create({
+      data: { userId, action, contentId, weight, categoryCode: axes?.categoryCode ?? null, regionId: axes?.regionId ?? null },
+    });
     return { logged: true };
   }
 }
