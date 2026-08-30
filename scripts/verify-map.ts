@@ -414,6 +414,83 @@ async function main() {
     check('MAP-BE-008 방문 다이어리 없는 장소는 빈 목록 200', emptyDiaries.status === 200 && emptyDiaries.json?.total === 0 && Array.isArray(emptyDiaries.json?.items), `body=${JSON.stringify(emptyDiaries.json?.items)} total=${emptyDiaries.json?.total}`);
     await sleep(450);
 
+    // ── P4: 탈퇴/삭제 라이프사이클 정합 ──────────────────────────────────────
+    // 조사 결과(2026-08-30): 탈퇴는 트립을 **하드삭제**하고 유저만 tombstone 한다
+    // (AccountService.runDiaryTarget → trip.deleteMany). 그래서 지도 쪽에 따로 만들 tombstone 은
+    // 없고, 여기서는 "필터가 실제 라이프사이클과 정합한가"만 증명한다(코드 변경 없음).
+
+    // ① 중간상태 시뮬 — tombstone 은 트랜잭션 안에서 확정되지만 runTargets 는 트랜잭션 밖이라,
+    //    diary target 이 재시도 끝에 실패하면 "유저 status=deleted + 트립 잔존"이 실제로 가능하다.
+    //    그 상태를 강제로 만들어 목록·개수가 **둘 다** 빠지고 서로 어긋나지 않는지 본다.
+    //    (위에서 WITHDRAWN_AUTHOR 를 이미 deleted 로 만들고 트립 dWithdrawn 은 남겨둔 상태)
+    const midStateTrip = await prisma.trip.findUnique({ where: { id: dWithdrawn } });
+    const midStateUser = await prisma.user.findUnique({ where: { id: BigInt(WITHDRAWN_AUTHOR) } });
+    check(
+      'P4 중간상태 실제로 만들어짐(유저 deleted + 트립 잔존)',
+      midStateUser?.status === 'deleted' && midStateUser?.deletedAt !== null && midStateTrip !== null && midStateTrip.isDeleted === false,
+      `userStatus=${midStateUser?.status} tripExists=${midStateTrip !== null} tripIsDeleted=${midStateTrip?.isDeleted}`,
+    );
+
+    const midList = await hit(`/api/v1/map/places/${P_ATTRACTION}/diaries?pageSize=50`, { token });
+    const midDetail = await hit(`/api/v1/map/places/${P_ATTRACTION}`, { token });
+    const midIds = (midList.json?.items ?? []).map((i: any) => i.tripId);
+    check('P4 중간상태 — 관련 다이어리 목록에서 제외', !midIds.includes(dWithdrawn.toString()), `ids=${midIds.join(',')}`);
+    check(
+      'P4 중간상태 — diaryCount 와 목록 total 이 여전히 일치(어긋남 없음)',
+      midDetail.json?.diaryCount === midList.json?.total,
+      `diaryCount=${midDetail.json?.diaryCount} listTotal=${midList.json?.total}`,
+    );
+    check(
+      'P4 중간상태 — 탈퇴 tombstone 닉네임이 목록에 노출되지 않음',
+      !(midList.json?.items ?? []).some((i: any) => String(i.authorNickname ?? '').includes('탈퇴')),
+      `authors=${(midList.json?.items ?? []).map((i: any) => i.authorNickname).join(',')}`,
+    );
+    await sleep(450);
+
+    // ② 네 화면 명시적 고정 — 마커·bbox 는 "장소" 데이터라 트립 라이프사이클과 **무관한 게 정답**.
+    //    (탈퇴자 본인 찜은 savedPlace.deleteMany 로 지워져 자연히 사라지지만, 남의 탈퇴가 내 마커를
+    //     건드리면 오히려 버그다 — 그 경계를 회귀로 못박는다.)
+    const p4Markers = await hit('/api/v1/map/saved-markers', { token });
+    check(
+      'P4 화면고정 — 남의 탈퇴는 내 지도 마커에 영향 없음(장소 데이터라 무관이 정답)',
+      p4Markers.status === 200 && (p4Markers.json?.items ?? []).some((i: any) => i.placeId === P_ATTRACTION),
+      `total=${p4Markers.json?.total}`,
+    );
+    await sleep(450);
+    const p4Bbox = await hit('/api/v1/map/places?swLat=37.4&swLng=126.9&neLat=37.6&neLng=127.1&limit=200', { token });
+    check(
+      'P4 화면고정 — 남의 탈퇴는 bbox 결과에 영향 없음',
+      p4Bbox.status === 200 && (p4Bbox.json?.items ?? []).some((i: any) => i.placeId === P_ATTRACTION),
+      `total=${p4Bbox.json?.total}`,
+    );
+    await sleep(450);
+
+    // ③ 트립 자체 삭제(soft-delete) — 개별 다이어리 삭제 경로(trips.remove)와 동일한 상태를 만들어
+    //    목록·개수에서 동시에 빠지는지. (탈퇴가 아니라 "작성자는 멀쩡한데 글만 지운" 케이스)
+    await prisma.trip.update({ where: { id: dHigh }, data: { isDeleted: true, deletedAt: new Date() } });
+    const afterSoftDelete = await hit(`/api/v1/map/places/${P_ATTRACTION}/diaries?pageSize=50`, { token });
+    const afterSoftDetail = await hit(`/api/v1/map/places/${P_ATTRACTION}`, { token });
+    check(
+      'P4 트립 soft-delete 시 목록·개수에서 동시에 빠짐',
+      !(afterSoftDelete.json?.items ?? []).some((i: any) => i.tripId === dHigh.toString()) &&
+        afterSoftDetail.json?.diaryCount === afterSoftDelete.json?.total,
+      `ids=${(afterSoftDelete.json?.items ?? []).map((i: any) => i.tripId).join(',')} count=${afterSoftDetail.json?.diaryCount} total=${afterSoftDelete.json?.total}`,
+    );
+    await prisma.trip.update({ where: { id: dHigh }, data: { isDeleted: false, deletedAt: null } });
+    await sleep(450);
+
+    // ④ 하드삭제(실제 탈퇴 완료 상태) — 트립이 물리적으로 사라지면 조회 대상 자체가 없다.
+    //    tombstone 을 따로 안 만든 근거를 회귀로 고정한다.
+    await prisma.tripItem.deleteMany({ where: { tripId: dWithdrawn } });
+    await prisma.trip.delete({ where: { id: dWithdrawn } });
+    const afterHardDelete = await hit(`/api/v1/map/places/${P_ATTRACTION}/diaries?pageSize=50`, { token });
+    check(
+      'P4 하드삭제(탈퇴 완료) 후에도 목록 정상 — 삭제 표식 없이 그냥 사라짐',
+      afterHardDelete.status === 200 && !(afterHardDelete.json?.items ?? []).some((i: any) => i.tripId === dWithdrawn.toString()),
+      `status=${afterHardDelete.status} ids=${(afterHardDelete.json?.items ?? []).map((i: any) => i.tripId).join(',')}`,
+    );
+    await sleep(450);
+
     // 정리
     await prisma.tripItem.deleteMany({ where: { tripId: { in: [dHigh, dTieOld, dTieNew, dWithdrawn] } } });
     await prisma.trip.deleteMany({ where: { id: { in: [dHigh, dTieOld, dTieNew, dWithdrawn] } } });
