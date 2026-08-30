@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsNumber, IsOptional, IsString, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 
 /** category 는 문자열(콤마구분) 또는 배열 둘 다 허용 — 파싱·검증은 parseMapCategories() 가 담당(400 포함). */
 export class MapCategoryQueryDto {
@@ -9,6 +9,19 @@ export class MapCategoryQueryDto {
 export class MapSearchQueryDto extends MapCategoryQueryDto {
   @IsString() @MinLength(1) @MaxLength(100) q!: string;
   @IsOptional() @IsString() @MaxLength(3) rows?: string;
+}
+
+/**
+ * MAP-BE-003 — 지도 영역(bbox) 조회. 완료조건이 "북동/남서" 기준이라 중심+반경 대신 4좌표를 받는다.
+ * 4개 모두 필수(하나라도 빠지면 영역이 성립 안 함). sw<ne·면적상한 검증은 MapService 에서
+ * 도메인 에러(VALIDATION/BBOX_TOO_LARGE)로 처리한다.
+ */
+export class MapBboxQueryDto extends MapCategoryQueryDto {
+  @Type(() => Number) @IsNumber() @Min(-90) @Max(90) swLat!: number;
+  @Type(() => Number) @IsNumber() @Min(-180) @Max(180) swLng!: number;
+  @Type(() => Number) @IsNumber() @Min(-90) @Max(90) neLat!: number;
+  @Type(() => Number) @IsNumber() @Min(-180) @Max(180) neLng!: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }
 
 /**

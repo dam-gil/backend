@@ -2,8 +2,8 @@ import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { MapPlaceDetailQueryDto, MapSearchQueryDto } from './dto/map.dto';
-import { MapMarkersResponseDto, MapPlaceDetailResponseDto, MapSearchResponseDto } from './dto/map-response.dto';
+import { MapBboxQueryDto, MapPlaceDetailQueryDto, MapSearchQueryDto } from './dto/map.dto';
+import { MapBboxResponseDto, MapMarkersResponseDto, MapPlaceDetailResponseDto, MapSearchResponseDto } from './dto/map-response.dto';
 import { MAP_CATEGORIES, parseMapCategories } from './map-category.util';
 import { MapService } from './map.service';
 
@@ -26,6 +26,25 @@ export class MapController {
   @Get('saved-markers')
   savedMarkers(@CurrentUser() u: AuthUser, @Query('category') category?: string) {
     return this.map.savedMarkers(u.id, parseMapCategories(category));
+  }
+
+  @ApiOperation({
+    summary: '지도 영역(bbox) 장소 조회 — MAP-BE-003',
+    description:
+      '현재 지도 화면의 남서/북동 좌표로 조회. 동일 placeId 중복 없음, limit 기본 100·최대 200(초과 시 truncated=true). ' +
+      '⚠️ 응답의 coverage/activeFilter 플래그를 반드시 확인할 것 — 현재 소스(place_cache)는 조회된 적 있는 장소만 있어 ' +
+      'coverage=partial 이고, 운영상태 컬럼이 없어 activeFilter=false(ACTIVE 필터 미적용)다. 둘 다 Place master 전환 시 해소된다.',
+  })
+  @ApiResponse({ status: 200, type: MapBboxResponseDto })
+  @ApiResponse({ status: 400, description: 'VALIDATION(sw>=ne) | BBOX_TOO_LARGE(영역 과대) | CATEGORY_NOT_SUPPORTED' })
+  @Get('places')
+  placesInBbox(@CurrentUser() u: AuthUser, @Query() query: MapBboxQueryDto) {
+    return this.map.placesInBbox(
+      u.id,
+      { swLat: query.swLat, swLng: query.swLng, neLat: query.neLat, neLng: query.neLng },
+      parseMapCategories(query.category),
+      query.limit,
+    );
   }
 
   @ApiOperation({

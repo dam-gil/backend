@@ -478,6 +478,24 @@ delete marker만 남긴다.** 계정삭제(privacy 요구사항)는 이걸로는
   일관적**이다(canonical `Region`으로 넘어가는 건 후속 통합 작업의 일부로 진행할 것 — 지금
   섣불리 섞으면 두 체계가 더 꼬인다).
 
+### 6-1. 지도 bbox 조회(MAP-BE-003)가 Place Master 전환을 기다리는 두 가지
+
+지도 영역 조회(`GET /map/places`)는 지금 **`PlaceCache`를 소스로 쓴다** — canonical `Place`
+Master가 원래 이 용도지만 2026-08-30 기준 **운영에 0건**이고 데이터 담당이 재설계 중이라
+의존할 수 없었다(`PlaceCache`는 같은 시점 442건). 그래서 **완료조건 중 두 가지를 지금은
+충족하지 못하며, 임의로 충족 처리하지 않고 응답 플래그로 그대로 노출한다**:
+
+| 완료조건 | 현재 | 응답 플래그 | Place Master 전환 시 |
+| --- | --- | --- | --- |
+| "ACTIVE 장소만" | ❌ `PlaceCache`에 운영상태 컬럼 자체가 없음(`PlaceStatus`/`isSearchable`은 `Place`에만) | `activeFilter: false` | `status='ACTIVE'` 조건이 붙으며 `true` |
+| 영역 커버리지 | ⚠️ `PlaceCache`는 "한 번이라도 조회된 장소"만 쌓이는 캐시라 빈 영역 존재(442건이 0.1°셀 159개에 분산) | `coverage: 'partial'` | 전수 데이터라 `'full'` |
+
+전환은 `MapBboxSource` 인터페이스(`src/modules/map/map-bbox.source.ts`) 구현체를 갈아끼우는
+것으로 끝나게 만들어 뒀다 — 호출부(`MapService`)와 응답 계약은 안 바뀐다.
+
+**프론트는 `coverage`/`activeFilter`를 반드시 읽을 것** — `coverage: 'partial'`인데 빈 배열이
+오면 "그 지역에 장소가 없다"가 아니라 "아직 데이터가 안 쌓였다"이므로, 안내 문구가 달라야 한다.
+
 ---
 
 ## 7. 참조 문서

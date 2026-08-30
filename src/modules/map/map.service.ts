@@ -1,9 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlacesService } from '../places/places.service';
 import { BehaviorLoggerService } from '../../common/behavior/behavior-logger.service';
 import { haversineKm } from '../recommend/course-router';
 import { categoryOfCachedPlace, categoryOfTourItem, isExcludedFromMap, MapCategoryCode } from './map-category.util';
+import { PlaceCacheBboxSource } from './map-bbox.source';
+
+/** MAP-BE-003 — 뷰포트 상한. 줌 레벨을 클라이언트에서 받는 대신 서버가 bbox 면적으로 판단한다
+ *  (클라이언트마다 줌 정의가 달라도 서버 기준이 흔들리지 않게). 한국 전역이 대략 6°×6° 라
+ *  25 deg² 는 "전국 한 화면" 정도 — 그보다 넓으면 지도 탐색이 아니라 전수 스캔에 가까워 거부한다. */
+const BBOX_MAX_AREA_DEG2 = 25;
+const BBOX_DEFAULT_LIMIT = 100;
+const BBOX_MAX_LIMIT = 200;
 
 /** TourAPI 좌표는 문자열로 오고 빈 문자열인 경우도 있어서, 숫자로 못 바꾸면 null 로 떨어뜨린다. */
 function toNum(v: unknown): number | null {
@@ -29,7 +37,90 @@ export class MapService {
     private readonly prisma: PrismaService,
     private readonly places: PlacesService,
     private readonly behavior: BehaviorLoggerService,
+    private readonly bboxSource: PlaceCacheBboxSource,
   ) {}
+
+  /**
+   * MAP-BE-003 — 현재 지도 영역(bbox) 안의 장소 조회.
+   *
+   * ⚠️ 완료조건 중 "ACTIVE 장소만"은 **지금 소스로는 충족 불가**다(임의로 충족 처리하지 않음).
+   * place_cache 에는 운영상태 컬럼이 없고(PlaceStatus/isSearchable 은 canonical Place master 에만
+   * 있음), 그 master 는 아직 비어 있다. 지금 적용 가능한 유효성은 좌표 유효·숙박 제외·카테고리
+   * 필터까지이며, 응답의 activeFilter 플래그로 이 상태를 그대로 노출한다 — Place master 전환
+   * 시점에 status='ACTIVE' 조건이 붙으면서 완성된다.
+   */
+  async placesInBbox(
+    userId: bigint,
+    bbox: { swLat: number; swLng: number; neLat: number; neLng: number },
+    categories: MapCategoryCode[],
+    limit?: number,
+  ) {
+    const { swLat, swLng, neLat, neLng } = bbox;
+
+    if (swLat >= neLat || swLng >= neLng) {
+      throw new BadRequestException({
+        code: 'VALIDATION',
+        message: '남서(sw) 좌표는 북동(ne) 좌표보다 작아야 합니다',
+        detail: { swLat, swLng, neLat, neLng },
+      });
+    }
+    // 날짜변경선(경도 ±180 횡단)은 국내 서비스라 지원하지 않는다 — 위 sw<ne 검사로 이미 걸러지지만
+    // 의도를 명시해 둔다(해외 확장 시 두 구간으로 쪼개는 처리가 필요).
+    const areaDeg2 = (neLat - swLat) * (neLng - swLng);
+    if (areaDeg2 > BBOX_MAX_AREA_DEG2) {
+      throw new BadRequestException({
+        code: 'BBOX_TOO_LARGE',
+        message: '지도 영역이 너무 넓습니다. 확대 후 다시 시도해주세요',
+        detail: { areaDeg2: Math.round(areaDeg2 * 100) / 100, maxAreaDeg2: BBOX_MAX_AREA_DEG2 },
+      });
+    }
+
+    const effectiveLimit = Math.min(limit ?? BBOX_DEFAULT_LIMIT, BBOX_MAX_LIMIT);
+    // limit+1 을 조회해서 "더 있었는지"(truncated)를 정확히 판단 — 카테고리 필터가 뒤에서 걸러내므로
+    // 넉넉히 가져온 뒤 자른다(필터로 줄어든 걸 truncated 로 오인하지 않게 아래에서 재계산).
+    const rows = await this.bboxSource.findInBbox({ swLat, swLng, neLat, neLng, take: effectiveLimit + 1 });
+
+    const allowed = new Set<string>(categories);
+    const seen = new Set<string>(); // MAP-BE-003 — 동일 place_id 중복 금지(PK 라 이미 유일하지만 방어)
+    const filtered: typeof rows = [];
+    for (const row of rows) {
+      if (seen.has(row.contentId)) continue;
+      if (row.lat == null || row.lng == null) continue;
+      const categoryCode = categoryOfCachedPlace(row);
+      if (isExcludedFromMap(categoryCode)) continue;
+      if (!allowed.has(categoryCode as MapCategoryCode)) continue;
+      seen.add(row.contentId);
+      filtered.push(row);
+    }
+
+    const truncated = filtered.length > effectiveLimit;
+    const page = truncated ? filtered.slice(0, effectiveLimit) : filtered;
+
+    const savedIds = await this.savedIdSet(userId, page.map((r) => r.contentId));
+    const items: MapPlaceItem[] = page.map((row) => ({
+      placeId: row.contentId,
+      title: row.title,
+      addr1: row.addr1,
+      lat: row.lat!,
+      lng: row.lng!,
+      categoryCode: categoryOfCachedPlace(row),
+      saved: savedIds.has(row.contentId),
+    }));
+
+    this.behavior.fire({
+      userId,
+      action: 'MAP_ENTER',
+      meta: { bbox, categories, resultCount: items.length, truncated },
+    });
+
+    return {
+      items,
+      total: items.length,
+      truncated,
+      ...this.bboxSource.meta, // source / coverage — 커버리지 한계를 프론트가 알 수 있게
+      activeFilter: false, // 위 주석 참고 — Place master 전환 전까지 ACTIVE 필터 미적용
+    };
+  }
 
   /**
    * MAP-BE-001 — 초기 찜 마커. 기존 SavedPlace + place_cache 조인을 그대로 쓰고 지도 규칙만 적용.
