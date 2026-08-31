@@ -126,6 +126,36 @@ export class RegionSearchResponseDto extends SearchResponseDto {
   items!: RegionSearchItemDto[];
 }
 
+export class RegionFilterChildDto {
+  @ApiProperty({ description: 'canonical Region ID', example: 'sgg:1_1' })
+  id!: string;
+
+  @ApiProperty({ description: '시·군·구 이름', example: '강남구' })
+  name!: string;
+}
+
+export class RegionFilterSidoDto {
+  @ApiProperty({ description: 'canonical Region ID', example: 'sido:1' })
+  id!: string;
+
+  @ApiProperty({ description: '시·도 이름', example: '서울' })
+  name!: string;
+
+  @ApiProperty({
+    type: [RegionFilterChildDto],
+    description: '하위 시·군·구 목록(가나다순)'
+  })
+  children!: RegionFilterChildDto[];
+}
+
+export class RegionFilterResponseDto {
+  @ApiProperty({
+    type: [RegionFilterSidoDto],
+    description: '시·도별 지역 필터 트리(시·도는 TourAPI areaCode 순서)' 
+  })
+  items!: RegionFilterSidoDto[];
+}
+
 export class FestivalSearchResponseDto extends SearchResponseDto {
   @ApiProperty({ type: [FestivalSearchItemDto] })
   items!: FestivalSearchItemDto[];

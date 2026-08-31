@@ -10,7 +10,11 @@ import {
   FestivalSearchQueryDto,
   SearchQueryDto,
 } from './dto/search-query.dto';
-import { RegionSearchItemDto } from './dto/search-response.dto';
+import {
+  RegionFilterChildDto,
+  RegionFilterSidoDto,
+  RegionSearchItemDto,
+} from './dto/search-response.dto';
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_PAGE_SIZE = 20;
@@ -125,6 +129,45 @@ export class SearchService {
       total,
       allItems.slice(skip, skip + pageSize),
     );
+  }
+
+  async getRegionFilters() {
+    const sidos = await this.prisma.region.findMany({
+      where: { level: 'sido' },
+      select: {
+        id: true,
+        name: true,
+        children: {
+          where: { level: 'sgg' },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+          select: { id: true, name: true },
+        },
+      },
+      orderBy: [{ id: 'asc' }],
+    });
+
+    const items: RegionFilterSidoDto[] = sidos
+      .map((sido) => ({
+        id: sido.id,
+        name: sido.name,
+        children: sido.children
+          .map((child) => ({
+            id: child.id,
+            name: child.name,
+          }))
+          .sort((left, right) => {
+            const byName = left.name.localeCompare(right.name, 'ko-KR');
+            if (byName !== 0) return byName;
+            return left.id.localeCompare(right.id);
+          }),
+      }))
+      .sort((left, right) => {
+        const leftAreaCode = this.parseAreaCode(left.id);
+        const rightAreaCode = this.parseAreaCode(right.id);
+        return leftAreaCode - rightAreaCode;
+      });
+
+    return { items } satisfies { items: RegionFilterSidoDto[] };
   }
 
   async searchFestivals(dto: FestivalSearchQueryDto) {
@@ -339,6 +382,12 @@ export class SearchService {
     });
 
     return pageResult(query, page, pageSize, total, items);
+  }
+
+  private parseAreaCode(regionId: string): number {
+    const match = regionId.match(/^sido:(\d+)$/);
+    if (!match) return Number.MAX_SAFE_INTEGER;
+    return Number.parseInt(match[1], 10);
   }
 
   private async findJejuEmdRegions(
