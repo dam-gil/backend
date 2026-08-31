@@ -48,13 +48,6 @@ export class SearchQueryDto {
 }
 
 export class FestivalSearchQueryDto extends SearchQueryDto {
-  @ApiPropertyOptional({ description: 'canonical Region ID 정확히 일치' })
-  @Transform(trimString)
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  regionId?: string;
-
   @ApiPropertyOptional({ description: '법정 읍면동명 정확히 일치' })
   @Transform(trimString)
   @IsOptional()
