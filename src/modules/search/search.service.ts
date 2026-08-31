@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { S3Service } from '../../integrations/s3/s3.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -32,9 +32,10 @@ export interface PageResult<T> {
 function pagination(query: SearchQueryDto) {
   const page = query.page ?? DEFAULT_PAGE;
   const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
+  const q = query.q?.trim() ?? '';
 
   return {
-    query: query.q.trim(),
+    query: q,
     page,
     pageSize,
     skip: (page - 1) * pageSize,
@@ -67,6 +68,10 @@ export class SearchService {
 
   async searchRegions(dto: SearchQueryDto) {
     const { query, page, pageSize, skip } = pagination(dto);
+    if (!query) {
+      throw new BadRequestException('q는 필수입니다.');
+    }
+
     const canonicalWhere: Prisma.RegionWhereInput = {
       OR: [
         { name: { contains: query, mode: 'insensitive' } },
@@ -147,20 +152,28 @@ export class SearchService {
     });
 
     const items: RegionFilterSidoDto[] = sidos
-      .map((sido) => ({
-        id: sido.id,
-        name: sido.name,
-        children: sido.children
-          .map((child) => ({
+      .map((sido) => {
+        const uniqueChildren = new Map<string, RegionFilterChildDto>();
+
+        for (const child of sido.children) {
+          const key = child.name.trim();
+          if (!key || uniqueChildren.has(key)) continue;
+          uniqueChildren.set(key, {
             id: child.id,
             name: child.name,
-          }))
-          .sort((left, right) => {
+          });
+        }
+
+        return {
+          id: sido.id,
+          name: sido.name,
+          children: [...uniqueChildren.values()].sort((left, right) => {
             const byName = left.name.localeCompare(right.name, 'ko-KR');
             if (byName !== 0) return byName;
             return left.id.localeCompare(right.id);
           }),
-      }))
+        };
+      })
       .sort((left, right) => {
         const leftAreaCode = this.parseAreaCode(left.id);
         const rightAreaCode = this.parseAreaCode(right.id);
@@ -172,13 +185,24 @@ export class SearchService {
 
   async searchFestivals(dto: FestivalSearchQueryDto) {
     const { query, page, pageSize, skip } = pagination(dto);
+    const hasQuery = query.length > 0;
+    const hasRegion = typeof dto.regionId === 'string' && dto.regionId.trim().length > 0;
+
+    if (!hasQuery && !hasRegion) {
+      throw new BadRequestException('q 또는 regionId 중 최소 하나는 필수입니다.');
+    }
+
     const where: Prisma.FestivalWhereInput = {
       isSearchable: true,
-      OR: [
-        { name: { contains: query, mode: 'insensitive' } },
-        { address: { contains: query, mode: 'insensitive' } },
-      ],
-      ...(dto.regionId ? { regionId: dto.regionId } : {}),
+      ...(hasQuery
+        ? {
+            OR: [
+              { name: { contains: query, mode: 'insensitive' } },
+              { address: { contains: query, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+      ...(hasRegion ? { regionId: dto.regionId!.trim() } : {}),
       ...(dto.emdName ? { emdName: dto.emdName } : {}),
     };
 
@@ -236,6 +260,10 @@ export class SearchService {
 
   async searchUsers(dto: SearchQueryDto) {
     const { query, page, pageSize, skip } = pagination(dto);
+    if (!query) {
+      throw new BadRequestException('q는 필수입니다.');
+    }
+
     const where: Prisma.UserWhereInput = {
       nickname: { contains: query, mode: 'insensitive' },
       status: 'active',
@@ -268,8 +296,16 @@ export class SearchService {
 
   async searchDiaries(dto: SearchQueryDto) {
     const { query, page, pageSize, skip } = pagination(dto);
+    const hasQuery = query.length > 0;
+    const hasRegion = typeof dto.regionId === 'string' && dto.regionId.trim().length > 0;
+
+    if (!hasQuery && !hasRegion) {
+      throw new BadRequestException('q 또는 regionId 중 최소 하나는 필수입니다.');
+    }
+
     const where: Prisma.TripWhereInput = {
-      title: { contains: query, mode: 'insensitive' },
+      ...(hasQuery ? { title: { contains: query, mode: 'insensitive' } } : {}),
+      ...(hasRegion ? { regions: { some: { regionId: dto.regionId!.trim() } } } : {}),
       visibility: 'public',
       isDeleted: false,
       publishedAt: { not: null },

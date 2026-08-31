@@ -15,12 +15,21 @@ function trimString({ value }: TransformFnParams): unknown {
 }
 
 export class SearchQueryDto {
-  @ApiProperty({ description: '검색어', maxLength: 100 })
+  @ApiPropertyOptional({ description: '검색어', maxLength: 100 })
   @Transform(trimString)
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
+
+  @ApiPropertyOptional({
+    description: 'canonical Region ID 정확히 일치 (q 없이도 사용 가능)',
+  })
+  @Transform(trimString)
+  @IsOptional()
   @IsString()
   @IsNotEmpty()
-  @MaxLength(100)
-  q!: string;
+  regionId?: string;
 
   @ApiPropertyOptional({ default: 1, minimum: 1 })
   @IsOptional()
