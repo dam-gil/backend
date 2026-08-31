@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { S3Service } from '../../integrations/s3/s3.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -10,7 +10,11 @@ import {
   FestivalSearchQueryDto,
   SearchQueryDto,
 } from './dto/search-query.dto';
-import { RegionSearchItemDto } from './dto/search-response.dto';
+import {
+  RegionFilterChildDto,
+  RegionFilterSidoDto,
+  RegionSearchItemDto,
+} from './dto/search-response.dto';
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_PAGE_SIZE = 20;
@@ -28,9 +32,10 @@ export interface PageResult<T> {
 function pagination(query: SearchQueryDto) {
   const page = query.page ?? DEFAULT_PAGE;
   const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
+  const q = query.q?.trim() ?? '';
 
   return {
-    query: query.q.trim(),
+    query: q,
     page,
     pageSize,
     skip: (page - 1) * pageSize,
@@ -63,6 +68,10 @@ export class SearchService {
 
   async searchRegions(dto: SearchQueryDto) {
     const { query, page, pageSize, skip } = pagination(dto);
+    if (!query) {
+      throw new BadRequestException('q는 필수입니다.');
+    }
+
     const canonicalWhere: Prisma.RegionWhereInput = {
       OR: [
         { name: { contains: query, mode: 'insensitive' } },
@@ -127,15 +136,73 @@ export class SearchService {
     );
   }
 
+  async getRegionFilters() {
+    const sidos = await this.prisma.region.findMany({
+      where: { level: 'sido' },
+      select: {
+        id: true,
+        name: true,
+        children: {
+          where: { level: 'sgg' },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+          select: { id: true, name: true },
+        },
+      },
+      orderBy: [{ id: 'asc' }],
+    });
+
+    const items: RegionFilterSidoDto[] = sidos
+      .map((sido) => {
+        const uniqueChildren = new Map<string, RegionFilterChildDto>();
+
+        for (const child of sido.children) {
+          const key = child.name.trim();
+          if (!key || uniqueChildren.has(key)) continue;
+          uniqueChildren.set(key, {
+            id: child.id,
+            name: child.name,
+          });
+        }
+
+        return {
+          id: sido.id,
+          name: sido.name,
+          children: [...uniqueChildren.values()].sort((left, right) => {
+            const byName = left.name.localeCompare(right.name, 'ko-KR');
+            if (byName !== 0) return byName;
+            return left.id.localeCompare(right.id);
+          }),
+        };
+      })
+      .sort((left, right) => {
+        const leftAreaCode = this.parseAreaCode(left.id);
+        const rightAreaCode = this.parseAreaCode(right.id);
+        return leftAreaCode - rightAreaCode;
+      });
+
+    return { items } satisfies { items: RegionFilterSidoDto[] };
+  }
+
   async searchFestivals(dto: FestivalSearchQueryDto) {
     const { query, page, pageSize, skip } = pagination(dto);
+    const hasQuery = query.length > 0;
+    const hasRegion = typeof dto.regionId === 'string' && dto.regionId.trim().length > 0;
+
+    if (!hasQuery && !hasRegion) {
+      throw new BadRequestException('q 또는 regionId 중 최소 하나는 필수입니다.');
+    }
+
     const where: Prisma.FestivalWhereInput = {
       isSearchable: true,
-      OR: [
-        { name: { contains: query, mode: 'insensitive' } },
-        { address: { contains: query, mode: 'insensitive' } },
-      ],
-      ...(dto.regionId ? { regionId: dto.regionId } : {}),
+      ...(hasQuery
+        ? {
+            OR: [
+              { name: { contains: query, mode: 'insensitive' } },
+              { address: { contains: query, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+      ...(hasRegion ? { regionId: dto.regionId!.trim() } : {}),
       ...(dto.emdName ? { emdName: dto.emdName } : {}),
     };
 
@@ -193,6 +260,10 @@ export class SearchService {
 
   async searchUsers(dto: SearchQueryDto) {
     const { query, page, pageSize, skip } = pagination(dto);
+    if (!query) {
+      throw new BadRequestException('q는 필수입니다.');
+    }
+
     const where: Prisma.UserWhereInput = {
       nickname: { contains: query, mode: 'insensitive' },
       status: 'active',
@@ -225,8 +296,16 @@ export class SearchService {
 
   async searchDiaries(dto: SearchQueryDto) {
     const { query, page, pageSize, skip } = pagination(dto);
+    const hasQuery = query.length > 0;
+    const hasRegion = typeof dto.regionId === 'string' && dto.regionId.trim().length > 0;
+
+    if (!hasQuery && !hasRegion) {
+      throw new BadRequestException('q 또는 regionId 중 최소 하나는 필수입니다.');
+    }
+
     const where: Prisma.TripWhereInput = {
-      title: { contains: query, mode: 'insensitive' },
+      ...(hasQuery ? { title: { contains: query, mode: 'insensitive' } } : {}),
+      ...(hasRegion ? { regions: { some: { regionId: dto.regionId!.trim() } } } : {}),
       visibility: 'public',
       isDeleted: false,
       publishedAt: { not: null },
@@ -339,6 +418,12 @@ export class SearchService {
     });
 
     return pageResult(query, page, pageSize, total, items);
+  }
+
+  private parseAreaCode(regionId: string): number {
+    const match = regionId.match(/^sido:(\d+)$/);
+    if (!match) return Number.MAX_SAFE_INTEGER;
+    return Number.parseInt(match[1], 10);
   }
 
   private async findJejuEmdRegions(

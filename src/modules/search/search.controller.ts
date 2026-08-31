@@ -7,6 +7,7 @@ import {
 import {
   DiarySearchResponseDto,
   FestivalSearchResponseDto,
+  RegionFilterResponseDto,
   RegionSearchResponseDto,
   UserSearchResponseDto,
 } from './dto/search-response.dto';
@@ -22,6 +23,13 @@ export class SearchController {
   @ApiResponse({ status: 200, type: RegionSearchResponseDto })
   searchRegions(@Query() query: SearchQueryDto) {
     return this.search.searchRegions(query);
+  }
+
+  @Get('region-filters')
+  @ApiOperation({ summary: '지역 상세 검색 필터용 전국 시도·시군구 트리' })
+  @ApiResponse({ status: 200, type: RegionFilterResponseDto })
+  getRegionFilters() {
+    return this.search.getRegionFilters();
   }
 
   @Get('festivals')

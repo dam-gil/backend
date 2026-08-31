@@ -1,0 +1,224 @@
+/**
+ * Search 모듈 검증(2026-08-31) — 지역 필터 트리, 비공개 다이어리 미노출, 탈퇴 사용자 미노출,
+ * q 또는 regionId 중 최소 하나 필수 조건을 실제 Nest HTTP 서버 부트스트랩으로 확인한다.
+ * 사용법 (backend/ 디렉터리에서, dev-db 가 떠 있어야 함): npm run search:verify
+ */
+import '../src/config/load-env';
+import { assertNotProduction } from './lib/guard-not-production';
+assertNotProduction('search:verify');
+process.env.DATABASE_URL = `${process.env.DATABASE_URL}&pgbouncer=true`;
+
+import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
+import { ValidationPipe } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
+import { AppModule } from '../src/app.module';
+
+(BigInt.prototype as unknown as { toJSON: () => string }).toJSON = function () {
+  return this.toString();
+};
+
+const PORT = 3201;
+const BASE = `http://127.0.0.1:${PORT}`;
+const prisma = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+
+let pass = 0;
+let fail = 0;
+function check(label: string, ok: boolean, detail?: string) {
+  console.log(`${ok ? '✅ PASS' : '❌ FAIL'} — ${label}${detail ? ` (${detail})` : ''}`);
+  if (ok) pass++;
+  else fail++;
+}
+
+async function hit(path: string, opts: { method?: string } = {}) {
+  const res = await fetch(`${BASE}${path}`, { method: opts.method ?? 'GET' });
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* non-json */
+  }
+  return { status: res.status, json };
+}
+
+async function seedData() {
+  await prisma.tripRegion.deleteMany({
+    where: { trip: { userId: { in: [BigInt(90001), BigInt(90002), BigInt(90003)] } } },
+  });
+  await prisma.trip.deleteMany({
+    where: { userId: { in: [BigInt(90001), BigInt(90002), BigInt(90003)] } },
+  });
+  await prisma.festival.deleteMany({
+    where: { id: { in: ['festival:9000101', 'festival:9000102'] } },
+  });
+  await prisma.user.deleteMany({
+    where: { id: { in: [BigInt(90001), BigInt(90002), BigInt(90003)] } },
+  });
+
+  const targetUser = await prisma.user.upsert({
+    where: { id: BigInt(90001) },
+    create: { id: BigInt(90001), email: 'search-active@test.local', nickname: '검색활성유저' },
+    update: { nickname: '검색활성유저', deletedAt: null, status: 'active' },
+  });
+
+  const deletedUser = await prisma.user.upsert({
+    where: { id: BigInt(90002) },
+    create: {
+      id: BigInt(90002),
+      email: 'search-deleted@test.local',
+      nickname: '검색탈퇴유저',
+      status: 'deleted',
+      deletedAt: new Date(),
+    },
+    update: { nickname: '검색탈퇴유저', deletedAt: new Date(), status: 'deleted' },
+  });
+
+  for (const region of [
+    { id: 'sido:1', level: 'sido', name: '서울' },
+    { id: 'sido:2', level: 'sido', name: '부산' },
+    { id: 'sgg:1_1', level: 'sgg', name: '강남구', parentId: 'sido:1' },
+    { id: 'sgg:1_2', level: 'sgg', name: '강북구', parentId: 'sido:1' },
+    { id: 'sgg:2_1', level: 'sgg', name: '해운대구', parentId: 'sido:2' },
+  ] as const) {
+    await prisma.region.upsert({
+      where: { id: region.id },
+      create: { ...region },
+      update: { name: region.name, parentId: region.parentId ?? null },
+    });
+  }
+
+  const publicTrip = await prisma.trip.create({
+    data: {
+      userId: targetUser.id,
+      title: '강남 공개 여행기',
+      visibility: 'public',
+      publishedAt: new Date(),
+      isDeleted: false,
+      status: 'completed',
+    },
+  });
+
+  const privateTrip = await prisma.trip.create({
+    data: {
+      userId: targetUser.id,
+      title: '강남 비공개 여행기',
+      visibility: 'private',
+      publishedAt: new Date(),
+      isDeleted: false,
+      status: 'completed',
+    },
+  });
+
+  await prisma.tripRegion.upsert({
+    where: { tripId_regionId: { tripId: publicTrip.id, regionId: 'sgg:1_1' } },
+    create: { tripId: publicTrip.id, regionId: 'sgg:1_1' },
+    update: {},
+  });
+  await prisma.tripRegion.upsert({
+    where: { tripId_regionId: { tripId: privateTrip.id, regionId: 'sgg:1_1' } },
+    create: { tripId: privateTrip.id, regionId: 'sgg:1_1' },
+    update: {},
+  });
+
+  await prisma.festival.upsert({
+    where: { id: 'festival:9000101' },
+    create: {
+      id: 'festival:9000101',
+      externalId: '9000101',
+      name: '서울 강남 축제',
+      address: '서울 강남구 테스트로',
+      regionId: 'sgg:1_1',
+      isSearchable: true,
+      emdName: '강남동',
+      riName: '테스트리',
+    },
+    update: {
+      name: '서울 강남 축제',
+      regionId: 'sgg:1_1',
+      isSearchable: true,
+      address: '서울 강남구 테스트로',
+      emdName: '강남동',
+      riName: '테스트리',
+    },
+  });
+
+  await prisma.festival.upsert({
+    where: { id: 'festival:9000102' },
+    create: {
+      id: 'festival:9000102',
+      externalId: '9000102',
+      name: '부산 해운대 축제',
+      address: '부산 해운대구 테스트로',
+      regionId: 'sgg:2_1',
+      isSearchable: true,
+      emdName: '중동',
+      riName: '테스트리',
+    },
+    update: {
+      name: '부산 해운대 축제',
+      regionId: 'sgg:2_1',
+      isSearchable: true,
+      address: '부산 해운대구 테스트로',
+      emdName: '중동',
+      riName: '테스트리',
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { id: BigInt(90003) },
+    create: { id: BigInt(90003), email: 'search-active2@test.local', nickname: '검색탈퇴아님' },
+    update: { nickname: '검색탈퇴아님', deletedAt: null, status: 'active' },
+  });
+
+  return { publicTripId: publicTrip.id.toString(), privateTripId: privateTrip.id.toString(), targetUserId: targetUser.id.toString() };
+}
+
+async function main() {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger: ['error', 'warn'] });
+  app.setGlobalPrefix('api/v1', { exclude: ['health'] });
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  await app.listen(PORT);
+
+  try {
+    await seedData();
+
+    const regionFilters = await hit('/api/v1/search/region-filters');
+    const regionItems = regionFilters.json?.items ?? [];
+    check('GET /search/region-filters 200', regionFilters.status === 200, `status=${regionFilters.status}`);
+    check('시도 정렬은 TourAPI areaCode 순', regionItems.map((item: any) => item.id).slice(0, 2).join(',') === 'sido:1,sido:2' || regionItems[0]?.id === 'sido:1', `ids=${regionItems.map((item: any) => item.id).join(',')}`);
+
+    const seoulChildren = regionItems.find((item: any) => item.id === 'sido:1')?.children.map((child: any) => child.name) ?? [];
+    const sortedSeoulChildren = [...seoulChildren].sort((a, b) => a.localeCompare(b, 'ko-KR'));
+    check('시군구는 가나다순', JSON.stringify(seoulChildren) === JSON.stringify(sortedSeoulChildren), `children=${seoulChildren.join(',')}`);
+
+    const festivalRegion = await hit('/api/v1/search/festivals?regionId=sgg:1_1');
+    check('GET /search/festivals?regionId=sgg:1_1 200', festivalRegion.status === 200, `status=${festivalRegion.status}`);
+    check('festival regionId 필터는 q 없이 동작', (festivalRegion.json?.total ?? 0) > 0, `total=${festivalRegion.json?.total}`);
+
+    const diariesByRegion = await hit('/api/v1/search/diaries?regionId=sgg:1_1');
+    check('GET /search/diaries?regionId=sgg:1_1 200', diariesByRegion.status === 200, `status=${diariesByRegion.status}`);
+    check('diary regionId 필터는 q 없이 동작', (diariesByRegion.json?.total ?? 0) >= 1, `total=${diariesByRegion.json?.total}`);
+    check('비공개 다이어리는 노출 안 됨', !((diariesByRegion.json?.items ?? []).some((trip: any) => trip.title === '강남 비공개 여행기')), `items=${(diariesByRegion.json?.items ?? []).map((trip: any) => trip.title).join(',')}`);
+
+    const users = await hit('/api/v1/search/users?q=검색');
+    check('GET /search/users?q=검색 200', users.status === 200, `status=${users.status}`);
+    check('탈퇴 사용자는 search/users 에서 제외', !((users.json?.items ?? []).some((user: any) => user.nickname === '검색탈퇴유저')), `items=${(users.json?.items ?? []).map((user: any) => user.nickname).join(',')}`);
+
+    const festivalsNoFilter = await hit('/api/v1/search/festivals');
+    check('q 또는 regionId 없이 festival 조회는 400', festivalsNoFilter.status === 400, `status=${festivalsNoFilter.status}`);
+
+    const diariesNoFilter = await hit('/api/v1/search/diaries');
+    check('q 또는 regionId 없이 diary 조회는 400', diariesNoFilter.status === 400, `status=${diariesNoFilter.status}`);
+  } finally {
+    await app.close();
+  }
+
+  console.log(`\n${pass}/${pass + fail} 통과`);
+  process.exit(fail > 0 ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

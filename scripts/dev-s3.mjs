@@ -6,8 +6,9 @@
  */
 import { mkdirSync } from 'node:fs';
 import S3rver from 's3rver';
+import { fileURLToPath } from 'node:url';
 
-const dir = new URL('../.s3', import.meta.url).pathname;
+const dir = fileURLToPath(new URL('../.s3', import.meta.url));
 mkdirSync(dir, { recursive: true });
 
 const server = new S3rver({

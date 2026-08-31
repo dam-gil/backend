@@ -8,8 +8,9 @@
  */
 import { PGlite } from '@electric-sql/pglite';
 import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
+import { fileURLToPath } from 'node:url';
 
-const DATA_DIR = new URL('../.pglite', import.meta.url).pathname;
+const DATA_DIR = fileURLToPath(new URL('../.pglite', import.meta.url));
 
 const db = await PGlite.create(DATA_DIR); // 디렉토리에 영속 → 재시작해도 데이터 유지
 const server = new PGLiteSocketServer({
