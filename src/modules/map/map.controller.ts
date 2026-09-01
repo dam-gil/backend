@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
@@ -104,6 +104,7 @@ export class MapController {
   })
   @ApiResponse({ status: 200, type: MapDiaryListResponseDto })
   @ApiResponse({ status: 400, description: 'VALIDATION(page<1 · pageSize 범위 1~50 위반)', type: ErrorResponseDto })
+  @ApiParam({ name: 'placeId', description: 'TourAPI contentId 또는 kakao_ 접두 id' })
   @Get('places/:placeId/diaries')
   relatedDiaries(@CurrentUser() u: AuthUser, @Param('placeId') placeId: string, @Query() query: MapDiaryQueryDto) {
     return this.map.relatedDiaries(u.id, placeId, query.page ?? 1, query.pageSize ?? 20);
@@ -115,6 +116,7 @@ export class MapController {
   })
   @ApiResponse({ status: 200, type: MapPlaceDetailResponseDto })
   @ApiResponse({ status: 400, description: 'VALIDATION(lat·lng 중 하나만 보낸 경우 — 거리 계산 불가를 조용히 넘기지 않는다)', type: ErrorResponseDto })
+  @ApiParam({ name: 'placeId', description: 'TourAPI contentId 또는 kakao_ 접두 id' })
   @Get('places/:placeId')
   placeDetail(@CurrentUser() u: AuthUser, @Param('placeId') placeId: string, @Query() query: MapPlaceDetailQueryDto) {
     const from = query.lat != null && query.lng != null ? { lat: query.lat, lng: query.lng } : undefined;

@@ -1,3 +1,4 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { IsBoolean, IsOptional, IsString, ValidateNested } from 'class-validator';
 import { AgreementsDto } from './signup.dto';
@@ -22,11 +23,18 @@ const toBool = ({ value }: { value: unknown }) => (value === undefined ? undefin
  * /auth/kakao/login 만 방문하면 됨(기존 kakaoLogin 로직이 신규일 때만 동의를 검사하는 것과 동일).
  */
 export class KakaoOAuthLoginQueryDto {
+  @ApiPropertyOptional({ description: '필수 약관 동의(신규가입 시에만 필요). 이미 가입된 사용자는 안 보내도 된다' })
   @IsOptional() @Transform(toBool) @IsBoolean() terms?: boolean;
+  @ApiPropertyOptional({ description: '개인정보 처리방침 동의(필수)' })
   @IsOptional() @Transform(toBool) @IsBoolean() privacy?: boolean;
+  @ApiPropertyOptional({ description: '만 14세 이상 확인(필수)' })
   @IsOptional() @Transform(toBool) @IsBoolean() age14?: boolean;
+  @ApiPropertyOptional({ description: '위치정보 이용 동의(선택)' })
   @IsOptional() @Transform(toBool) @IsBoolean() location?: boolean;
+  @ApiPropertyOptional({ description: '마케팅 수신 동의(선택)' })
   @IsOptional() @Transform(toBool) @IsBoolean() marketing?: boolean;
+  @ApiPropertyOptional({ description: '푸시 알림 동의(선택)' })
   @IsOptional() @Transform(toBool) @IsBoolean() push?: boolean;
+  @ApiPropertyOptional({ description: '취향 정보 활용 동의(선택)' })
   @IsOptional() @Transform(toBool) @IsBoolean() taste?: boolean;
 }

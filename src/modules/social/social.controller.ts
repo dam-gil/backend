@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import { CreateCommentDto, ListCommentsDto, SavePlaceDto } from './dto/social.dto';
@@ -18,6 +18,7 @@ export class SocialController {
   // ── 좋아요 ──
   @ApiOperation({ summary: '여행 좋아요 토글(이미 눌렀으면 취소)' })
   @ApiResponse({ status: 201, type: ToggleLikeResponseDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Post('trips/:id/likes')
   toggleLike(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.social.toggleLike(u.id, BigInt(id));
@@ -26,6 +27,7 @@ export class SocialController {
   // ── 댓글 ──
   @ApiOperation({ summary: '여행에 댓글 작성' })
   @ApiResponse({ status: 201, type: CommentDto })
+  @ApiParam({ name: 'id', description: '댓글을 달 여행 id' })
   @Post('trips/:id/comments')
   addComment(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: CreateCommentDto) {
     return this.social.addComment(u.id, BigInt(id), dto.body);
@@ -33,6 +35,7 @@ export class SocialController {
 
   @ApiOperation({ summary: '여행 댓글 목록(오래된순, 차단 사용자 제외)' })
   @ApiResponse({ status: 200, type: CommentsListResponseDto })
+  @ApiParam({ name: 'id', description: '여행 id' })
   @Get('trips/:id/comments')
   listComments(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Query() q: ListCommentsDto) {
     return this.social.listComments(u.id, BigInt(id), q.page ?? 1, q.limit ?? 30);
@@ -40,6 +43,7 @@ export class SocialController {
 
   @ApiOperation({ summary: '댓글 삭제(작성자 본인만, soft delete)' })
   @ApiResponse({ status: 200, type: DeletedResponseDto })
+  @ApiParam({ name: 'id', description: '삭제할 댓글 id(작성자 본인만)' })
   @Delete('comments/:id')
   deleteComment(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.social.deleteComment(u.id, BigInt(id));
@@ -62,6 +66,7 @@ export class SocialController {
 
   @ApiOperation({ summary: '장소 찜 해제' })
   @ApiResponse({ status: 200, type: DeletedResponseDto })
+  @ApiParam({ name: 'contentId', description: '찜 해제할 장소의 TourAPI contentId' })
   @Delete('saves/:contentId')
   unsave(@CurrentUser() u: AuthUser, @Param('contentId') contentId: string) {
     return this.social.unsave(u.id, contentId);

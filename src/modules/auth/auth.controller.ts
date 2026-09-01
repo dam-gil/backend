@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import { BadRequestException, Body, Controller, Get, HttpCode, HttpStatus, Post, Query, Redirect, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags, ApiQuery } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
@@ -99,6 +99,9 @@ export class AuthController {
   @ApiResponse({ status: 200, type: TokenPairDto })
   @ApiResponse({ status: 400, description: 'code 없음/state 만료·무효/카카오 인가 거부(error 파라미터)', type: ErrorResponseDto })
   @ApiResponse({ status: 401, description: '토큰 교환 실패/프로필 조회 실패/필수 약관 미동의', type: ErrorResponseDto })
+  @ApiQuery({ name: 'code', required: false, description: '카카오가 돌려준 인가 코드. 정상 흐름에서는 항상 존재한다' })
+  @ApiQuery({ name: 'state', required: false, description: '로그인 진입 때 서버가 발급한 state — 위조·재사용 방지용이며 만료되면 400' })
+  @ApiQuery({ name: 'error', required: false, description: '사용자가 카카오 동의를 거부했을 때 카카오가 실어 보내는 오류 코드' })
   @Get('kakao/callback')
   async kakaoCallback(@Query('code') code?: string, @Query('state') state?: string, @Query('error') error?: string) {
     if (error) {

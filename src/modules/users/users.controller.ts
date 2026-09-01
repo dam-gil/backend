@@ -7,6 +7,7 @@ import { UpdateMeDto } from './dto/update-me.dto';
 import { UpdateProfileDto } from './dto/profile.dto';
 import { UsersService } from './users.service';
 import { AgreementDto, DeleteAccountResponseDto, MeResponseDto, UserProfileDto } from './dto/user-response.dto';
+import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 
 // 실제 경로: /api/v1/users/me ...  (모두 인증 필요)
 @ApiTags('users')
@@ -46,7 +47,7 @@ export class UsersController {
 
   @ApiOperation({ summary: '동의 항목 변경 — 항상 새 이력 row 로 append(필수 약관 철회는 400)' })
   @ApiResponse({ status: 200, type: [AgreementDto], description: '변경 후 현재 동의 상태(getAgreements 와 동일 모양)' })
-  @ApiResponse({ status: 400, description: '알 수 없는 항목 또는 필수 약관 철회 시도(AGREEMENT_REQUIRED_CANNOT_WITHDRAW)' })
+  @ApiResponse({ status: 400, description: '알 수 없는 항목 또는 필수 약관 철회 시도(AGREEMENT_REQUIRED_CANNOT_WITHDRAW)', type: ErrorResponseDto })
   @Patch('me/agreements')
   updateAgreements(@CurrentUser() user: AuthUser, @Body() dto: UpdateAgreementsDto) {
     return this.users.updateAgreements(user.id, dto);

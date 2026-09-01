@@ -1,5 +1,5 @@
 import { Controller, Get, Param, Query } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { PlacesService } from './places.service';
 import { PlaceDetailResponseDto, TourApiResultDto } from './dto/place-response.dto';
 import { FestivalDetailResponseDto, FestivalListResponseDto } from './dto/festival-response.dto';
@@ -13,6 +13,11 @@ export class PlacesController {
 
   @ApiOperation({ summary: '좌표 주변 관광지 검색(반경 기본 3km)' })
   @ApiResponse({ status: 200, type: TourApiResultDto })
+  @ApiQuery({ name: 'lat', required: true, description: '중심 위도(WGS84)' })
+  @ApiQuery({ name: 'lng', required: true, description: '중심 경도(WGS84)' })
+  @ApiQuery({ name: 'radius', required: false, description: '검색 반경(m). 미지정 시 3000' })
+  @ApiQuery({ name: 'type', required: false, description: 'TourAPI contentTypeId(12=관광지, 14=문화시설, 15=축제, 39=음식점 등). 미지정 시 전체' })
+  @ApiQuery({ name: 'rows', required: false, description: '가져올 개수. 미지정 시 12' })
   @Get('places/nearby')
   nearby(
     @Query('lat') lat: string,
@@ -26,6 +31,9 @@ export class PlacesController {
 
   @ApiOperation({ summary: '키워드로 장소 검색' })
   @ApiResponse({ status: 200, type: TourApiResultDto })
+  @ApiQuery({ name: 'q', required: true, description: '검색 키워드' })
+  @ApiQuery({ name: 'type', required: false, description: 'TourAPI contentTypeId(12=관광지, 14=문화시설, 15=축제, 39=음식점 등). 미지정 시 전체' })
+  @ApiQuery({ name: 'rows', required: false, description: '가져올 개수. 미지정 시 12' })
   @Get('places/search')
   search(@Query('q') q: string, @Query('type') type?: string, @Query('rows') rows?: string) {
     return this.places.search(q, type, rows ?? '12');
@@ -34,6 +42,8 @@ export class PlacesController {
   @ApiOperation({ summary: '장소 상세(공통정보+소개+이미지+주변 추천+소속 코스)' })
   @ApiResponse({ status: 200, type: PlaceDetailResponseDto })
   // 주의: 고정 경로(nearby/search)보다 아래에 둬 라우팅 충돌 방지
+  @ApiParam({ name: 'contentId', description: 'TourAPI contentId' })
+  @ApiQuery({ name: 'contentTypeId', required: false, description: 'TourAPI contentTypeId. 미지정 시 12(관광지)' })
   @Get('places/:contentId')
   detail(@Param('contentId') contentId: string, @Query('contentTypeId') contentTypeId?: string) {
     return this.places.detail(contentId, contentTypeId ?? '12');
@@ -48,6 +58,11 @@ export class PlacesController {
       'rows 는 pageSize 의 하위호환 별칭(둘 다 오면 pageSize 우선).',
   })
   @ApiResponse({ status: 200, type: FestivalListResponseDto })
+  @ApiQuery({ name: 'date', required: false, description: '기준일(YYYYMMDD). 이 날짜 이후 시작·진행 중인 축제를 조회. 미지정 시 오늘(KST)' })
+  @ApiQuery({ name: 'areaCode', required: false, description: 'TourAPI 시도 코드(GET /meta/areas 의 code). 미지정 시 전국' })
+  @ApiQuery({ name: 'rows', required: false, description: 'pageSize 의 하위호환 별칭 — 둘 다 오면 pageSize 가 우선한다. 미지정 시 12' })
+  @ApiQuery({ name: 'page', required: false, description: '1부터 시작하는 페이지 번호. 미지정 시 1' })
+  @ApiQuery({ name: 'pageSize', required: false, description: '페이지당 개수(rows 보다 우선)' })
   @Get('festivals')
   festivals(
     @Query('date') date?: string,
@@ -61,6 +76,11 @@ export class PlacesController {
 
   @ApiOperation({ summary: '축제 목록 DB 조회 검증용' })
   @ApiResponse({ status: 200, type: FestivalListResponseDto })
+  @ApiQuery({ name: 'date', required: false, description: '기준일(YYYYMMDD). 이 날짜 이후 시작·진행 중인 축제를 조회. 미지정 시 오늘(KST)' })
+  @ApiQuery({ name: 'areaCode', required: false, description: 'TourAPI 시도 코드(GET /meta/areas 의 code). 미지정 시 전국' })
+  @ApiQuery({ name: 'rows', required: false, description: 'pageSize 의 하위호환 별칭 — 둘 다 오면 pageSize 가 우선한다. 미지정 시 12' })
+  @ApiQuery({ name: 'page', required: false, description: '1부터 시작하는 페이지 번호. 미지정 시 1' })
+  @ApiQuery({ name: 'pageSize', required: false, description: '페이지당 개수(rows 보다 우선)' })
   @Get('festivals/db')
   festivalsFromDb(
     @Query('date') date?: string,
@@ -84,6 +104,7 @@ export class PlacesController {
   })
   @ApiResponse({ status: 200, type: FestivalDetailResponseDto })
   // 주의: 고정 경로('festivals')보다 아래에 둬 라우팅 충돌 방지(위 detail 라우트와 동일 원칙)
+  @ApiParam({ name: 'contentId', description: '축제 TourAPI contentId' })
   @Get('festivals/:contentId')
   festivalDetail(@Param('contentId') contentId: string) {
     return this.places.detail(contentId, '15'); // 기존 detail() 그대로 위임 — 로직 중복 없음
@@ -91,6 +112,8 @@ export class PlacesController {
 
   @ApiOperation({ summary: 'TourAPI 여행코스 목록(B9 AI 코스 생성과 다름 — 이건 TourAPI 가 제공하는 기성 코스 프록시)' })
   @ApiResponse({ status: 200, type: TourApiResultDto })
+  @ApiQuery({ name: 'areaCode', required: false, description: 'TourAPI 시도 코드. 미지정 시 32(강원)' })
+  @ApiQuery({ name: 'rows', required: false, description: '가져올 개수. 미지정 시 9' })
   @Get('courses')
   courses(@Query('areaCode') areaCode?: string, @Query('rows') rows?: string) {
     return this.places.courses(areaCode ?? '32', rows ?? '9');

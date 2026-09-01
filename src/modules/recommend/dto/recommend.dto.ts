@@ -1,18 +1,26 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsNumber, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export class RecommendQueryDto {
+  @ApiPropertyOptional({ description: '추천 개수(1~20)' })
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(20) limit?: number;
+  @ApiPropertyOptional({ description: 'TourAPI 시도 코드. 미지정 시 프로필의 선호 지역을 쓴다' })
   @IsOptional() @Type(() => Number) @IsInt() area?: number; // TourAPI areaCode (미지정 시 프로필 선호지역)
   // 소프트 온보딩 — 가입 시 스킵 가능한 여행 스타일 선택값을 저장 프로필 없이 그대로 전달(콤마구분, 예: styles=자연,역사).
   // profile.travelStyles 와 합쳐져 theme 신호로 들어감(둘 다 없으면 blank 취급 — §recommend.service isBlank).
+  @ApiPropertyOptional({ description: "여행 스타일 콤마구분(예: 자연,힐링). 미지정 시 프로필 값 사용" })
   @IsOptional() @IsString() @MaxLength(200) styles?: string;
 }
 
 export class RecommendNowQueryDto {
+  @ApiProperty({ description: '현위치 위도(WGS84)' })
   @Type(() => Number) @IsNumber() lat!: number;
+  @ApiProperty({ description: '현위치 경도(WGS84)' })
   @Type(() => Number) @IsNumber() lng!: number;
+  @ApiPropertyOptional({ description: '검색 반경(m, 500~20000)' })
   @IsOptional() @Type(() => Number) @IsInt() @Min(500) @Max(20000) radius?: number;
+  @ApiPropertyOptional({ description: '추천 개수(1~20)' })
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(20) limit?: number;
 }
 

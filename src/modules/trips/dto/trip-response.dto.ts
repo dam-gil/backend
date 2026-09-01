@@ -98,3 +98,44 @@ export class DiaryEditorStateListResponseDto {
   @ApiProperty({ type: [DiaryEditorStateDto] })
   days!: DiaryEditorStateDto[];
 }
+
+// ── TR-BE-013 — 공개 여행 조회(비인증) 응답. **문서 전용**(런타임 미사용) ────────────
+// 실제 반환은 Trip row 를 그대로 내보내므로 TripDto 에 없는 차이분만 여기서 더한다.
+// ⚠️ 현재 응답에는 isDeleted·deletedAt 같은 내부 컬럼도 함께 나간다 — 실제 반환을 그대로
+// 기술한다는 원칙에 따라 문서에도 적는다(제거는 로직 변경이라 별도 과제).
+export class PublicTripDto extends TripDto {
+  @ApiProperty({ example: false, description: '내부 컬럼 — 공개 목록/상세에는 항상 false 인 것만 노출된다' })
+  isDeleted!: boolean;
+
+  @ApiProperty({ nullable: true, example: null, description: '내부 컬럼 — 공개 응답에서는 항상 null' })
+  deletedAt!: string | null;
+
+  @ApiProperty({ nullable: true, description: '표지 이미지 presigned URL(공개 TTL). 표지가 없거나 인코딩 미완이면 null' })
+  coverUrl!: string | null;
+}
+
+/** 공개 여행 상세 — 목록 필드 + 타임라인 항목·지역. 응답은 배열이 아니라 단일 객체다. */
+export class PublicTripDetailDto extends PublicTripDto {
+  @ApiProperty({ type: [TripItemDto] }) items!: TripItemDto[];
+
+  @ApiProperty({ type: [String], description: 'TR-DATA-002 — 이 여행에 태그된 canonical Region id 목록' })
+  regionIds!: string[];
+}
+
+/** 일자별 코스 1건. GET /trips/{id}/daily-course 는 이 객체들의 배열을 dayNumber 키로 묶어 반환한다. */
+export class TripDailyCourseItemDto {
+  @ApiProperty({ example: '1' }) id!: string;
+  @ApiProperty({ example: '1' }) tripId!: string;
+  @ApiProperty({ example: 1, description: '여행 n일차' }) dayNumber!: number;
+  @ApiProperty({ nullable: true, example: null, description: '이 코스 지점과 연결된 기록(TripItem) id. 수동 추가면 null' })
+  tripItemId!: string | null;
+  @ApiProperty({ nullable: true, description: '연결된 PlaceCache contentId' }) placeContentId!: string | null;
+  @ApiProperty({ nullable: true, description: '장소명 스냅샷 — 원본 장소가 바뀌어도 당시 이름을 유지' })
+  placeNameSnapshot!: string | null;
+  @ApiProperty({ example: 1, description: '같은 일자 내 방문 순서' }) visitOrder!: number;
+  @ApiProperty({ nullable: true }) lat!: number | null;
+  @ApiProperty({ nullable: true }) lng!: number | null;
+  @ApiProperty() createdAt!: string;
+  @ApiProperty() updatedAt!: string;
+}
+

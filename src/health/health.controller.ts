@@ -1,6 +1,7 @@
 import { Controller, Get } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
+import { HealthResponseDto } from './dto/health-response.dto';
 import { HealthService } from './health.service';
 
 // 전역 프리픽스(/api/v1) 제외 대상 → 실제 경로는 GET /health
@@ -13,6 +14,8 @@ import { HealthService } from './health.service';
 export class HealthController {
   constructor(private readonly health: HealthService) {}
 
+  @ApiOperation({ summary: '헬스체크 — DB·Redis·외부 API 키 상태와 당일 외부 호출 통계(전역 프리픽스·rate limit 제외)' })
+  @ApiResponse({ status: 200, type: HealthResponseDto })
   @Get()
   check() {
     return this.health.check();
