@@ -47,6 +47,15 @@ export class SearchQueryDto {
   pageSize?: number;
 }
 
+export class UnifiedSearchQueryDto {
+  @ApiProperty({ description: '검색어', maxLength: 100 })
+  @Transform(trimString)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  q!: string;
+}
+
 export class FestivalSearchQueryDto extends SearchQueryDto {
   @ApiPropertyOptional({ description: '법정 읍면동명 정확히 일치' })
   @Transform(trimString)

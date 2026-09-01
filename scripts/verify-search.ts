@@ -53,7 +53,7 @@ async function seedData() {
     where: { id: { in: ['festival:9000101', 'festival:9000102'] } },
   });
   await prisma.user.deleteMany({
-    where: { id: { in: [BigInt(90001), BigInt(90002), BigInt(90003)] } },
+    where: { id: { in: [BigInt(90001), BigInt(90002), BigInt(90003), BigInt(90004)] } },
   });
 
   const targetUser = await prisma.user.upsert({
@@ -171,6 +171,12 @@ async function seedData() {
     update: { nickname: '검색탈퇴아님', deletedAt: null, status: 'active' },
   });
 
+  await prisma.user.upsert({
+    where: { id: BigInt(90004) },
+    create: { id: BigInt(90004), email: 'search-english@test.local', nickname: 'SeoulTraveler' },
+    update: { nickname: 'SeoulTraveler', deletedAt: null, status: 'active' },
+  });
+
   return { publicTripId: publicTrip.id.toString(), privateTripId: privateTrip.id.toString(), targetUserId: targetUser.id.toString() };
 }
 
@@ -204,6 +210,22 @@ async function main() {
     const users = await hit('/api/v1/search/users?q=검색');
     check('GET /search/users?q=검색 200', users.status === 200, `status=${users.status}`);
     check('탈퇴 사용자는 search/users 에서 제외', !((users.json?.items ?? []).some((user: any) => user.nickname === '검색탈퇴유저')), `items=${(users.json?.items ?? []).map((user: any) => user.nickname).join(',')}`);
+
+    const koreanUnified = await hit('/api/v1/search/unified?q=강남');
+    check('GET /search/unified?q=강남 200', koreanUnified.status === 200, `status=${koreanUnified.status}`);
+    check('한글 통합검색은 region mode', koreanUnified.json?.mode === 'region', `mode=${koreanUnified.json?.mode}`);
+    check('한글 통합검색은 regions 포함', Array.isArray(koreanUnified.json?.regions) && koreanUnified.json.regions.length > 0, `regions=${koreanUnified.json?.regions?.length ?? 0}`);
+    check('한글 통합검색은 festivals 포함', Array.isArray(koreanUnified.json?.festivals) && koreanUnified.json.festivals.length > 0, `festivals=${koreanUnified.json?.festivals?.length ?? 0}`);
+    check('한글 통합검색은 diaries 포함', Array.isArray(koreanUnified.json?.diaries) && koreanUnified.json.diaries.length > 0, `diaries=${koreanUnified.json?.diaries?.length ?? 0}`);
+    check('한글 통합검색은 비공개 다이어리 비노출', !(koreanUnified.json?.diaries ?? []).some((trip: any) => trip.title === '강남 비공개 여행기'), `diaries=${(koreanUnified.json?.diaries ?? []).map((trip: any) => trip.title).join(',')}`);
+
+    const englishUnified = await hit('/api/v1/search/unified?q=seoul');
+    check('GET /search/unified?q=seoul 200', englishUnified.status === 200, `status=${englishUnified.status}`);
+    check('영문 통합검색은 user mode', englishUnified.json?.mode === 'user', `mode=${englishUnified.json?.mode}`);
+    check('영문 통합검색은 users만 포함', Array.isArray(englishUnified.json?.users) && englishUnified.json.users.length > 0 && !('regions' in englishUnified.json) && !('festivals' in englishUnified.json) && !('diaries' in englishUnified.json), `users=${englishUnified.json?.users?.length ?? 0}`);
+
+    const emptyUnified = await hit('/api/v1/search/unified?q=   ');
+    check('q 빈 문자열은 unified 검색에서 400', emptyUnified.status === 400, `status=${emptyUnified.status}`);
 
     const festivalsNoFilter = await hit('/api/v1/search/festivals');
     check('q 또는 regionId 없이 festival 조회는 400', festivalsNoFilter.status === 400, `status=${festivalsNoFilter.status}`);

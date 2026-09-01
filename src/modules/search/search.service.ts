@@ -6,9 +6,11 @@ import {
   PUBLIC_MEDIA_CACHE_CONTROL,
   PUBLIC_S3_PRESIGN_TTL_SECONDS,
 } from '../media/media.constants';
+import { TripsService } from '../trips/trips.service';
 import {
   FestivalSearchQueryDto,
   SearchQueryDto,
+  UnifiedSearchQueryDto,
 } from './dto/search-query.dto';
 import {
   RegionFilterChildDto,
@@ -64,6 +66,7 @@ export class SearchService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly s3: S3Service,
+    private readonly trips: TripsService,
   ) {}
 
   async searchRegions(dto: SearchQueryDto) {
@@ -418,6 +421,46 @@ export class SearchService {
     });
 
     return pageResult(query, page, pageSize, total, items);
+  }
+
+  async searchUnified(dto: UnifiedSearchQueryDto) {
+    const q = dto.q.trim();
+    if (!q) {
+      throw new BadRequestException('q는 필수입니다.');
+    }
+
+    const isKorean = /[\uAC00-\uD7A3\u3131-\u318E]/.test(q);
+    if (!isKorean) {
+      const users = await this.searchUsers({ q, page: 1, pageSize: 10 });
+      return {
+        query: q,
+        mode: 'user' as const,
+        users: users.items,
+      };
+    }
+
+    const [regionsResult, festivalsResult] = await Promise.all([
+      this.searchRegions({ q, page: 1, pageSize: 5 }),
+      this.searchFestivals({ q, page: 1, pageSize: 10 }),
+    ]);
+
+    const topRegionId = regionsResult.items[0]?.regionId;
+    let diaries: unknown[] = [];
+
+    if (topRegionId) {
+      diaries = await this.trips.listPublic({ regionId: topRegionId, limit: 10, offset: 0 });
+    } else {
+      const fallback = await this.searchDiaries({ q, page: 1, pageSize: 10 });
+      diaries = fallback.items;
+    }
+
+    return {
+      query: q,
+      mode: 'region' as const,
+      regions: regionsResult.items,
+      festivals: festivalsResult.items,
+      diaries,
+    };
   }
 
   private parseAreaCode(regionId: string): number {
