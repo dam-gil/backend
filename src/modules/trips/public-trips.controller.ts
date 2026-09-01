@@ -1,6 +1,8 @@
 import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ListPublicTripsQueryDto } from './dto/trip.dto';
+import { PublicTripDetailDto, PublicTripDto } from './dto/trip-response.dto';
+import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 import { TripsService } from './trips.service';
 
 /**
@@ -15,13 +17,16 @@ export class PublicTripsController {
   constructor(private readonly trips: TripsService) {}
 
   @ApiOperation({ summary: '공개 여행 목록(비인증, visibility=public + 삭제 안 된 것만)' })
+  @ApiResponse({ status: 200, type: [PublicTripDto], description: '⚠️ 응답이 배열 그대로다(total·hasNext 같은 래퍼가 없음) — limit/offset 으로 페이징한다' })
   @Get()
   list(@Query() query: ListPublicTripsQueryDto) {
     return this.trips.listPublic(query);
   }
 
   @ApiOperation({ summary: '공개 여행 상세(비인증) — private/friends/삭제된 여행은 404' })
-  @ApiResponse({ status: 404, description: '비공개이거나 삭제된 여행(존재 노출 방지 — 이유 구분 안 함)' })
+  @ApiParam({ name: 'id', description: '여행 id' })
+  @ApiResponse({ status: 200, type: PublicTripDetailDto })
+  @ApiResponse({ status: 404, description: '비공개이거나 삭제된 여행(존재 노출 방지 — 이유 구분 안 함)', type: ErrorResponseDto })
   @Get(':id')
   get(@Param('id', ParseIntPipe) id: number) {
     return this.trips.getPublic(BigInt(id));

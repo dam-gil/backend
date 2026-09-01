@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Put, Query, UseGuards, UseInterceptors } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiExtraModels, ApiOperation, ApiParam, ApiResponse, ApiTags, getSchemaPath } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
 import {
@@ -24,11 +24,13 @@ import {
   AutosaveEditorStateResponseDto,
   DiaryEditorStateListResponseDto,
   TripDto,
+  TripDailyCourseItemDto,
   TripItemDecorationDto,
   TripItemDto,
   TripListResponseDto,
   TripTimelineResponseDto,
 } from './dto/trip-response.dto';
+import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 
 // 실제 경로: /api/v1/trips ...  (모두 인증 필요)
 @ApiTags('trips')
@@ -60,7 +62,8 @@ export class TripsController {
 
   @ApiOperation({ summary: '여행 타임라인(여행 정보 + 기록 목록, 촬영시각순)' })
   @ApiResponse({ status: 200, type: TripTimelineResponseDto })
-  @ApiResponse({ status: 404, description: '없는 여행이거나 다른 사용자의 여행' })
+  @ApiResponse({ status: 404, description: '없는 여행이거나 다른 사용자의 여행', type: ErrorResponseDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Get(':id')
   timeline(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.trips.timeline(u.id, BigInt(id));
@@ -68,6 +71,7 @@ export class TripsController {
 
   @ApiOperation({ summary: '여행 종료(endedAt 기록)' })
   @ApiResponse({ status: 200, type: TripDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Patch(':id/end')
   end(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.trips.end(u.id, BigInt(id));
@@ -75,7 +79,8 @@ export class TripsController {
 
   @ApiOperation({ summary: '여행 상태 전이(RECORDING↔EDITING→COMPLETED)' })
   @ApiResponse({ status: 200, type: TripDto })
-  @ApiResponse({ status: 409, description: '허용되지 않는 상태 전이' })
+  @ApiResponse({ status: 409, description: '허용되지 않는 상태 전이', type: ErrorResponseDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Patch(':id/status')
   changeStatus(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: ChangeTripStatusDto) {
     return this.trips.changeStatus(u.id, BigInt(id), dto);
@@ -83,6 +88,7 @@ export class TripsController {
 
   @ApiOperation({ summary: '여행 정보 수정(제목·공개범위)' })
   @ApiResponse({ status: 200, type: TripDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Put(':id')
   update(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdateTripDto) {
     return this.trips.update(u.id, BigInt(id), dto);
@@ -93,7 +99,8 @@ export class TripsController {
     description: '게시 전 참조 미디어(표지·기록·편집 캔버스) ready 검증, 실패 시 전부 무변경(트랜잭션 롤백)',
   })
   @ApiResponse({ status: 200, type: TripDto })
-  @ApiResponse({ status: 409, description: 'INVALID_STATUS_TRANSITION | PUBLISH_VALIDATION_FAILED(detail.issues)' })
+  @ApiResponse({ status: 409, description: 'INVALID_STATUS_TRANSITION | PUBLISH_VALIDATION_FAILED(detail.issues)', type: ErrorResponseDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Patch(':id/publish')
   publish(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: PublishTripDto) {
     return this.trips.publish(u.id, BigInt(id), dto);
@@ -101,6 +108,7 @@ export class TripsController {
 
   @ApiOperation({ summary: '여행 삭제(소프트 삭제 — 기록은 유지, 삭제 후 본인에게도 404)' })
   @ApiResponse({ status: 200, type: DeletedResponseDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Delete(':id')
   remove(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.trips.remove(u.id, BigInt(id));
@@ -112,6 +120,7 @@ export class TripsController {
   })
   @ApiResponse({ status: 201, type: AddTripItemResponseDto })
   @UseInterceptors(IdempotencyInterceptor)
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Post(':id/items')
   addItem(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: AddTripItemDto) {
     return this.trips.addItem(u.id, BigInt(id), dto);
@@ -119,6 +128,8 @@ export class TripsController {
 
   @ApiOperation({ summary: '기록 촬영 위치 수정(사용자 직접 확정 — 자동매칭 결과와 별개로 기록됨)' })
   @ApiResponse({ status: 200, type: TripItemDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
+  @ApiParam({ name: 'itemId', description: '여행 안의 기록(TripItem) id' })
   @Patch(':id/items/:itemId/location')
   confirmItemLocation(
     @CurrentUser() u: AuthUser,
@@ -131,6 +142,8 @@ export class TripsController {
 
   @ApiOperation({ summary: '여행 기록 삭제(위치정보 포함 삭제)' })
   @ApiResponse({ status: 200, type: DeletedResponseDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
+  @ApiParam({ name: 'itemId', description: '여행 안의 기록(TripItem) id' })
   @Delete(':id/items/:itemId')
   removeItem(
     @CurrentUser() u: AuthUser,
@@ -142,6 +155,7 @@ export class TripsController {
 
   @ApiOperation({ summary: '여행 표지 저장(표지 미디어 + 제목 폰트 + 스티커 레이아웃)' })
   @ApiResponse({ status: 200, type: TripDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Put(':id/cover')
   setCover(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: SetTripCoverDto) {
     return this.trips.setCover(u.id, BigInt(id), dto);
@@ -149,6 +163,8 @@ export class TripsController {
 
   @ApiOperation({ summary: '[레거시] 장소별 꾸미기 저장(원본 미디어와 분리 저장) — 신규 편집 캔버스는 :id/editor 참고' })
   @ApiResponse({ status: 200, type: TripItemDecorationDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
+  @ApiParam({ name: 'itemId', description: '여행 안의 기록(TripItem) id' })
   @Put(':id/items/:itemId/decoration')
   setItemDecoration(
     @CurrentUser() u: AuthUser,
@@ -161,6 +177,8 @@ export class TripsController {
 
   @ApiOperation({ summary: '[레거시] 장소별 꾸미기 조회(재진입 시 편집 상태 복원, 없으면 null) — 신규 편집 캔버스는 :id/editor 참고' })
   @ApiResponse({ status: 200, type: TripItemDecorationDto, description: '꾸민 적 없으면 null' })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
+  @ApiParam({ name: 'itemId', description: '여행 안의 기록(TripItem) id' })
   @Get(':id/items/:itemId/decoration')
   getItemDecoration(
     @CurrentUser() u: AuthUser,
@@ -171,7 +189,18 @@ export class TripsController {
   }
 
   @ApiOperation({ summary: '일자별 코스 조회(day 미지정 시 전체 일자, day_number별 그룹)' })
-  @ApiResponse({ status: 200, description: '{ [dayNumber]: TripDailyCourse[] }' })
+  @ApiResponse({
+    status: 200,
+    description:
+      'dayNumber 를 키로 하는 맵이다(배열 아님) — 예: { "1": [...], "2": [...] }. ' +
+      'day 를 지정하면 그 일자 키 하나만 담겨 온다. 코스가 없으면 빈 객체 {}.',
+    schema: {
+      type: 'object',
+      additionalProperties: { type: 'array', items: { $ref: getSchemaPath(TripDailyCourseItemDto) } },
+    },
+  })
+  @ApiExtraModels(TripDailyCourseItemDto)
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Get(':id/daily-course')
   getDailyCourse(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Query() query: GetDailyCourseQueryDto) {
     return this.trips.getDailyCourse(u.id, BigInt(id), query.day);
@@ -182,6 +211,7 @@ export class TripsController {
     description: 'editStatus는 Trip.status 매핑값(DRAFT|COMPLETED)이며 저장 필드가 아니라 요청 시점 계산값',
   })
   @ApiResponse({ status: 200, type: DiaryEditorStateListResponseDto })
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Get(':id/editor')
   getEditorState(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.editorState.list(u.id, BigInt(id));
@@ -192,9 +222,10 @@ export class TripsController {
     description: '오래된 revision으로 저장 시도·완료된 다이어리 저장 시도는 409 (detail.serverRevision 포함)',
   })
   @ApiResponse({ status: 200, type: AutosaveEditorStateResponseDto })
-  @ApiResponse({ status: 409, description: 'EDITOR_STATE_CONFLICT(오래된 revision) | DIARY_COMPLETED(완료된 다이어리)' })
+  @ApiResponse({ status: 409, description: 'EDITOR_STATE_CONFLICT(오래된 revision) | DIARY_COMPLETED(완료된 다이어리)', type: ErrorResponseDto })
   @HttpCode(HttpStatus.OK) // 자원 생성이 아니라 멱등 upsert 성격 — 201 대신 200(설계 계약 그대로)
   @UseInterceptors(IdempotencyInterceptor)
+  @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Post(':id/editor/autosave')
   autosaveEditorState(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: AutosaveEditorStateDto) {
     return this.editorState.autosave(u.id, BigInt(id), dto);

@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, ParseEnumPipe, Post, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ServiceDocumentType } from '@prisma/client';
 import { Throttle } from '@nestjs/throttler';
 import { AdminGuard } from '../../common/auth/admin.guard';
@@ -9,6 +9,7 @@ import { FEEDBACK_LIMIT, FEEDBACK_TTL_MS } from '../../common/throttling/throttl
 import { CreateFeedbackDto, PublishDocumentDto } from './dto/settings.dto';
 import { FeedbackResponseDto, ServiceDocumentDto, SettingsResponseDto } from './dto/settings-response.dto';
 import { SettingsService } from './settings.service';
+import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 
 // 실제 경로: /api/v1/settings ...
 @ApiTags('settings')
@@ -25,7 +26,8 @@ export class SettingsController {
 
   @ApiOperation({ summary: '문서 현재 활성 버전 단건 조회(비인증) — MP-BE-020' })
   @ApiResponse({ status: 200, type: ServiceDocumentDto })
-  @ApiResponse({ status: 404, description: '해당 유형의 활성 버전이 아직 게시되지 않음' })
+  @ApiResponse({ status: 404, description: '해당 유형의 활성 버전이 아직 게시되지 않음', type: ErrorResponseDto })
+  @ApiParam({ name: 'documentType', description: '문서 유형(terms, privacy 등) — 활성 버전 1건을 반환' })
   @Get('documents/:documentType')
   getDocument(@Param('documentType', new ParseEnumPipe(ServiceDocumentType)) documentType: ServiceDocumentType) {
     return this.settings.getActiveDocument(documentType);
@@ -42,7 +44,7 @@ export class SettingsController {
 
   @ApiOperation({ summary: '피드백 등록(서비스의견·기능요청·오류제보·기타) — MP-BE-019' })
   @ApiResponse({ status: 201, type: FeedbackResponseDto })
-  @ApiResponse({ status: 429, description: '분당 제출 한도 초과(RATE_LIMITED)' })
+  @ApiResponse({ status: 429, description: '분당 제출 한도 초과(RATE_LIMITED)', type: ErrorResponseDto })
   @ApiBearerAuth('access-token')
   @Throttle({ default: { limit: FEEDBACK_LIMIT, ttl: FEEDBACK_TTL_MS } })
   @UseGuards(JwtAuthGuard)

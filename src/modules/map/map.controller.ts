@@ -1,8 +1,9 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { DirectionsRequestDto, MapBboxQueryDto, MapDiaryQueryDto, MapPlaceDetailQueryDto, MapSearchQueryDto } from './dto/map.dto';
+import { DirectionsRequestDto, MapBboxQueryDto, MapDiaryQueryDto, MapPlaceDetailQueryDto, MapSearchQueryDto, NavigateRequestDto } from './dto/map.dto';
 import { DirectionsResponseDto, MapBboxResponseDto, MapDiaryListResponseDto, MapMarkersResponseDto, MapPlaceDetailResponseDto, MapSearchResponseDto, NavigateResponseDto } from './dto/map-response.dto';
 import { MAP_CATEGORIES, parseMapCategories } from './map-category.util';
 import { MapService } from './map.service';
@@ -26,8 +27,8 @@ export class MapController {
       '좌표를 body 로 받는 이유는 쿼리스트링에 현위치가 남지 않게 하기 위함(DATA-009-④).',
   })
   @ApiResponse({ status: 200, type: DirectionsResponseDto })
-  @ApiResponse({ status: 400, description: 'VALIDATION(좌표·수단 오류)' })
-  @ApiResponse({ status: 503, description: 'DIRECTIONS_UPSTREAM_FAILED(외부 길찾기 일시 장애 — 지도/상세 기능에는 영향 없음)' })
+  @ApiResponse({ status: 400, description: 'VALIDATION(좌표·수단 오류)', type: ErrorResponseDto })
+  @ApiResponse({ status: 503, description: 'DIRECTIONS_UPSTREAM_FAILED(외부 길찾기 일시 장애 — 지도/상세 기능에는 영향 없음)', type: ErrorResponseDto })
   @HttpCode(HttpStatus.OK)
   @Post('directions')
   directions(@CurrentUser() u: AuthUser, @Body() dto: DirectionsRequestDto) {
@@ -39,9 +40,13 @@ export class MapController {
     description:
       '자체 turn-by-turn 은 구현하지 않는다 — 카카오내비 앱 딥링크/웹 폴백 URL 만 만들어 넘긴다. ' +
       '안내 시작 전에 수단 지원 여부를 확인하고, 미지원이면 링크 없이 unsupported 상태를 반환한다. ' +
-      'NAVIGATION_START 는 best-effort 로 기록되며 적재 실패가 안내 연결을 막지 않는다.',
+      'NAVIGATION_START 는 best-effort 로 기록되며 적재 실패가 안내 연결을 막지 않는다. ' +
+      '⚠️ body 에 출발지(origin)를 보내지 말 것 — 내비 앱이 현위치를 알아서 출발지로 잡으므로 불필요하고, ' +
+      '딥링크에 출발지를 싣지 않는다는 결정(DATA-009-④와 같은 취지)과도 맞지 않는다. destination·mode 만 보낸다.',
   })
+  @ApiBody({ type: NavigateRequestDto })
   @ApiResponse({ status: 200, type: NavigateResponseDto })
+  @ApiResponse({ status: 400, description: 'VALIDATION(도착지 좌표·수단 오류)', type: ErrorResponseDto })
   @HttpCode(HttpStatus.OK)
   @Post('directions/navigate')
   navigate(@CurrentUser() u: AuthUser, @Body() dto: DirectionsRequestDto) {
@@ -54,7 +59,7 @@ export class MapController {
   })
   @ApiQuery({ name: 'category', required: false, description: `콤마구분 복수 선택. 미지정=전체(${MAP_CATEGORIES.join('/')})` })
   @ApiResponse({ status: 200, type: MapMarkersResponseDto })
-  @ApiResponse({ status: 400, description: 'CATEGORY_NOT_SUPPORTED(숙박) | VALIDATION(알 수 없는 코드)' })
+  @ApiResponse({ status: 400, description: 'CATEGORY_NOT_SUPPORTED(숙박) | VALIDATION(알 수 없는 코드)', type: ErrorResponseDto })
   @Get('saved-markers')
   savedMarkers(@CurrentUser() u: AuthUser, @Query('category') category?: string) {
     return this.map.savedMarkers(u.id, parseMapCategories(category));
@@ -68,7 +73,7 @@ export class MapController {
       'coverage=partial 이고, 운영상태 컬럼이 없어 activeFilter=false(ACTIVE 필터 미적용)다. 둘 다 Place master 전환 시 해소된다.',
   })
   @ApiResponse({ status: 200, type: MapBboxResponseDto })
-  @ApiResponse({ status: 400, description: 'VALIDATION(sw>=ne) | BBOX_TOO_LARGE(영역 과대) | CATEGORY_NOT_SUPPORTED' })
+  @ApiResponse({ status: 400, description: 'VALIDATION(sw>=ne) | BBOX_TOO_LARGE(영역 과대) | CATEGORY_NOT_SUPPORTED', type: ErrorResponseDto })
   @Get('places')
   placesInBbox(@CurrentUser() u: AuthUser, @Query() query: MapBboxQueryDto) {
     return this.map.placesInBbox(
@@ -84,6 +89,7 @@ export class MapController {
     description: '기존 /places/search(TourAPI) 재사용 + 지도 공통형식 변환. 숙박·무좌표·미선택 카테고리는 제외되어 요청 rows 보다 적을 수 있음',
   })
   @ApiResponse({ status: 200, type: MapSearchResponseDto })
+  @ApiResponse({ status: 400, description: 'VALIDATION(q 누락·100자 초과) | CATEGORY_NOT_SUPPORTED(숙박) | VALIDATION(알 수 없는 코드)', type: ErrorResponseDto })
   @Get('search')
   search(@CurrentUser() u: AuthUser, @Query() query: MapSearchQueryDto) {
     return this.map.search(u.id, query.q, parseMapCategories(query.category), query.rows ?? '15');
@@ -97,6 +103,8 @@ export class MapController {
       '⚠️ 응답의 signals 를 확인할 것 — save·view 신호는 아직 집계되지 않아 점수가 실질 좋아요순으로 축약된다.',
   })
   @ApiResponse({ status: 200, type: MapDiaryListResponseDto })
+  @ApiResponse({ status: 400, description: 'VALIDATION(page<1 · pageSize 범위 1~50 위반)', type: ErrorResponseDto })
+  @ApiParam({ name: 'placeId', description: 'TourAPI contentId 또는 kakao_ 접두 id' })
   @Get('places/:placeId/diaries')
   relatedDiaries(@CurrentUser() u: AuthUser, @Param('placeId') placeId: string, @Query() query: MapDiaryQueryDto) {
     return this.map.relatedDiaries(u.id, placeId, query.page ?? 1, query.pageSize ?? 20);
@@ -107,7 +115,8 @@ export class MapController {
     description: '기존 /places/{id} + 찜여부·공개완료 다이어리수·(현위치 주면)직선거리. 길찾기용 placeId/좌표 포함',
   })
   @ApiResponse({ status: 200, type: MapPlaceDetailResponseDto })
-  @ApiResponse({ status: 400, description: 'lat·lng 중 하나만 보낸 경우' })
+  @ApiResponse({ status: 400, description: 'VALIDATION(lat·lng 중 하나만 보낸 경우 — 거리 계산 불가를 조용히 넘기지 않는다)', type: ErrorResponseDto })
+  @ApiParam({ name: 'placeId', description: 'TourAPI contentId 또는 kakao_ 접두 id' })
   @Get('places/:placeId')
   placeDetail(@CurrentUser() u: AuthUser, @Param('placeId') placeId: string, @Query() query: MapPlaceDetailQueryDto) {
     const from = query.lat != null && query.lng != null ? { lat: query.lat, lng: query.lng } : undefined;

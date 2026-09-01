@@ -1,3 +1,4 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { MediaKind, TripStatus, Visibility } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
@@ -72,6 +73,7 @@ export class SetItemDecorationDto {
 
 // TR-BE-012 흡수(P5) — 일자별 코스 조회 쿼리
 export class GetDailyCourseQueryDto {
+  @ApiPropertyOptional({ description: '특정 일자만 조회(1부터). 미지정 시 전체 일자를 dayNumber 키로 묶어 반환' })
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() day?: number;
 }
 
@@ -115,17 +117,24 @@ export class AutosaveEditorStateDto {
 
 // TR-BE-013 흡수(P6) — 공개 여행 목록 조회 쿼리(비인증)
 export class ListPublicTripsQueryDto {
+  @ApiPropertyOptional({ description: 'canonical Region id 로 필터' })
   @IsOptional() @IsString() @MaxLength(64) regionId?: string;
+  @ApiPropertyOptional({ description: '가져올 개수. ⚠️ 이 API 만 offset 기반이다(page/pageSize 아님)' })
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() limit?: number;
+  @ApiPropertyOptional({ description: '건너뛸 개수(0부터)' })
   @IsOptional() @Type(() => Number) @IsInt() offset?: number;
 }
 
 // MP-BE-003 흡수(P2) — 내 다이어리 목록 조회 쿼리. editStatus는 P1과 동일 매핑(DRAFT=recording|editing,
 // COMPLETED=completed, 신규 필드 아님). sort 기본값은 서비스에서 'updated'로 처리.
 export class ListTripsQueryDto {
+  @ApiPropertyOptional({ description: 'DRAFT(recording·editing) | COMPLETED — Trip.status 매핑값' })
   @IsOptional() @IsIn(['DRAFT', 'COMPLETED']) editStatus?: 'DRAFT' | 'COMPLETED';
+  @ApiPropertyOptional({ description: 'updated(최근수정순, 기본) | created(생성순)' })
   @IsOptional() @IsIn(['updated', 'created']) sort?: 'updated' | 'created';
+  @ApiPropertyOptional({ description: '1부터 시작하는 페이지 번호' })
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() page?: number;
+  @ApiPropertyOptional({ description: '페이지당 개수' })
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() pageSize?: number;
 }
 

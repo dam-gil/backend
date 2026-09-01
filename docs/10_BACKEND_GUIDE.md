@@ -549,6 +549,27 @@ Master가 원래 이 용도지만 2026-08-30 기준 **운영에 0건**이고 데
 
 ---
 
+### 6-4. Swagger 스펙을 뽑을 때 — 반드시 빌드 산출물에서
+
+`nest-cli.json` 에 `@nestjs/swagger` CLI 플러그인이 켜져 있다(`introspectComments:true`).
+이 플러그인은 **빌드타임 TS 트랜스포머**라, `ts-node` 로 소스를 직접 로드해 `SwaggerModule.createDocument()`
+를 호출하면 플러그인이 돌지 않아 **`@Query() dto: XxxDto` 로 받는 쿼리 파라미터가 스펙에서 통째로
+사라진다.** 실제로 이걸 모르고 "지도 검색·bbox 에 파라미터 문서화가 없다"는 오진을 낸 적이 있다
+(2026-08-30). 응답 DTO 는 `@ApiProperty` 를 손으로 달아둬서 멀쩡히 나오기 때문에 더 헷갈린다.
+
+→ 스펙 실측은 `npm run swagger:dump` (내부적으로 `npm run build` 후 `dist` 를 로드) 로만 한다.
+`scripts/dump-swagger.ts` 는 dist 가 없으면 아예 실패하도록 막아 뒀다.
+
+**유니온 타입은 플러그인이 추론 못 한다.** `category?: string | string[]` 같은 필드는 플러그인이
+`$ref: '#/components/schemas/Object'` 라는 무의미한 스키마를 만든다 — 이런 필드는 `@ApiPropertyOptional({ type: String, ... })`
+로 문서용 타입을 직접 박아야 한다(`MapCategoryQueryDto` 참고).
+
+**문서 body 와 런타임 검증 DTO 가 달라도 된다.** `POST /map/directions/navigate` 는 런타임 검증은
+`DirectionsRequestDto`(directions 와 공유)를 쓰지만, 핸들러가 `origin` 을 읽지 않고 런타임도 강제하지
+않는다. 문서상 `origin` 이 required 로 보이면 프론트가 **쓰지도 않는 현위치 좌표를 보내도록 유도**해
+"내비 딥링크에 출발지를 싣지 않는다"는 결정과 충돌하므로, `@ApiBody({ type: NavigateRequestDto })`
+로 문서 스키마만 `{destination, mode}` 로 갈아끼웠다. 로직·검증은 무변경.
+
 ## 7. 참조 문서
 
 | 문서 | 내용 |

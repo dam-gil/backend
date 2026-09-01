@@ -36,6 +36,7 @@ export class SearchQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @ApiPropertyOptional({ description: '1부터 시작하는 페이지 번호', default: 1, minimum: 1 })
   page?: number;
 
   @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 50 })
@@ -44,6 +45,7 @@ export class SearchQueryDto {
   @IsInt()
   @Min(1)
   @Max(50)
+  @ApiPropertyOptional({ description: '페이지당 개수', default: 20, minimum: 1, maximum: 50 })
   pageSize?: number;
 }
 

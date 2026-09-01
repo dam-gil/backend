@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, NotFoundException, Param, ParseIntPipe, Post, ServiceUnavailableException, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
@@ -12,6 +12,7 @@ import { COURSE_QUEUE } from './course-queue.constants';
 import { computeCourseDedupKey } from './course-dedup';
 import { CourseJobData } from './course-generation.processor';
 import { CourseDetailDto, CourseListItemDto, JobEnqueuedResponseDto, JobStatusResponseDto, LogCourseEventResponseDto } from './dto/course-response.dto';
+import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 
 const IN_FLIGHT_STATES = new Set(['waiting', 'active', 'delayed', 'waiting-children', 'prioritized']);
 const QUEUE_TIMEOUT_MS = 5000; // AI-SRV-012 외부 API 타임아웃(5s)과 동일 관례
@@ -45,8 +46,8 @@ export class CoursesController {
     description: '같은 사용자가 같은 조건으로 이미 진행 중인 요청이 있으면 새로 만들지 않고 그 jobId 를 그대로 반환함(dedup).',
   })
   @ApiResponse({ status: 202, type: JobEnqueuedResponseDto })
-  @ApiResponse({ status: 400, description: '입력 검증 실패(area 가 존재하지 않는 TourAPI areaCode 등)' })
-  @ApiResponse({ status: 503, description: '작업 큐(Redis) 연결 불가(QUEUE_UNAVAILABLE)' })
+  @ApiResponse({ status: 400, description: '입력 검증 실패(area 가 존재하지 않는 TourAPI areaCode 등)', type: ErrorResponseDto })
+  @ApiResponse({ status: 503, description: '작업 큐(Redis) 연결 불가(QUEUE_UNAVAILABLE)', type: ErrorResponseDto })
   // AI-SRV-013 — 코스 생성은 TourAPI+카카오 여러 콜을 유발하는 비용 유발 엔드포인트라 일반보다 빡빡하게.
   // (큐 도입 후에도 유지 — enqueue 자체는 가볍지만, 결국 워커가 그만큼 외부 API 를 호출하게 됨.)
   @Throttle({
@@ -89,7 +90,8 @@ export class CoursesController {
 
   @ApiOperation({ summary: '코스 생성 작업 상태 조회(대기/실행중/완료/실패) — 완료 시 result, 실패 시 error 포함' })
   @ApiResponse({ status: 200, type: JobStatusResponseDto })
-  @ApiResponse({ status: 404, description: '없는 작업이거나 다른 사용자의 작업(NOT_FOUND)' })
+  @ApiResponse({ status: 404, description: '없는 작업이거나 다른 사용자의 작업(NOT_FOUND)', type: ErrorResponseDto })
+  @ApiParam({ name: 'jobId', description: '코스 생성 작업 id(POST /courses 응답의 jobId)' })
   @Get('jobs/:jobId')
   async jobStatus(@CurrentUser() u: AuthUser, @Param('jobId') jobId: string) {
     let job;
@@ -116,7 +118,8 @@ export class CoursesController {
 
   @ApiOperation({ summary: '코스 상세(장소 목록 포함)' })
   @ApiResponse({ status: 200, type: CourseDetailDto })
-  @ApiResponse({ status: 404, description: '없는 코스이거나 다른 사용자의 코스' })
+  @ApiResponse({ status: 404, description: '없는 코스이거나 다른 사용자의 코스', type: ErrorResponseDto })
+  @ApiParam({ name: 'id', description: '생성된 코스 id' })
   @Get(':id')
   get(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
     return this.courses.get(u.id, BigInt(id));
@@ -124,6 +127,7 @@ export class CoursesController {
 
   @ApiOperation({ summary: '코스 이벤트 로깅(shown/saved/edited/place_removed) — 추천 개선용 행동 데이터' })
   @ApiResponse({ status: 201, type: LogCourseEventResponseDto })
+  @ApiParam({ name: 'id', description: '이벤트를 남길 코스 id' })
   @Post(':id/events')
   logEvent(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: CreateCourseEventDto) {
     return this.courses.logEvent(u.id, BigInt(id), dto);
