@@ -101,9 +101,30 @@ export class MapService {
    * 로그 적재가 실패해도 안내 연결 자체는 성공해야 한다(§2-6).
    */
   async navigate(userId: bigint, destination: LatLng & { placeId?: string }, mode: TravelMode) {
-    const params = buildNavigateParams(destination, undefined, mode, this.directions.isSupported(mode));
-    void this.logRouteBehavior(userId, 'NAVIGATION_START', destination.placeId, { mode, supported: params.supported });
+    // MAP-BE-013 — 딥링크의 목적지 라벨. 예전에는 항상 undefined 를 넘겨서 안내 화면에 실제 장소명
+    // 대신 fallback("목적지")만 떴다. placeId 가 오면(선택 필드다) 캐시에서 이름을 채운다.
+    // 조회는 행동로그 축 보강과 **같은 한 번**으로 끝낸다 — 결과를 아래로 넘겨 중복 쿼리를 만들지 않는다.
+    const place = await this.lookupRoutePlace(destination.placeId);
+    const params = buildNavigateParams(destination, place?.title ?? undefined, mode, this.directions.isSupported(mode));
+    void this.logRouteBehavior(userId, 'NAVIGATION_START', destination.placeId, { mode, supported: params.supported }, place);
     return params;
+  }
+
+  /**
+   * placeId 로 캐시 장소 1건 조회 — 딥링크 라벨(title)과 행동로그 축(category/region)을 한 번에 얻는다.
+   * placeId 가 없거나 조회가 실패하면 null 을 돌려 호출부가 각자 graceful 하게 처리한다
+   * (안내 연결이 이름 조회 때문에 실패하면 안 된다 — §2-6 best-effort).
+   */
+  private async lookupRoutePlace(placeId: string | undefined) {
+    if (!placeId) return null;
+    try {
+      return await this.prisma.placeCache.findUnique({
+        where: { contentId: placeId },
+        select: { title: true, source: true, contentTypeId: true, placeType: true, regionId: true },
+      });
+    } catch {
+      return null; // 캐시 조회 실패는 무시 — 좌표 이동은 그대로 되고 라벨만 fallback 이 된다
+    }
   }
 
   /**
@@ -115,22 +136,15 @@ export class MapService {
     action: 'ROUTE_REQUEST' | 'NAVIGATION_START',
     placeId: string | undefined,
     meta: Record<string, unknown>,
+    /** 호출부가 이미 조회했으면 그대로 쓴다(navigate 는 딥링크 라벨용으로 먼저 조회한다) — 같은 행을 두 번 읽지 않으려고. */
+    prefetched?: Awaited<ReturnType<MapService['lookupRoutePlace']>>,
   ) {
     let categoryCode: string | null = null;
     let regionId: number | null = null;
-    if (placeId) {
-      try {
-        const cached = await this.prisma.placeCache.findUnique({
-          where: { contentId: placeId },
-          select: { source: true, contentTypeId: true, placeType: true, regionId: true },
-        });
-        if (cached) {
-          categoryCode = categoryOfCachedPlace(cached);
-          regionId = cached.regionId;
-        }
-      } catch {
-        /* 축 보강 실패는 무시 — 아래에서 액션은 그대로 기록 */
-      }
+    const cached = prefetched !== undefined ? prefetched : await this.lookupRoutePlace(placeId);
+    if (cached) {
+      categoryCode = categoryOfCachedPlace(cached);
+      regionId = cached.regionId;
     }
     await this.behavior.log({ userId, action, contentId: placeId ?? null, categoryCode, regionId, meta });
   }

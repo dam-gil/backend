@@ -612,6 +612,50 @@ async function main() {
       !String(nav.json?.deepLink).includes(String(SEOUL.lat)) && !String(nav.json?.webUrl).includes(String(SEOUL.lat)),
       `deepLink=${nav.json?.deepLink}`,
     );
+    // MAP-BE-013 — 딥링크 목적지 라벨. 예전에는 이름을 아예 안 넘겨서 안내 화면에 항상
+    // fallback("목적지")이 떴다. placeId 가 오면 캐시의 실제 장소명이 들어가야 한다.
+    check(
+      'MAP-BE-013 딥링크·웹URL 에 실제 장소명이 들어감(fallback "목적지" 아님)',
+      String(nav.json?.deepLink).includes(encodeURIComponent('검증 관광지')) &&
+        String(nav.json?.webUrl).includes(encodeURIComponent('검증 관광지')) &&
+        !String(nav.json?.deepLink).includes(encodeURIComponent('목적지')),
+      `deepLink=${nav.json?.deepLink}`,
+    );
+    check(
+      'MAP-BE-013 장소명이 URL 인코딩됨(공백·한글이 raw 로 안 들어감)',
+      !String(nav.json?.deepLink).includes('검증 관광지') && !String(nav.json?.webUrl).includes('검증 관광지'),
+      `deepLink=${nav.json?.deepLink}`,
+    );
+    await sleep(450);
+
+    // placeId 없이(좌표만) 보내는 건 정상 경로다 — 이름을 못 찾아도 200 이어야 하고 fallback 라벨이 붙는다.
+    const navNoPlace = await hit('/api/v1/map/directions/navigate', {
+      method: 'POST',
+      token,
+      body: { origin: SEOUL, destination: NAMSAN, mode: 'CAR' },
+    });
+    check(
+      'MAP-BE-013 placeId 없으면 fallback 라벨 + 200(실패 아님)',
+      navNoPlace.status === 200 &&
+        navNoPlace.json?.supported === true &&
+        String(navNoPlace.json?.deepLink).includes(encodeURIComponent('목적지')),
+      `status=${navNoPlace.status} deepLink=${navNoPlace.json?.deepLink}`,
+    );
+    await sleep(450);
+
+    // 캐시에 없는 placeId → 조회는 성공하지만 결과가 없다. 안내가 실패하면 안 된다(best-effort).
+    const navUnknownPlace = await hit('/api/v1/map/directions/navigate', {
+      method: 'POST',
+      token,
+      body: { origin: SEOUL, destination: { ...NAMSAN, placeId: 'map-verify-does-not-exist' }, mode: 'CAR' },
+    });
+    check(
+      'MAP-BE-013 캐시에 없는 placeId 여도 fallback 라벨 + 200',
+      navUnknownPlace.status === 200 && String(navUnknownPlace.json?.deepLink).includes(encodeURIComponent('목적지')),
+      `status=${navUnknownPlace.status} deepLink=${navUnknownPlace.json?.deepLink}`,
+    );
+    await sleep(450);
+
     const navUnsupported = await hit('/api/v1/map/directions/navigate', { method: 'POST', token, body: { origin: SEOUL, destination: NAMSAN, mode: 'WALK' } });
     check(
       'MAP-BE-013 미지원 수단은 링크 없이 unsupported',
