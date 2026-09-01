@@ -436,8 +436,8 @@ async function main() {
     await sleep(450);
 
     const publicList = await hit('/api/v1/public/trips'); // 비인증
-    check('공개 목록에 공개 여행 포함', publicList.json?.some((t: any) => t.id === publicTripId), `ids=${publicList.json?.map((t: any) => t.id)}`);
-    check('공개 목록에 비공개 여행은 없음', !publicList.json?.some((t: any) => t.id === privateTrip.json.id), `privateId=${privateTrip.json.id} listIds=${publicList.json?.map((t: any) => t.id)}`);
+    check('공개 목록에 공개 여행 포함', publicList.json?.items?.some((t: any) => t.id === publicTripId), `ids=${publicList.json?.items?.map((t: any) => t.id)}`);
+    check('공개 목록에 비공개 여행은 없음', !publicList.json?.items?.some((t: any) => t.id === privateTrip.json.id), `privateId=${privateTrip.json.id} listIds=${publicList.json?.items?.map((t: any) => t.id)}`);
     await sleep(450);
 
     const deletedPublicTrip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'P6 삭제될 공개 여행', visibility: 'public' } });
@@ -447,7 +447,7 @@ async function main() {
     const publicViewOfDeleted = await hit(`/api/v1/public/trips/${deletedPublicTrip.json.id}`);
     check('소프트삭제된 공개 여행은 공개 상세에서 404', publicViewOfDeleted.status === 404, `status=${publicViewOfDeleted.status}`);
     const publicListAfterDelete = await hit('/api/v1/public/trips');
-    check('삭제된 여행은 공개 목록에서도 제외', !publicListAfterDelete.json?.some((t: any) => t.id === deletedPublicTrip.json.id), `deletedId=${deletedPublicTrip.json.id}`);
+    check('삭제된 여행은 공개 목록에서도 제외', !publicListAfterDelete.json?.items?.some((t: any) => t.id === deletedPublicTrip.json.id), `deletedId=${deletedPublicTrip.json.id}`);
     await sleep(2100);
 
     // 공개 엔드포인트도 전역 AppThrottlerGuard(비인증 → IP 기준)로 자동 적용되는지 실측(남용 방지)

@@ -1,7 +1,7 @@
 import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ListPublicTripsQueryDto } from './dto/trip.dto';
-import { PublicTripDetailDto, PublicTripDto } from './dto/trip-response.dto';
+import { PublicTripDetailDto, PublicTripListResponseDto } from './dto/trip-response.dto';
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 import { TripsService } from './trips.service';
 
@@ -17,7 +17,7 @@ export class PublicTripsController {
   constructor(private readonly trips: TripsService) {}
 
   @ApiOperation({ summary: '공개 여행 목록(비인증, visibility=public + 삭제 안 된 것만)' })
-  @ApiResponse({ status: 200, type: [PublicTripDto], description: '⚠️ 응답이 배열 그대로다(total·hasNext 같은 래퍼가 없음) — limit/offset 으로 페이징한다' })
+  @ApiResponse({ status: 200, type: PublicTripListResponseDto, description: 'page/pageSize 페이지네이션. total 은 count 비용 때문에 내려주지 않는다 — hasNext 로 다음 페이지 유무를 판단할 것' })
   @Get()
   list(@Query() query: ListPublicTripsQueryDto) {
     return this.trips.listPublic(query);

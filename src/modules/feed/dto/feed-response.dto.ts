@@ -25,8 +25,8 @@ export class FeedResponseDto {
   page!: number;
 
   @ApiProperty({ example: 20 })
-  limit!: number;
+  pageSize!: number;
 
   @ApiProperty({ description: '다음 페이지 존재 여부' })
-  hasMore!: boolean;
+  hasNext!: boolean;
 }

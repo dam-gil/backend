@@ -38,7 +38,7 @@ export class SocialController {
   @ApiParam({ name: 'id', description: '여행 id' })
   @Get('trips/:id/comments')
   listComments(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Query() q: ListCommentsDto) {
-    return this.social.listComments(u.id, BigInt(id), q.page ?? 1, q.limit ?? 30);
+    return this.social.listComments(u.id, BigInt(id), q.page, q.pageSize);
   }
 
   @ApiOperation({ summary: '댓글 삭제(작성자 본인만, soft delete)' })

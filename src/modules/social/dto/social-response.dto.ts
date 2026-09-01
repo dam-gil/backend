@@ -26,10 +26,10 @@ export class CommentsListResponseDto {
   page!: number;
 
   @ApiProperty({ example: 30 })
-  limit!: number;
+  pageSize!: number;
 
   @ApiProperty()
-  hasMore!: boolean;
+  hasNext!: boolean;
 }
 
 export class SavePlaceResponseDto {

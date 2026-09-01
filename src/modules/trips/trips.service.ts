@@ -20,6 +20,7 @@ import { haversineKm } from '../recommend/course-router';
 import { PRIVATE_MEDIA_CACHE_CONTROL, PUBLIC_MEDIA_CACHE_CONTROL, PUBLIC_S3_PRESIGN_TTL_SECONDS, S3_PRESIGN_TTL_SECONDS } from '../media/media.constants';
 import { SIDO_SEED } from '../regions/region-seed-data';
 import { PUBLIC_TRIP_ITEM_SELECT, PUBLIC_TRIP_SELECT, toPublicTrip } from './public-trip.serialization';
+import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateLookahead, paginateWithTotal, sliceLookahead, toSkip } from '../../common/pagination/paginate';
 
 // MP-BE-003 흡수(P2) — Trip.areaCode(TourAPI 시도 코드) → 시도명. TripRegion/Region(canonical, AI-DATA-001
 // 장소·코스추천 태깅용)과는 다른 목적이라 재사용 안 함(대부분 미시딩 상태이기도 함).
@@ -205,7 +206,7 @@ export class TripsService {
     const orderBy: Prisma.TripOrderByWithRelationInput = query.sort === 'created' ? { createdAt: 'desc' } : { updatedAt: 'desc' };
 
     const [trips, total] = await Promise.all([
-      this.prisma.trip.findMany({ where, orderBy, skip: (page - 1) * pageSize, take: pageSize }),
+      this.prisma.trip.findMany({ where, orderBy, skip: toSkip(page, pageSize), take: pageSize }),
       this.prisma.trip.count({ where }),
     ]);
 
@@ -228,7 +229,7 @@ export class TripsService {
       editStatus: t.status === 'completed' ? 'COMPLETED' : 'DRAFT',
     }));
 
-    return { items, total, hasNext: page * pageSize < total };
+    return paginateWithTotal(items, page, pageSize, total);
   }
 
   /**
@@ -490,8 +491,8 @@ export class TripsService {
    * 표지가 있으면 그 미디어도 공개 범위(=이미 필터 통과한 여행) 내에서만 presign.
    */
   async listPublic(query: ListPublicTripsQueryDto) {
-    const limit = query.limit ?? 20;
-    const offset = query.offset ?? 0;
+    const page = query.page ?? DEFAULT_PAGE;
+    const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const trips = await this.prisma.trip.findMany({
       where: {
         visibility: 'public',
@@ -502,11 +503,14 @@ export class TripsService {
       // 응답 매핑에서 거르는 것보다 한 단계 앞이라, Trip 에 컬럼이 추가돼도 쿼리가 아예 안 집어온다.
       select: PUBLIC_TRIP_SELECT,
       orderBy: { createdAt: 'desc' },
-      take: limit,
-      skip: offset,
+      // ⚠️ 예전엔 offset(0-base)을 그대로 받았다. 이제 page(1-base)를 받아 toSkip 한 곳에서만
+      // 변환한다 — off-by-one 이 여기저기 흩어지지 않게.
+      skip: toSkip(page, pageSize),
+      take: pageSize + 1, // 한 건 더 읽어 hasNext 판정(비인증 공개 목록이라 count 비용을 안 쓴다)
     });
+    const { rows: pageTrips, hasNext } = sliceLookahead(trips, pageSize);
 
-    const coverMediaIds = trips.map((t) => t.coverMediaId).filter((id): id is bigint => id != null);
+    const coverMediaIds = pageTrips.map((t) => t.coverMediaId).filter((id): id is bigint => id != null);
     const coverMedia = coverMediaIds.length
       ? await this.prisma.media.findMany({ where: { id: { in: coverMediaIds }, status: 'ready' }, select: { id: true, storageKey: true } })
       : [];
@@ -519,19 +523,20 @@ export class TripsService {
     );
 
     // §3-2 스칼라 FK 정책이라 user 관계 조인이 없다 — id 를 모아 한 번에 조회한다(N+1 방지).
-    const authorIds = [...new Set(trips.map((t) => t.userId))];
+    const authorIds = [...new Set(pageTrips.map((t) => t.userId))];
     const authors = authorIds.length
       ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, nickname: true } })
       : [];
     const nicknameById = new Map(authors.map((a) => [a.id.toString(), a.nickname]));
 
-    return trips.map((t) =>
+    const items = pageTrips.map((t) =>
       toPublicTrip(
         t,
         t.coverMediaId != null ? (coverUrlById.get(t.coverMediaId.toString()) ?? null) : null,
         nicknameById.get(t.userId.toString()) ?? null,
       ),
     );
+    return paginateLookahead(items, page, pageSize, hasNext);
   }
 
   /**

@@ -30,8 +30,10 @@ export class TripListItemDto extends TripDto {
 
 export class TripListResponseDto {
   @ApiProperty({ type: [TripListItemDto] }) items!: TripListItemDto[];
-  @ApiProperty() total!: number;
-  @ApiProperty() hasNext!: boolean;
+  @ApiProperty({ example: 1, description: '1부터 시작하는 현재 페이지' }) page!: number;
+  @ApiProperty({ example: 20, description: '요청한 페이지당 개수' }) pageSize!: number;
+  @ApiProperty({ description: '다음 페이지 존재 여부' }) hasNext!: boolean;
+  @ApiProperty({ description: '전체 개수 — 내 다이어리는 개수 표시에 쓰므로 항상 내려준다' }) total!: number;
 }
 
 export class TripItemDto {
@@ -158,6 +160,18 @@ export class PublicTripItemDto {
   @ApiProperty({ nullable: true, description: '원본 미디어 presigned URL(공개 TTL). 없으면 null' })
   mediaUrl!: string | null;
   @ApiProperty({ nullable: true, description: '썸네일 presigned URL. 없으면 null' }) thumbUrl!: string | null;
+}
+
+/**
+ * 공개 여행 **목록** 응답 — 표준 페이지네이션 래퍼.
+ * ⚠️ total 이 없다: 비인증 공개 목록이라 매 요청 count() 를 도는 비용을 피하려고
+ * `take: pageSize + 1` 로 hasNext 만 판정한다(공통 유틸 paginateLookahead).
+ */
+export class PublicTripListResponseDto {
+  @ApiProperty({ type: [PublicTripDto] }) items!: PublicTripDto[];
+  @ApiProperty({ example: 1, description: '1부터 시작하는 현재 페이지' }) page!: number;
+  @ApiProperty({ example: 20, description: '요청한 페이지당 개수(최대 50)' }) pageSize!: number;
+  @ApiProperty({ description: '다음 페이지 존재 여부' }) hasNext!: boolean;
 }
 
 /** 공개 여행 상세 — 목록 필드 + 타임라인 항목·지역. 응답은 배열이 아니라 단일 객체다. */
