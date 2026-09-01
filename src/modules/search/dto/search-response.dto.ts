@@ -170,3 +170,23 @@ export class DiarySearchResponseDto extends SearchResponseDto {
   @ApiProperty({ type: [DiarySearchItemDto] })
   items!: DiarySearchItemDto[];
 }
+
+export class UnifiedSearchResponseDto {
+  @ApiProperty({ description: '검색어(공백 trim 후)' })
+  query!: string;
+
+  @ApiProperty({ enum: ['region', 'user'], description: '자동 분류된 검색 모드' })
+  mode!: 'region' | 'user';
+
+  @ApiPropertyOptional({ type: [Object], description: '지역 검색 결과(한글 쿼리일 때만)' })
+  regions?: Record<string, unknown>[];
+
+  @ApiPropertyOptional({ type: [Object], description: '축제/행사 검색 결과(한글 쿼리일 때만)' })
+  festivals?: Record<string, unknown>[];
+
+  @ApiPropertyOptional({ type: [Object], description: '공개 다이어리 결과(한글 쿼리일 때만, listPublic() 그대로)' })
+  diaries?: Record<string, unknown>[];
+
+  @ApiPropertyOptional({ type: [Object], description: '사용자 검색 결과(영문/숫자 쿼리일 때만)' })
+  users?: Record<string, unknown>[];
+}

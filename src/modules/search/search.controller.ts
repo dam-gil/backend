@@ -3,12 +3,14 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import {
   FestivalSearchQueryDto,
   SearchQueryDto,
+  UnifiedSearchQueryDto,
 } from './dto/search-query.dto';
 import {
   DiarySearchResponseDto,
   FestivalSearchResponseDto,
   RegionFilterResponseDto,
   RegionSearchResponseDto,
+  UnifiedSearchResponseDto,
   UserSearchResponseDto,
 } from './dto/search-response.dto';
 import { SearchService } from './search.service';
@@ -44,6 +46,13 @@ export class SearchController {
   @ApiResponse({ status: 200, type: UserSearchResponseDto })
   searchUsers(@Query() query: SearchQueryDto) {
     return this.search.searchUsers(query);
+  }
+
+  @Get('unified')
+  @ApiOperation({ summary: '통합검색 스마트 라우팅 — 한글은 지역 분기, 영문/숫자는 사용자 분기' })
+  @ApiResponse({ status: 200, type: UnifiedSearchResponseDto })
+  searchUnified(@Query() query: UnifiedSearchQueryDto) {
+    return this.search.searchUnified(query);
   }
 
   @Get('diaries')
