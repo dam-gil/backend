@@ -19,6 +19,7 @@ import {
 import { haversineKm } from '../recommend/course-router';
 import { PRIVATE_MEDIA_CACHE_CONTROL, PUBLIC_MEDIA_CACHE_CONTROL, PUBLIC_S3_PRESIGN_TTL_SECONDS, S3_PRESIGN_TTL_SECONDS } from '../media/media.constants';
 import { SIDO_SEED } from '../regions/region-seed-data';
+import { PUBLIC_TRIP_ITEM_SELECT, PUBLIC_TRIP_SELECT, toPublicTrip } from './public-trip.serialization';
 
 // MP-BE-003 흡수(P2) — Trip.areaCode(TourAPI 시도 코드) → 시도명. TripRegion/Region(canonical, AI-DATA-001
 // 장소·코스추천 태깅용)과는 다른 목적이라 재사용 안 함(대부분 미시딩 상태이기도 함).
@@ -497,6 +498,9 @@ export class TripsService {
         isDeleted: false,
         ...(query.regionId ? { regions: { some: { regionId: query.regionId } } } : {}),
       },
+      // 비인증 공개 응답이라 Prisma 단계에서 화이트리스트로 자른다(PUBLIC_TRIP_SELECT).
+      // 응답 매핑에서 거르는 것보다 한 단계 앞이라, Trip 에 컬럼이 추가돼도 쿼리가 아예 안 집어온다.
+      select: PUBLIC_TRIP_SELECT,
       orderBy: { createdAt: 'desc' },
       take: limit,
       skip: offset,
@@ -514,7 +518,20 @@ export class TripsService {
       ),
     );
 
-    return trips.map((t) => ({ ...t, coverUrl: t.coverMediaId != null ? (coverUrlById.get(t.coverMediaId.toString()) ?? null) : null }));
+    // §3-2 스칼라 FK 정책이라 user 관계 조인이 없다 — id 를 모아 한 번에 조회한다(N+1 방지).
+    const authorIds = [...new Set(trips.map((t) => t.userId))];
+    const authors = authorIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, nickname: true } })
+      : [];
+    const nicknameById = new Map(authors.map((a) => [a.id.toString(), a.nickname]));
+
+    return trips.map((t) =>
+      toPublicTrip(
+        t,
+        t.coverMediaId != null ? (coverUrlById.get(t.coverMediaId.toString()) ?? null) : null,
+        nicknameById.get(t.userId.toString()) ?? null,
+      ),
+    );
   }
 
   /**
@@ -523,11 +540,18 @@ export class TripsService {
    * 완전히 차단됨(이후 어떤 쿼리도 안 나감 — 미디어 presign 자체가 발생하지 않음).
    */
   async getPublic(tripId: bigint) {
-    const trip = await this.prisma.trip.findFirst({ where: { id: tripId, visibility: 'public', isDeleted: false } });
+    const trip = await this.prisma.trip.findFirst({
+      where: { id: tripId, visibility: 'public', isDeleted: false },
+      select: PUBLIC_TRIP_SELECT, // 목록과 같은 화이트리스트 — 두 라우트가 갈리지 않게 한 곳에서만 정의
+    });
     if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '공개된 여행을 찾을 수 없음' });
 
     const [items, regions] = await Promise.all([
-      this.prisma.tripItem.findMany({ where: { tripId, isExcluded: false }, orderBy: [{ capturedAt: 'asc' }, { order: 'asc' }] }),
+      this.prisma.tripItem.findMany({
+        where: { tripId, isExcluded: false },
+        select: PUBLIC_TRIP_ITEM_SELECT, // clientKey(클라이언트 멱등키)·isExcluded 등 내부 필드 제외
+        orderBy: [{ capturedAt: 'asc' }, { order: 'asc' }],
+      }),
       this.prisma.tripRegion.findMany({ where: { tripId }, select: { regionId: true } }),
     ]);
 
@@ -545,6 +569,7 @@ export class TripsService {
         const m = mediaByItemId.get(i.id);
         return {
           ...i,
+          id: i.id.toString(),
           mediaId: m ? m.id.toString() : null,
           mediaUrl: m ? await this.s3.presignGet(m.storageKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL) : null,
           thumbUrl: m?.thumbKey ? await this.s3.presignGet(m.thumbKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL) : null,
@@ -558,6 +583,12 @@ export class TripsService {
       coverUrl = cover ? await this.s3.presignGet(cover.storageKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL) : null;
     }
 
-    return { ...trip, items: itemsWithMedia, regionIds: regions.map((r) => r.regionId), coverUrl };
+    const author = await this.prisma.user.findUnique({ where: { id: trip.userId }, select: { nickname: true } });
+
+    return {
+      ...toPublicTrip(trip, coverUrl, author?.nickname ?? null),
+      items: itemsWithMedia,
+      regionIds: regions.map((r) => r.regionId),
+    };
   }
 }

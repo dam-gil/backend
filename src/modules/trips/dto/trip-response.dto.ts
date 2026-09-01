@@ -100,23 +100,70 @@ export class DiaryEditorStateListResponseDto {
 }
 
 // ── TR-BE-013 — 공개 여행 조회(비인증) 응답. **문서 전용**(런타임 미사용) ────────────
-// 실제 반환은 Trip row 를 그대로 내보내므로 TripDto 에 없는 차이분만 여기서 더한다.
-// ⚠️ 현재 응답에는 isDeleted·deletedAt 같은 내부 컬럼도 함께 나간다 — 실제 반환을 그대로
-// 기술한다는 원칙에 따라 문서에도 적는다(제거는 로직 변경이라 별도 과제).
-export class PublicTripDto extends TripDto {
-  @ApiProperty({ example: false, description: '내부 컬럼 — 공개 목록/상세에는 항상 false 인 것만 노출된다' })
-  isDeleted!: boolean;
+// 실제 직렬화는 public-trip.serialization.ts 의 화이트리스트가 결정한다 — 여기 DTO 는 그걸
+// 그대로 기술할 뿐이므로, 화이트리스트를 고치면 이 DTO 도 같이 고쳐야 한다.
+// TripDto 를 상속하지 않는다: TripDto 는 내 다이어리(인증) 응답이라 공개 응답에 없는
+// visibility·status·updatedAt 등을 갖고 있어서, 상속하면 문서가 다시 실제와 어긋난다.
+export class PublicTripDto {
+  @ApiProperty({ example: '1' }) id!: string;
 
-  @ApiProperty({ nullable: true, example: null, description: '내부 컬럼 — 공개 응답에서는 항상 null' })
-  deletedAt!: string | null;
+  @ApiProperty({ example: '1', description: '작성자 id — GET /search/users 가 쓰는 공개 식별자와 같은 공간' })
+  userId!: string;
+
+  @ApiProperty({ nullable: true, description: '작성자 닉네임(조회 실패 시 null)' })
+  authorNickname!: string | null;
+
+  @ApiProperty({ nullable: true }) title!: string | null;
+
+  @ApiProperty({ description: '기록을 시작한 액션 시각(자동). 여행 "기간"인 startDate 와 다른 값이다' })
+  startedAt!: string;
+
+  @ApiProperty({ nullable: true, description: '기록을 종료한 액션 시각(자동)' })
+  endedAt!: string | null;
+
+  @ApiProperty({ nullable: true, description: 'TourAPI 시도 코드' }) areaCode!: number | null;
+
+  @ApiProperty({ nullable: true, description: '공개 게시 시각 — 공개 다이어리의 "게시일" 정본' })
+  publishedAt!: string | null;
+
+  @ApiProperty() likeCount!: number;
+  @ApiProperty() commentCount!: number;
+
+  @ApiProperty({ nullable: true, description: '사용자가 입력한 여행 기간 시작일(날짜만). 미입력이면 null' })
+  startDate!: string | null;
+
+  @ApiProperty({ nullable: true, description: '여행 기간 종료일(날짜만)' }) endDate!: string | null;
+
+  @ApiProperty({ nullable: true, description: 'TR-BE-010 — 표지 제목 폰트' }) coverTitleFont!: string | null;
+
+  @ApiProperty({ nullable: true, type: Object, description: 'TR-BE-010 — 표지 스티커 레이아웃(자유 JSON)' })
+  coverStickerLayout!: Record<string, unknown> | null;
 
   @ApiProperty({ nullable: true, description: '표지 이미지 presigned URL(공개 TTL). 표지가 없거나 인코딩 미완이면 null' })
   coverUrl!: string | null;
 }
 
+/** 공개 여행 상세의 기록 1건 — 내부 편집 필드(clientKey·isExcluded 등)는 나가지 않는다. */
+export class PublicTripItemDto {
+  @ApiProperty({ example: '1' }) id!: string;
+  @ApiProperty({ example: 'photo', description: 'photo | video' }) kind!: string;
+  @ApiProperty() capturedAt!: string;
+  @ApiProperty({ nullable: true }) lat!: number | null;
+  @ApiProperty({ nullable: true }) lng!: number | null;
+  @ApiProperty({ nullable: true }) note!: string | null;
+  @ApiProperty({ nullable: true, description: '좌표 기반 자동 매칭된 PlaceCache contentId' })
+  placeContentId!: string | null;
+  @ApiProperty({ description: '수동 재정렬용 순번(capturedAt 과 별개)' }) order!: number;
+  @ApiProperty({ nullable: true, description: '연결된 Media id(ready 인 것만)' }) mediaId!: string | null;
+  @ApiProperty({ nullable: true, description: '원본 미디어 presigned URL(공개 TTL). 없으면 null' })
+  mediaUrl!: string | null;
+  @ApiProperty({ nullable: true, description: '썸네일 presigned URL. 없으면 null' }) thumbUrl!: string | null;
+}
+
 /** 공개 여행 상세 — 목록 필드 + 타임라인 항목·지역. 응답은 배열이 아니라 단일 객체다. */
 export class PublicTripDetailDto extends PublicTripDto {
-  @ApiProperty({ type: [TripItemDto] }) items!: TripItemDto[];
+  @ApiProperty({ type: [PublicTripItemDto], description: '제외된 기록(isExcluded)은 빠진 상태로 온다' })
+  items!: PublicTripItemDto[];
 
   @ApiProperty({ type: [String], description: 'TR-DATA-002 — 이 여행에 태그된 canonical Region id 목록' })
   regionIds!: string[];
