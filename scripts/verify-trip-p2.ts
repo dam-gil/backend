@@ -224,7 +224,6 @@ async function main() {
 
     const placeCache = app.get(PlaceCacheService);
     const usePostgis = await placeCache.hasPostgis();
-    check('이 환경은 PostGIS 미지원 → 폴백(JS haversine) 경로를 실제로 탐', usePostgis === false, `hasPostgis=${usePostgis}`);
 
     // 거리감각용 임의 기준점(대한민국 영역 밖, 다른 검증 스크립트가 심어둔 실좌표와 안 겹치게)
     const BASE_LAT = 37.556789; // AI-SRV-014 갭#4 원 검증과 동일한 정밀좌표 값을 재사용(마스킹 grep 대조용)
@@ -244,6 +243,36 @@ async function main() {
       create: { contentId: FAR_PLACE_ID, source: 'tour', title: 'P4 먼 장소(≈445m)', lat: FAR_LAT, lng: BASE_LNG },
       update: { lat: FAR_LAT, lng: BASE_LNG },
     });
+
+    // ── TR-BE-005 좌표매칭: **이 환경에서 실제로 타는 경로**를 검증한다 ────────────────
+    // 예전에는 `usePostgis === false` 로 하드코딩돼 있었다 — 로컬이 PGlite 였던 시절의 잔재라
+    // PostGIS 가 깔린 지금(로컬·운영 모두)은 환경 탓으로 항상 실패했다. 단언을 지우는 대신
+    // capability 로 분기해서 **어느 환경에서 돌리든 그 환경이 실제로 타는 경로**를 검증한다.
+    const [{ exists: postgisInDb }] = await prisma.$queryRaw<{ exists: boolean }[]>`
+      SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'postgis') AS "exists"
+    `;
+    // 감지 로직을 그대로 믿지 않고 DB 실제 상태와 교차검증한다(감지가 조용히 틀리면 아래 분기가 통째로 무의미해짐).
+    check('PostGIS capability 감지가 DB 실제 상태와 일치', usePostgis === postgisInDb, `감지=${usePostgis} pg_extension=${postgisInDb}`);
+
+    const matched = await placeCache.findNearbyForRecordMatch(BASE_LAT, BASE_LNG, 300, 10);
+    const matchedIds = matched.map((m) => m.contentId);
+    check(
+      usePostgis
+        ? '이 환경은 PostGIS 지원 → ST_DWithin 경로가 실제로 동작(300m 이내만 매칭)'
+        : '이 환경은 PostGIS 미지원 → 폴백(JS haversine) 경로가 실제로 동작(300m 이내만 매칭)',
+      matchedIds.includes(NEAR_PLACE_ID) && !matchedIds.includes(FAR_PLACE_ID),
+      `경로=${usePostgis ? 'postgis' : 'haversine'} near=${matchedIds.includes(NEAR_PLACE_ID)} far=${matchedIds.includes(FAR_PLACE_ID)}`,
+    );
+
+    // 활성 경로와 별개로, **반대편 경로(JS haversine)도 같은 답을 내는지** 확인한다.
+    // PostGIS 환경에서도 폴백 구현이 썩지 않게(PostGIS 쿼리 실패 시 이 경로로 떨어진다) 지키는 단언.
+    const haversine = await placeCache.findNearby(BASE_LAT, BASE_LNG, 300, 10);
+    const haversineIds = haversine.map((m) => m.contentId);
+    check(
+      '폴백(JS haversine) 구현도 동일한 판정을 낸다(PostGIS 쿼리 실패 시 떨어지는 경로)',
+      haversineIds.includes(NEAR_PLACE_ID) && !haversineIds.includes(FAR_PLACE_ID),
+      `near=${haversineIds.includes(NEAR_PLACE_ID)} far=${haversineIds.includes(FAR_PLACE_ID)}`,
+    );
 
     const p4Trip = await hit('/api/v1/trips', { method: 'POST', token, body: { title: 'P4 위치 검증용' } });
     const p4TripId = p4Trip.json.id;

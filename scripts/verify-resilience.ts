@@ -18,6 +18,7 @@ import { CoursesService } from '../src/modules/courses/courses.service';
 import { RecommendService } from '../src/modules/recommend/recommend.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ExternalApiStatsService } from '../src/common/external-stats/external-api-stats.service';
+import { RedisService } from '../src/redis/redis.service';
 
 let pass = 0;
 let fail = 0;
@@ -63,6 +64,32 @@ async function main() {
   const recommend = app.get(RecommendService);
   const prisma = app.get(PrismaService);
   const stats = app.get(ExternalApiStatsService);
+
+  // ── 스위트 전제: 콜드 캐시 ───────────────────────────────────────────────
+  // 이 스크립트는 "외부 API 가 죽으면 place_cache 폴백으로 degraded 결과를 준다"를 검증하는데,
+  // 직전에 돌아간 스위트(예: places:verify)가 같은 키를 데워 놨으면 cache.wrap 이 캐시를 반환해
+  // **fetch 자체를 안 타고** degraded 플래그도 안 붙는다 → 폴백 단언이 순서 때문에 실패한다.
+  // 실제로 순차 실행 시 항상 1건이 빨간불이었다. 그래서 스위트가 스스로 전제를 보장한다.
+  // ⚠️ 폴백 로직을 무력화하는 게 아니라 **캐시만 비워 정상 경로가 타게** 하는 것이다.
+  // quota 카운터(tour:quota·kakao:quota)와 bull 큐 키는 보존한다 — 지우면 쿼터 집계·큐가 망가진다.
+  // ⚠️ RedisService 는 lazyConnect + enableOfflineQueue:false 라 **연결 전에 명령을 보내면
+  // "Stream isn't writeable" 로 던진다.** ping() 이 필요 시 connect() 해 주므로 먼저 부른다.
+  // 캐시 비우기에 실패해도 스위트를 죽이지 않는다(Redis 없이 돌리는 환경도 있다) — 대신 경고만 남긴다.
+  const redis = app.get(RedisService);
+  try {
+    const connected = await redis.ping();
+    if (!connected) {
+      console.log('  (캐시 격리: Redis 연결 불가 — flush 생략. 캐시가 없으니 콜드 캐시 전제는 자동 충족)');
+    } else {
+      const cacheKeys = (await redis.client.keys('*')).filter(
+        (k: string) => /^(tour|kakao):/.test(k) && !k.includes(':quota'),
+      );
+      if (cacheKeys.length) await redis.client.del(...cacheKeys);
+      console.log(`  (캐시 격리: 외부 API 캐시 ${cacheKeys.length}개 flush — quota 카운터·bull 큐는 보존)`);
+    }
+  } catch (e) {
+    console.log(`  (캐시 격리 실패 — 계속 진행: ${(e as Error).message})`);
+  }
 
   const before = await stats.todaySnapshot();
 
