@@ -42,19 +42,28 @@ async function hit(path: string, opts: { method?: string } = {}) {
   return { status: res.status, json };
 }
 
-async function seedData() {
+const FIXTURE_USER_IDS = [BigInt(90001), BigInt(90002), BigInt(90003), BigInt(90004)];
+const FIXTURE_TRIP_OWNER_IDS = [BigInt(90001), BigInt(90002), BigInt(90003)];
+const FIXTURE_FESTIVAL_IDS = ['festival:9000101', 'festival:9000102'];
+
+/**
+ * 이 스크립트가 만든 픽스처만 지운다(자식 → 부모 순서).
+ *
+ * seedData() 앞에서 한 번(이전 실행이 중간에 죽었을 때를 위한 방어), 그리고 **끝난 뒤 finally 에서
+ * 한 번 더** 부른다. 예전에는 앞에서만 지워서 실행이 끝나면 유저 4명이 dev DB 에 계속 상주했고,
+ * 다른 검증 스크립트가 "전체 유저 수"를 세는 순간 그게 노이즈가 됐다.
+ */
+async function cleanupFixtures() {
   await prisma.tripRegion.deleteMany({
-    where: { trip: { userId: { in: [BigInt(90001), BigInt(90002), BigInt(90003)] } } },
+    where: { trip: { userId: { in: FIXTURE_TRIP_OWNER_IDS } } },
   });
-  await prisma.trip.deleteMany({
-    where: { userId: { in: [BigInt(90001), BigInt(90002), BigInt(90003)] } },
-  });
-  await prisma.festival.deleteMany({
-    where: { id: { in: ['festival:9000101', 'festival:9000102'] } },
-  });
-  await prisma.user.deleteMany({
-    where: { id: { in: [BigInt(90001), BigInt(90002), BigInt(90003), BigInt(90004)] } },
-  });
+  await prisma.trip.deleteMany({ where: { userId: { in: FIXTURE_TRIP_OWNER_IDS } } });
+  await prisma.festival.deleteMany({ where: { id: { in: FIXTURE_FESTIVAL_IDS } } });
+  await prisma.user.deleteMany({ where: { id: { in: FIXTURE_USER_IDS } } });
+}
+
+async function seedData() {
+  await cleanupFixtures();
 
   const targetUser = await prisma.user.upsert({
     where: { id: BigInt(90001) },
@@ -234,6 +243,7 @@ async function main() {
     check('q 또는 regionId 없이 diary 조회는 400', diariesNoFilter.status === 400, `status=${diariesNoFilter.status}`);
   } finally {
     await app.close();
+    await cleanupFixtures(); // 실행 후 잔존 0 — 픽스처를 dev DB 에 남기지 않는다
   }
 
   console.log(`\n${pass}/${pass + fail} 통과`);
