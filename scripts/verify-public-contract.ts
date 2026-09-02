@@ -80,9 +80,13 @@ async function main() {
   await app.listen(PORT);
 
   // ── 1) 목록 키 집합 ──────────────────────────────────────────────
-  const list = await (await fetch(`${BASE}/api/v1/public/trips?limit=50`)).json();
-  const mine = (list as any[]).find((t) => t.id === pub.id.toString());
-  check('공개 목록에 대상 여행이 나온다', !!mine, `총 ${(list as any[]).length}건`);
+  // punch-list #1 이후 공개 목록은 표준 페이지네이션 래퍼 { items, page, pageSize, hasNext } 다.
+  const listRes: any = await (await fetch(`${BASE}/api/v1/public/trips?page=1&pageSize=50`)).json();
+  const list: any[] = listRes.items ?? [];
+  check('공개 목록이 표준 페이지네이션 래퍼로 온다', Array.isArray(listRes.items) && typeof listRes.page === 'number' && typeof listRes.pageSize === 'number' && typeof listRes.hasNext === 'boolean',
+    `keys=${Object.keys(listRes).join(',')}`);
+  const mine = list.find((t) => t.id === pub.id.toString());
+  check('공개 목록에 대상 여행이 나온다', !!mine, `총 ${list.length}건`);
   if (mine) {
     const { extra, missing } = diffKeys(Object.keys(mine).sort(), TRIP_KEYS);
     check('목록 항목 키 집합이 화이트리스트와 완전일치', extra.length === 0 && missing.length === 0,
@@ -107,7 +111,7 @@ async function main() {
   await sleep(550);
 
   // ── 3) 내부 필드가 응답 본문 어디에도 문자열로조차 없어야 한다 ──────
-  const raw = JSON.stringify(detail) + JSON.stringify(list);
+  const raw = JSON.stringify(detail) + JSON.stringify(listRes);
   const leaked = MUST_NOT_APPEAR.filter((f) => new RegExp(`"${f}"\\s*:`).test(raw));
   check('내부 전용 필드가 공개 응답 어디에도 없다', leaked.length === 0, `발견=${leaked.join(',') || '없음'}`);
   check('클라이언트 멱등키(clientKey) 값 자체가 안 새어나간다', !raw.includes('SECRET-IDEMPOTENCY-KEY'));
@@ -119,16 +123,16 @@ async function main() {
   const delRes = await fetch(`${BASE}/api/v1/public/trips/${del.id}`);
   check('삭제된 여행은 404', delRes.status === 404, `status=${delRes.status}`);
   await sleep(550);
-  const ids = (list as any[]).map((t) => t.id);
+  const ids = list.map((t) => t.id);
   check('목록에 비공개·삭제 여행이 섞이지 않는다',
     !ids.includes(priv.id.toString()) && !ids.includes(del.id.toString()));
 
-  const page1 = await (await fetch(`${BASE}/api/v1/public/trips?limit=1&offset=0`)).json();
+  const page1: any = await (await fetch(`${BASE}/api/v1/public/trips?page=1&pageSize=1`)).json();
   await sleep(550);
-  const page2 = await (await fetch(`${BASE}/api/v1/public/trips?limit=1&offset=1`)).json();
-  check('limit/offset 페이지네이션이 동작한다',
-    (page1 as any[]).length === 1 && (page2 as any[]).length <= 1 && (page1 as any[])[0]?.id !== (page2 as any[])[0]?.id,
-    `p1=${(page1 as any[])[0]?.id} p2=${(page2 as any[])[0]?.id}`);
+  const page2: any = await (await fetch(`${BASE}/api/v1/public/trips?page=2&pageSize=1`)).json();
+  check('page/pageSize 페이지네이션이 동작한다',
+    page1.items?.length === 1 && (page2.items?.length ?? 0) <= 1 && page1.items?.[0]?.id !== page2.items?.[0]?.id,
+    `p1=${page1.items?.[0]?.id} p2=${page2.items?.[0]?.id}`);
 
   // ── 5) select 상수와 응답 계약이 어긋나지 않는지(설계 정합) ─────────
   const selKeys = Object.keys(PUBLIC_TRIP_SELECT);

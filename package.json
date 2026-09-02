@@ -39,7 +39,8 @@
     "map:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-map.ts",
     "search:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-search.ts",
     "swagger:dump": "npm run build && ts-node scripts/dump-swagger.ts",
-    "public-contract:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-public-contract.ts"
+    "public-contract:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-public-contract.ts",
+    "pagination:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-pagination.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",

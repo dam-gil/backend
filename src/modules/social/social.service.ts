@@ -3,6 +3,10 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { BlockFilterService } from '../../common/moderation/block-filter.service';
 import { BehaviorLoggerService } from '../../common/behavior/behavior-logger.service';
 import { categoryOfCachedPlace } from '../map/map-category.util';
+import { DEFAULT_PAGE, paginateLookahead, sliceLookahead, toSkip } from '../../common/pagination/paginate';
+
+/** 댓글 목록 기본 페이지 크기 — 기존 동작 유지(표준화 대상은 필드명이지 기본값이 아니다). */
+const COMMENTS_DEFAULT_PAGE_SIZE = 30;
 
 @Injectable()
 export class SocialService {
@@ -75,7 +79,7 @@ export class SocialService {
   }
 
   /** 댓글 목록 — 삭제/차단 사용자 제외, 오래된순, 작성자 닉네임 조인 */
-  async listComments(userId: bigint, tripId: bigint, page = 1, limit = 30) {
+  async listComments(userId: bigint, tripId: bigint, page = DEFAULT_PAGE, pageSize = COMMENTS_DEFAULT_PAGE_SIZE) {
     await this.visibleTrip(userId, tripId);
     const blocked = await this.blockFilter.blockedIds(userId);
 
@@ -86,12 +90,11 @@ export class SocialService {
         ...(blocked.length ? { userId: { notIn: blocked } } : {}),
       },
       orderBy: { createdAt: 'asc' },
-      skip: (page - 1) * limit,
-      take: limit + 1,
+      skip: toSkip(page, pageSize),
+      take: pageSize + 1, // 한 건 더 읽어 hasNext 판정 — count 쿼리를 안 돈다
     });
 
-    const hasMore = comments.length > limit;
-    const pageItems = hasMore ? comments.slice(0, limit) : comments;
+    const { rows: pageItems, hasNext } = sliceLookahead(comments, pageSize);
 
     const authorIds = [...new Set(pageItems.map((c) => c.userId).filter((v): v is bigint => v != null))];
     const users = authorIds.length
@@ -99,12 +102,12 @@ export class SocialService {
       : [];
     const nickById = new Map(users.map((u) => [u.id, u.nickname]));
 
-    return {
-      items: pageItems.map((c) => ({ ...c, authorNickname: c.userId ? nickById.get(c.userId) ?? null : null })),
+    return paginateLookahead(
+      pageItems.map((c) => ({ ...c, authorNickname: c.userId ? nickById.get(c.userId) ?? null : null })),
       page,
-      limit,
-      hasMore,
-    };
+      pageSize,
+      hasNext,
+    );
   }
 
   /** 댓글 삭제 — 작성자 본인만. soft delete + commentCount 감소. */

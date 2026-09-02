@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma, Trip } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BlockFilterService } from '../../common/moderation/block-filter.service';
+import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateLookahead, sliceLookahead, toSkip } from '../../common/pagination/paginate';
 
 @Injectable()
 export class FeedService {
@@ -11,23 +12,23 @@ export class FeedService {
   ) {}
 
   /** 개인 피드 — 내 모든 여행(공개범위 무관, 삭제된 여행 제외), 최근 생성순. */
-  async me(userId: bigint, page = 1, limit = 20) {
+  async me(userId: bigint, page = DEFAULT_PAGE, pageSize = DEFAULT_PAGE_SIZE) {
     const trips = await this.prisma.trip.findMany({
       where: { userId, isDeleted: false },
       orderBy: { createdAt: 'desc' },
-      skip: (page - 1) * limit,
-      take: limit + 1,
+      skip: toSkip(page, pageSize),
+      take: pageSize + 1, // 한 건 더 읽어 hasNext 판정 — count 쿼리를 안 돈다
     });
-    return this.paginate(userId, trips, page, limit);
+    return this.paginate(userId, trips, page, pageSize);
   }
 
   /**
    * 공개 피드 — visibility=public + 공개시각 있는 여행만, 상호 차단 제외, 최신 공개순.
    * area 지정 시 areaCode 필터.
    */
-  async publicFeed(userId: bigint, opts: { page?: number; limit?: number; area?: number }) {
-    const page = opts.page ?? 1;
-    const limit = opts.limit ?? 20;
+  async publicFeed(userId: bigint, opts: { page?: number; pageSize?: number; area?: number }) {
+    const page = opts.page ?? DEFAULT_PAGE;
+    const pageSize = opts.pageSize ?? DEFAULT_PAGE_SIZE;
     const blocked = await this.blockFilter.blockedIds(userId);
 
     const where: Prisma.TripWhereInput = {
@@ -41,16 +42,15 @@ export class FeedService {
     const trips = await this.prisma.trip.findMany({
       where,
       orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
-      skip: (page - 1) * limit,
-      take: limit + 1,
+      skip: toSkip(page, pageSize),
+      take: pageSize + 1, // 한 건 더 읽어 hasNext 판정 — count 쿼리를 안 돈다
     });
-    return this.paginate(userId, trips, page, limit);
+    return this.paginate(userId, trips, page, pageSize);
   }
 
-  /** take=limit+1 로 hasMore 판정 후 작성자 닉네임 + 뷰어 liked 플래그 부착. */
-  private async paginate(viewerId: bigint, rows: Trip[], page: number, limit: number) {
-    const hasMore = rows.length > limit;
-    const trips = hasMore ? rows.slice(0, limit) : rows;
+  /** take=pageSize+1 로 hasNext 판정 후 작성자 닉네임 + 뷰어 liked 플래그 부착. */
+  private async paginate(viewerId: bigint, rows: Trip[], page: number, pageSize: number) {
+    const { rows: trips, hasNext } = sliceLookahead(rows, pageSize);
 
     const authorIds = [...new Set(trips.map((t) => t.userId))];
     const tripIds = trips.map((t) => t.id);
@@ -83,6 +83,6 @@ export class FeedService {
       createdAt: t.createdAt,
     }));
 
-    return { items, page, limit, hasMore };
+    return paginateLookahead(items, page, pageSize, hasNext);
   }
 }

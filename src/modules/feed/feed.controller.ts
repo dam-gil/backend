@@ -18,13 +18,13 @@ export class FeedController {
   @ApiResponse({ status: 200, type: FeedResponseDto })
   @Get('me')
   me(@CurrentUser() u: AuthUser, @Query() q: FeedQueryDto) {
-    return this.feed.me(u.id, q.page ?? 1, q.limit ?? 20);
+    return this.feed.me(u.id, q.page, q.pageSize);
   }
 
   @ApiOperation({ summary: '공개 피드 — 공개 전환된 여행만, 상호 차단 제외, 최신 공개순(area 로 지역 필터 가능)' })
   @ApiResponse({ status: 200, type: FeedResponseDto })
   @Get('public')
   publicFeed(@CurrentUser() u: AuthUser, @Query() q: FeedQueryDto) {
-    return this.feed.publicFeed(u.id, { page: q.page, limit: q.limit, area: q.area });
+    return this.feed.publicFeed(u.id, { page: q.page, pageSize: q.pageSize, area: q.area });
   }
 }

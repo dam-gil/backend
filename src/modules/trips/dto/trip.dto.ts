@@ -13,6 +13,7 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  Max,
   Min,
   MaxLength,
   ValidateIf,
@@ -119,10 +120,10 @@ export class AutosaveEditorStateDto {
 export class ListPublicTripsQueryDto {
   @ApiPropertyOptional({ description: 'canonical Region id 로 필터' })
   @IsOptional() @IsString() @MaxLength(64) regionId?: string;
-  @ApiPropertyOptional({ description: '가져올 개수. ⚠️ 이 API 만 offset 기반이다(page/pageSize 아님)' })
-  @IsOptional() @Type(() => Number) @IsInt() @IsPositive() limit?: number;
-  @ApiPropertyOptional({ description: '건너뛸 개수(0부터)' })
-  @IsOptional() @Type(() => Number) @IsInt() offset?: number;
+  @ApiPropertyOptional({ description: '1부터 시작하는 페이지 번호(기본 1)' })
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @ApiPropertyOptional({ description: '페이지당 개수(기본 20, 최대 50)' })
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(50) pageSize?: number;
 }
 
 // MP-BE-003 흡수(P2) — 내 다이어리 목록 조회 쿼리. editStatus는 P1과 동일 매핑(DRAFT=recording|editing,

@@ -17,9 +17,8 @@ import {
   RegionFilterSidoDto,
   RegionSearchItemDto,
 } from './dto/search-response.dto';
+import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateWithTotal, toSkip } from '../../common/pagination/paginate';
 
-const DEFAULT_PAGE = 1;
-const DEFAULT_PAGE_SIZE = 20;
 const JEJU_SIDO_NAME = '제주특별자치도';
 
 export interface PageResult<T> {
@@ -40,10 +39,14 @@ function pagination(query: SearchQueryDto) {
     query: q,
     page,
     pageSize,
-    skip: (page - 1) * pageSize,
+    skip: toSkip(page, pageSize),
   };
 }
 
+/**
+ * 검색 결과 래퍼 — 공통 표준형(paginateWithTotal)에 검색어(query)만 얹는다.
+ * 검색은 총건수를 화면에 쓰므로 total 을 항상 내려준다(피드·댓글과 반대).
+ */
 function pageResult<T>(
   query: string,
   page: number,
@@ -51,14 +54,7 @@ function pageResult<T>(
   total: number,
   items: T[],
 ): PageResult<T> {
-  return {
-    query,
-    page,
-    pageSize,
-    total,
-    hasNext: page * pageSize < total,
-    items,
-  };
+  return { query, ...paginateWithTotal(items, page, pageSize, total) };
 }
 
 @Injectable()
@@ -448,7 +444,9 @@ export class SearchService {
     let diaries: unknown[] = [];
 
     if (topRegionId) {
-      diaries = await this.trips.listPublic({ regionId: topRegionId, limit: 10, offset: 0 });
+      // listPublic 이 표준 페이지네이션 래퍼를 돌려주게 바뀌었다 — unified 응답의 diaries 는
+        // 배열 계약이라 items 만 꺼내 쓴다(이쪽 계약은 무변경).
+        diaries = (await this.trips.listPublic({ regionId: topRegionId, page: 1, pageSize: 10 })).items;
     } else {
       const fallback = await this.searchDiaries({ q, page: 1, pageSize: 10 });
       diaries = fallback.items;
