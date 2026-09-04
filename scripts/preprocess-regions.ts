@@ -178,45 +178,65 @@ async function mapKakaoForSgg(sido: TourItem, sgg: TourItem): Promise<void> {
 // ③ 시·도 인접관계(수동 큐레이션 — 지리적 인접에 대응하는 공식 API가 없어 결정 M(RegionSimilarityOverride)과
 // 같은 방식으로 유지보수). 이름 부분일치로 런타임에 region_id 를 찾는다(정식명칭 표기가 바뀌어도 안전).
 // 제주는 육지와 인접하지 않아 목록에 없음 — 콜드스타트 유사지역은 RegionSimilarityOverride/코사인 유사도가 담당.
+/**
+ * 시·도 코드(TourAPI areaCode) — **이름이 아니라 코드로 매칭한다.**
+ *
+ * 예전에는 '충북'·'경남' 같은 축약명 조각으로 `name.includes(fragment)` 매칭을 했는데, TourAPI 가
+ * 주는 정식명은 '충청북도'·'경상남도'라 조각이 안 들어 있어 28쌍 중 21쌍이 조용히 스킵됐다
+ * (2026-09-04 운영 실측: 인접관계가 14행만 적재됨). '전북'만 우연히 맞았는데 그건 명칭이
+ * '전북특별자치도'로 바뀐 덕이었다 — 이름 기반 매칭이 얼마나 불안정한지 보여주는 사례다.
+ * areaCode 는 명칭 개편(강원도→강원특별자치도, 전라북도→전북특별자치도)과 무관하게 고정이다.
+ */
+const SIDO_CODE = {
+  서울: '1', 인천: '2', 대전: '3', 대구: '4', 광주: '5', 부산: '6', 울산: '7', 세종: '8',
+  경기: '31', 강원: '32', 충북: '33', 충남: '34', 경북: '35', 경남: '36',
+  전북: '37', 전남: '38', 제주: '39',
+} as const;
+
+/** 육로로 맞닿은 시·도 쌍(제주는 섬이라 인접 없음). 코드로 저장해 명칭 변경에 영향받지 않는다. */
 const SIDO_ADJACENCY: [string, string][] = [
-  ['서울', '인천'],
-  ['서울', '경기'],
-  ['인천', '경기'],
-  ['경기', '강원'],
-  ['경기', '충북'],
-  ['경기', '충남'],
-  ['강원', '충북'],
-  ['충북', '충남'],
-  ['충북', '대전'],
-  ['충북', '경북'],
-  ['충북', '전북'],
-  ['충남', '대전'],
-  ['충남', '세종'],
-  ['충남', '전북'],
-  ['대전', '세종'],
-  ['세종', '전북'],
-  ['전북', '전남'],
-  ['전북', '경남'],
-  ['전북', '경북'],
-  ['전남', '광주'],
-  ['전남', '경남'],
-  ['경북', '대구'],
-  ['경북', '경남'],
-  ['경북', '울산'],
-  ['경남', '부산'],
-  ['경남', '울산'],
-  ['경남', '대구'],
-  ['대구', '울산'],
+  [SIDO_CODE.서울, SIDO_CODE.인천],
+  [SIDO_CODE.서울, SIDO_CODE.경기],
+  [SIDO_CODE.인천, SIDO_CODE.경기],
+  [SIDO_CODE.경기, SIDO_CODE.강원],
+  [SIDO_CODE.경기, SIDO_CODE.충북],
+  [SIDO_CODE.경기, SIDO_CODE.충남],
+  [SIDO_CODE.강원, SIDO_CODE.충북],
+  [SIDO_CODE.강원, SIDO_CODE.경북],
+  [SIDO_CODE.충북, SIDO_CODE.충남],
+  [SIDO_CODE.충북, SIDO_CODE.대전],
+  [SIDO_CODE.충북, SIDO_CODE.세종],
+  [SIDO_CODE.충북, SIDO_CODE.경북],
+  [SIDO_CODE.충북, SIDO_CODE.전북],
+  [SIDO_CODE.충남, SIDO_CODE.대전],
+  [SIDO_CODE.충남, SIDO_CODE.세종],
+  [SIDO_CODE.충남, SIDO_CODE.전북],
+  [SIDO_CODE.대전, SIDO_CODE.세종],
+  [SIDO_CODE.세종, SIDO_CODE.전북],
+  [SIDO_CODE.전북, SIDO_CODE.전남],
+  [SIDO_CODE.전북, SIDO_CODE.경남],
+  [SIDO_CODE.전북, SIDO_CODE.경북],
+  [SIDO_CODE.전남, SIDO_CODE.광주],
+  [SIDO_CODE.전남, SIDO_CODE.경남],
+  [SIDO_CODE.경북, SIDO_CODE.대구],
+  [SIDO_CODE.경북, SIDO_CODE.경남],
+  [SIDO_CODE.경북, SIDO_CODE.울산],
+  [SIDO_CODE.경남, SIDO_CODE.부산],
+  [SIDO_CODE.경남, SIDO_CODE.울산],
+  [SIDO_CODE.경남, SIDO_CODE.대구],
+  [SIDO_CODE.대구, SIDO_CODE.울산],
 ];
 
 async function seedAdjacency(sidoList: TourItem[]): Promise<void> {
-  const findByFragment = (fragment: string) => sidoList.find((s) => s.name.includes(fragment));
+  const byCode = new Map(sidoList.map((s) => [s.code, s]));
+  const nameOf = (code: string) => byCode.get(code)?.name ?? `code=${code}`;
   let inserted = 0;
   for (const [a, b] of SIDO_ADJACENCY) {
-    const sidoA = findByFragment(a);
-    const sidoB = findByFragment(b);
+    const sidoA = byCode.get(a);
+    const sidoB = byCode.get(b);
     if (!sidoA || !sidoB) {
-      console.warn(`  [③] 인접쌍 '${a}-${b}' 시도명 매칭 실패 — 건너뜀 (TourAPI 명칭 변경 가능성, SIDO_ADJACENCY 갱신 필요)`);
+      // 코드 기반이라 여기 걸리면 TourAPI 가 그 시·도를 아예 안 준 것(명칭 변경이 아니라 목록 누락).
+      console.warn(`  [③] 인접쌍 '${nameOf(a)}-${nameOf(b)}' — TourAPI 시·도 목록에 없음, 건너뜀`);
       continue;
     }
     const idA = sidoRegionId(sidoA.code);
@@ -239,17 +259,17 @@ async function seedAdjacency(sidoList: TourItem[]): Promise<void> {
 // ④ 지역명 변경/폐지 예시(시·군 통합) — 실제로는 QA/기획 쪽에서 확인되는 대로 계속 늘려나갈 목록.
 // alias → (상위 시·도 이름 조각, 매핑 대상 시·군·구 또는 시·도 이름 조각). 대상이 시·도 자체인 경우
 // targetSggFragment 를 생략(세종특별자치시처럼 옛 군 전체가 시·도급으로 승격된 사례).
-const REGION_ALIASES: { alias: string; sidoFragment: string; targetSggFragment?: string }[] = [
-  { alias: '청원군', sidoFragment: '충북', targetSggFragment: '청주' }, // 2014 청주시-청원군 통합
-  { alias: '연기군', sidoFragment: '세종' }, // 2012 연기군 전역이 세종특별자치시로 승격
+const REGION_ALIASES: { alias: string; sidoCode: string; targetSggFragment?: string }[] = [
+  { alias: '청원군', sidoCode: SIDO_CODE.충북, targetSggFragment: '청주' }, // 2014 청주시-청원군 통합
+  { alias: '연기군', sidoCode: SIDO_CODE.세종 }, // 2012 연기군 전역이 세종특별자치시로 승격
 ];
 
 async function seedAliases(sidoList: TourItem[]): Promise<void> {
   let inserted = 0;
   for (const a of REGION_ALIASES) {
-    const sido = sidoList.find((s) => s.name.includes(a.sidoFragment));
+    const sido = sidoList.find((s) => s.code === a.sidoCode);
     if (!sido) {
-      console.warn(`  [④] 별칭 '${a.alias}': 시·도 '${a.sidoFragment}' 매칭 실패 — 건너뜀`);
+      console.warn(`  [④] 별칭 '${a.alias}': 시·도 코드 ${a.sidoCode} 가 TourAPI 목록에 없음 — 건너뜀`);
       continue;
     }
     let regionId: string;
