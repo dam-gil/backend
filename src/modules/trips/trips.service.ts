@@ -21,6 +21,7 @@ import { PRIVATE_MEDIA_CACHE_CONTROL, PUBLIC_MEDIA_CACHE_CONTROL, PUBLIC_S3_PRES
 import { SIDO_SEED } from '../regions/region-seed-data';
 import { PUBLIC_TRIP_ITEM_SELECT, PUBLIC_TRIP_SELECT, toPublicTrip } from './public-trip.serialization';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateLookahead, paginateWithTotal, sliceLookahead, toSkip } from '../../common/pagination/paginate';
+import { PUBLISHED_DIARY_FILTER } from '../../common/trip/public-diary.filter';
 
 // MP-BE-003 흡수(P2) — Trip.areaCode(TourAPI 시도 코드) → 시도명. TripRegion/Region(canonical, AI-DATA-001
 // 장소·코스추천 태깅용)과는 다른 목적이라 재사용 안 함(대부분 미시딩 상태이기도 함).
@@ -495,8 +496,9 @@ export class TripsService {
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const trips = await this.prisma.trip.findMany({
       where: {
-        visibility: 'public',
-        isDeleted: false,
+        // status 를 안 봐서 미완성(임시저장) 다이어리가 비인증 공개 목록에 노출되고 있었다
+        ...PUBLISHED_DIARY_FILTER,
+        ...(query.userId ? { userId: BigInt(query.userId) } : {}),
         ...(query.regionId ? { regions: { some: { regionId: query.regionId } } } : {}),
       },
       // 비인증 공개 응답이라 Prisma 단계에서 화이트리스트로 자른다(PUBLIC_TRIP_SELECT).
@@ -546,7 +548,7 @@ export class TripsService {
    */
   async getPublic(tripId: bigint) {
     const trip = await this.prisma.trip.findFirst({
-      where: { id: tripId, visibility: 'public', isDeleted: false },
+      where: { id: tripId, ...PUBLISHED_DIARY_FILTER },
       select: PUBLIC_TRIP_SELECT, // 목록과 같은 화이트리스트 — 두 라우트가 갈리지 않게 한 곳에서만 정의
     });
     if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '공개된 여행을 찾을 수 없음' });

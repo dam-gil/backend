@@ -3,6 +3,7 @@ import { Prisma, Trip } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BlockFilterService } from '../../common/moderation/block-filter.service';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateLookahead, sliceLookahead, toSkip } from '../../common/pagination/paginate';
+import { PUBLISHED_DIARY_FILTER } from '../../common/trip/public-diary.filter';
 
 @Injectable()
 export class FeedService {
@@ -32,9 +33,7 @@ export class FeedService {
     const blocked = await this.blockFilter.blockedIds(userId);
 
     const where: Prisma.TripWhereInput = {
-      visibility: 'public',
-      publishedAt: { not: null },
-      isDeleted: false,
+      ...PUBLISHED_DIARY_FILTER,
       ...(opts.area != null ? { areaCode: opts.area } : {}),
       ...(blocked.length ? { userId: { notIn: blocked } } : {}),
     };
