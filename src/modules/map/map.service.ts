@@ -11,6 +11,7 @@ import { PRIVATE_MEDIA_CACHE_CONTROL, S3_PRESIGN_TTL_SECONDS } from '../media/me
 import { compareDiaryRank, MAP_DIARY_RANK_DAMPING, MAP_DIARY_SIGNALS, scoreDiary } from './map-diary-rank';
 import { buildNavigateParams, MapDirectionsService, TravelMode } from './map-directions.service';
 import { LatLng } from '../../integrations/kakao-mobility/kakao-mobility.service';
+import { PUBLIC_DIARY_FILTER } from '../../common/trip/public-diary.filter';
 
 /** MAP-BE-003 — 뷰포트 상한. 줌 레벨을 클라이언트에서 받는 대신 서버가 bbox 면적으로 판단한다
  *  (클라이언트마다 줌 정의가 달라도 서버 기준이 흔들리지 않게). 한국 전역이 대략 6°×6° 라
@@ -436,9 +437,7 @@ export class MapService {
     const trips = await this.prisma.trip.findMany({
       where: {
         id: { in: items.map((i) => i.tripId) },
-        status: 'completed',
-        visibility: 'public',
-        isDeleted: false,
+        ...PUBLIC_DIARY_FILTER,
         ...(blocked.length ? { userId: { notIn: blocked } } : {}),
       },
       select: { id: true, userId: true, title: true, coverMediaId: true, publishedAt: true, likeCount: true },

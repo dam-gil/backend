@@ -429,6 +429,20 @@ async function main() {
     });
     await sleep(450);
 
+    // 2026-09-07 — 공개 조회는 이제 status='completed' 까지 본다(임시저장 다이어리 노출 차단).
+    // 예전에는 생성 시 visibility='public' 만 주면 status=recording 인 채로 공개 목록·상세에
+    // 나왔고, 이 테스트가 그 동작을 통과시키고 있었다. 정식 완성 경로(publish)로 완료시킨다.
+    // 상태머신이 recording → editing → completed 라 publish 전에 end()로 기록을 종료한다.
+    await hit(`/api/v1/trips/${publicTripId}/end`, { method: 'PATCH', token });
+    await sleep(450);
+    const publishForShare = await hit(`/api/v1/trips/${publicTripId}/publish`, {
+      method: 'PATCH',
+      token,
+      body: { visibility: 'public' },
+    });
+    check('공개 공유 전 게시(publish)로 completed 전이', publishForShare.status === 200, `status=${publishForShare.status} body=${JSON.stringify(publishForShare.json).slice(0, 160)}`);
+    await sleep(450);
+
     const publicDetail = await hit(`/api/v1/public/trips/${publicTripId}`); // 비인증
     check('공개 여행 상세는 비인증으로도 200', publicDetail.status === 200, `status=${publicDetail.status}`);
     const publicMediaUrl = publicDetail.json?.items?.find((i: any) => i.id === publicItem.json.id)?.mediaUrl;

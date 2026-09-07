@@ -18,6 +18,7 @@ import {
   RegionSearchItemDto,
 } from './dto/search-response.dto';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateWithTotal, toSkip } from '../../common/pagination/paginate';
+import { PUBLISHED_DIARY_FILTER } from '../../common/trip/public-diary.filter';
 
 const JEJU_SIDO_NAME = '제주특별자치도';
 
@@ -305,9 +306,8 @@ export class SearchService {
     const where: Prisma.TripWhereInput = {
       ...(hasQuery ? { title: { contains: query, mode: 'insensitive' } } : {}),
       ...(hasRegion ? { regions: { some: { regionId: dto.regionId!.trim() } } } : {}),
-      visibility: 'public',
-      isDeleted: false,
-      publishedAt: { not: null },
+      // 공개·완성 판정은 단일 소스에서(예전엔 status 를 빠뜨려 임시저장 다이어리가 검색에 노출됐다)
+      ...PUBLISHED_DIARY_FILTER,
     };
 
     const [total, trips] = await this.prisma.$transaction([

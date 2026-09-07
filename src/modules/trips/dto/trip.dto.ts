@@ -14,6 +14,7 @@ import {
   IsPositive,
   IsString,
   Max,
+  Matches,
   Min,
   MaxLength,
   ValidateIf,
@@ -120,6 +121,14 @@ export class AutosaveEditorStateDto {
 export class ListPublicTripsQueryDto {
   @ApiPropertyOptional({ description: 'canonical Region id 로 필터' })
   @IsOptional() @IsString() @MaxLength(64) regionId?: string;
+
+  /**
+   * 특정 사용자의 공개 다이어리만. 별도 라우트를 만드는 대신 여기에 필터를 얹는 이유는,
+   * 공개 판정(완성·공개·미삭제·게시됨)을 두 벌로 복사하지 않기 위해서다 — 조건이 갈리면
+   * 한쪽만 고쳐지고 누출이 재발한다(2026-09-07 status 누출이 정확히 그 사례).
+   */
+  @ApiPropertyOptional({ description: '작성자 id — 그 사용자의 공개·완성 다이어리만 조회' })
+  @IsOptional() @Matches(/^\d+$/, { message: 'userId 는 숫자여야 합니다.' }) userId?: string;
   @ApiPropertyOptional({ description: '1부터 시작하는 페이지 번호(기본 1)' })
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
   @ApiPropertyOptional({ description: '페이지당 개수(기본 20, 최대 50)' })
