@@ -29,15 +29,23 @@ const check = (name: string, ok: boolean, detail = '') => {
   ok ? pass++ : fail++;
 };
 
+const U = 91200n;
+
+/** 이 스크립트가 만든 trip·tripItem 만 지운다(자식 먼저). §3-2 라 관계 필터를 못 쓰므로 id 를 모은다. */
+async function cleanup() {
+  const tripIds = (await prisma.trip.findMany({ where: { userId: U }, select: { id: true } })).map((t) => t.id);
+  if (tripIds.length) await prisma.tripItem.deleteMany({ where: { tripId: { in: tripIds } } });
+  await prisma.trip.deleteMany({ where: { userId: U } });
+}
+
 async function main() {
-  const U = 91200n;
   await prisma.user.upsert({
     where: { id: U },
     create: { id: U, email: 'diary-filter@test.local', nickname: '누출검증' },
     update: { deletedAt: null, status: 'active', nickname: '누출검증' },
   });
-  await prisma.tripItem.deleteMany({ where: { trip: { userId: U } } }).catch(() => {});
-  await prisma.trip.deleteMany({ where: { userId: U } });
+  // §3-2 스칼라 FK 정책이라 `trip:` 관계 필터가 없다 — id 를 모아서 지운다.
+  await cleanup();
 
   const PLACE = 'diary-filter-place';
   await prisma.placeCache.upsert({
@@ -119,8 +127,7 @@ async function main() {
   check('⑥ userId 검증 — 숫자가 아니면 400', bad.status === 400, `status=${bad.status}`);
 
   await app.close();
-  await prisma.tripItem.deleteMany({ where: { trip: { userId: U } } }).catch(() => {});
-  await prisma.trip.deleteMany({ where: { userId: U } });
+  await cleanup();
   await prisma.user.deleteMany({ where: { id: U } });
   await prisma.placeCache.deleteMany({ where: { contentId: PLACE } });
   await prisma.$disconnect();
