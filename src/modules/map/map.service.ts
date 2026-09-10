@@ -440,7 +440,7 @@ export class MapService {
         ...PUBLIC_DIARY_FILTER,
         ...(blocked.length ? { userId: { notIn: blocked } } : {}),
       },
-      select: { id: true, userId: true, title: true, coverMediaId: true, publishedAt: true, likeCount: true },
+      select: { id: true, userId: true, title: true, coverMediaId: true, publishedAt: true, likeCount: true, saveCount: true },
     });
     if (!trips.length) return [];
 
@@ -466,8 +466,8 @@ export class MapService {
     const ranked = trips
       .map((t) => ({
         ...t,
-        // save/view 는 미집계라 0 — scoreDiary 가 가중치·감쇠를 그대로 적용하되 결과적으로 like 만 반영
-        relevanceScore: scoreDiary({ likeCount: t.likeCount }),
+        // save 는 SavedDiary 신설로 실집계(가중치 5). view 는 아직 미집계라 0 — signals 로 그 사실을 노출한다.
+        relevanceScore: scoreDiary({ likeCount: t.likeCount, saveCount: t.saveCount }),
       }))
       .sort(compareDiaryRank);
 
@@ -499,6 +499,18 @@ export class MapService {
       meta: { diaryIds: pageItems.map((t) => t.id.toString()), page }, // 014-③ — 노출된 diary_id 목록
     });
 
+    // 뷰어가 이미 저장해 둔 다이어리인지 — 장소 찜의 saved 와 같은 패턴(페이지 항목만 한 번에 조회).
+    const savedIds = pageItems.length
+      ? new Set(
+          (
+            await this.prisma.savedDiary.findMany({
+              where: { userId: viewerId, tripId: { in: pageItems.map((t) => t.id) } },
+              select: { tripId: true },
+            })
+          ).map((r) => r.tripId.toString()),
+        )
+      : new Set<string>();
+
     return {
       items: pageItems.map((t) => ({
         tripId: t.id.toString(),
@@ -507,6 +519,8 @@ export class MapService {
         authorNickname: t.authorNickname,
         publishedAt: t.publishedAt,
         likeCount: t.likeCount,
+        saveCount: t.saveCount,
+        isSaved: savedIds.has(t.id.toString()),
         relevanceScore: t.relevanceScore,
       })),
       total,

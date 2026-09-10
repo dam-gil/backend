@@ -3,7 +3,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { BlockFilterService } from '../../common/moderation/block-filter.service';
 import { BehaviorLoggerService } from '../../common/behavior/behavior-logger.service';
 import { categoryOfCachedPlace } from '../map/map-category.util';
-import { DEFAULT_PAGE, paginateLookahead, sliceLookahead, toSkip } from '../../common/pagination/paginate';
+import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateLookahead, sliceLookahead, toSkip } from '../../common/pagination/paginate';
+import { PUBLIC_DIARY_FILTER } from '../../common/trip/public-diary.filter';
 
 /** 댓글 목록 기본 페이지 크기 — 기존 동작 유지(표준화 대상은 필드명이지 기본값이 아니다). */
 const COMMENTS_DEFAULT_PAGE_SIZE = 30;
@@ -192,5 +193,97 @@ export class SocialService {
     await this.prisma.savedPlace.deleteMany({ where: { userId, contentId } });
     void this.logPlaceBehavior(userId, contentId, 'PLACE_UNSAVE'); // MAP-BE-014 (best-effort)
     return { deleted: true };
+  }
+
+  // ── 다이어리 저장(북마크) — SavedPlace(장소 찜)와 같은 패턴 ──────────────────────
+  //
+  // 좋아요(Like)와는 다른 개념이다: 좋아요는 "이 다이어리 좋다"는 공개 반응이고, 저장은
+  // "나중에 다시 볼 것"이라는 개인 북마크다. MAP-BE-008 랭킹은 저장에 가장 큰 가중치(5)를 준다.
+
+  /**
+   * 저장 — 멱등(이미 저장돼 있어도 성공, 중복 행 안 생김).
+   * 공개·완성 다이어리만 저장할 수 있다: 초안이나 비공개를 저장해두면 나중에 목록에서 조용히
+   * 사라져 사용자가 "저장이 날아갔다"고 느낀다. 애초에 저장 시점에 막는다.
+   */
+  async saveTrip(userId: bigint, tripId: bigint) {
+    const trip = await this.prisma.trip.findFirst({
+      where: { id: tripId, ...PUBLIC_DIARY_FILTER },
+      select: { id: true },
+    });
+    // 존재 자체를 숨긴다(404-not-403) — 비공개 다이어리의 id 를 탐색으로 알아내지 못하게(§2-4).
+    if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '저장할 수 있는 다이어리를 찾을 수 없음' });
+
+    const existing = await this.prisma.savedDiary.findUnique({ where: { userId_tripId: { userId, tripId } } });
+    if (!existing) {
+      // 저장 행 + 집계 컬럼을 한 트랜잭션으로(toggleLike 와 동일 원칙) — 카운트가 어긋나지 않게.
+      await this.prisma.$transaction([
+        this.prisma.savedDiary.create({ data: { userId, tripId } }),
+        this.prisma.trip.update({ where: { id: tripId }, data: { saveCount: { increment: 1 } } }),
+      ]);
+    }
+    void this.behavior.fire({ userId, action: 'DIARY_SAVE', contentId: tripId.toString() }); // best-effort(§2-6)
+    return { saved: true, tripId: tripId.toString() };
+  }
+
+  /** 저장 해제 — 멱등(저장돼 있지 않아도 200). 저장 행이 실제로 있을 때만 카운트를 내린다. */
+  async unsaveTrip(userId: bigint, tripId: bigint) {
+    const existing = await this.prisma.savedDiary.findUnique({ where: { userId_tripId: { userId, tripId } } });
+    if (existing) {
+      await this.prisma.$transaction([
+        this.prisma.savedDiary.delete({ where: { userId_tripId: { userId, tripId } } }),
+        // 방어적으로 0 미만으로 안 내려가게 — 과거 데이터 정합이 깨져 있어도 음수는 만들지 않는다.
+        this.prisma.trip.updateMany({ where: { id: tripId, saveCount: { gt: 0 } }, data: { saveCount: { decrement: 1 } } }),
+      ]);
+    }
+    void this.behavior.fire({ userId, action: 'DIARY_UNSAVE', contentId: tripId.toString() });
+    return { deleted: true };
+  }
+
+  /**
+   * 내 저장 다이어리 목록.
+   *
+   * ⚠️ 저장한 뒤 비공개로 바뀌거나 삭제·미완성으로 회귀한 다이어리는 **빠진다**(PUBLIC_DIARY_FILTER).
+   * 저장 레코드는 남겨둔다 — 다시 공개되면 목록에 자연히 돌아온다.
+   * §3-2 라 saved_diaries 에 trip 관계가 없어서, tripId 를 모아 두 번째 쿼리로 가져온다(relatedTrips 와 동일).
+   */
+  async listSavedTrips(userId: bigint, page = DEFAULT_PAGE, pageSize = DEFAULT_PAGE_SIZE) {
+    const saved = await this.prisma.savedDiary.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      select: { tripId: true, createdAt: true },
+    });
+    const savedAtById = new Map(saved.map((s) => [s.tripId.toString(), s.createdAt]));
+
+    const visible = saved.length
+      ? await this.prisma.trip.findMany({
+          where: { id: { in: saved.map((s) => s.tripId) }, ...PUBLIC_DIARY_FILTER },
+          select: { id: true, userId: true, title: true, coverMediaId: true, publishedAt: true, likeCount: true, saveCount: true, areaCode: true },
+        })
+      : [];
+
+    // 정렬 기준은 "저장한 순서"다(다이어리 게시순이 아니라) — 두 번째 쿼리가 순서를 안 지켜주므로 여기서 되돌린다.
+    visible.sort((a, b) => (savedAtById.get(b.id.toString())!.getTime() - savedAtById.get(a.id.toString())!.getTime()));
+
+    const total = visible.length;
+    const pageRows = visible.slice(toSkip(page, pageSize), toSkip(page, pageSize) + pageSize);
+
+    const authorIds = [...new Set(pageRows.map((t) => t.userId))];
+    const authors = authorIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, nickname: true } })
+      : [];
+    const nickById = new Map(authors.map((a) => [a.id.toString(), a.nickname]));
+
+    const items = pageRows.map((t) => ({
+      tripId: t.id.toString(),
+      title: t.title,
+      authorNickname: nickById.get(t.userId.toString()) ?? null,
+      areaCode: t.areaCode,
+      publishedAt: t.publishedAt,
+      likeCount: t.likeCount,
+      saveCount: t.saveCount,
+      savedAt: savedAtById.get(t.id.toString()) ?? null,
+    }));
+
+    return { items, page, pageSize, hasNext: page * pageSize < total, total };
   }
 }

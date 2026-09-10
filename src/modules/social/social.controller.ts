@@ -2,10 +2,11 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, Post, Query, UseGua
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser, JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { CreateCommentDto, ListCommentsDto, SavePlaceDto } from './dto/social.dto';
+import { CreateCommentDto, ListCommentsDto, ListSavedTripsQueryDto, SavePlaceDto } from './dto/social.dto';
 import { SocialService } from './social.service';
 import { DeletedResponseDto } from '../../common/dto/deleted-response.dto';
-import { CommentDto, CommentsListResponseDto, SavedPlaceItemDto, SavePlaceResponseDto, ToggleLikeResponseDto } from './dto/social-response.dto';
+import { ErrorResponseDto } from '../../common/dto/error-response.dto';
+import { CommentDto, CommentsListResponseDto, SavedDiaryListResponseDto, SavedPlaceItemDto, SavePlaceResponseDto, SaveTripResponseDto, ToggleLikeResponseDto } from './dto/social-response.dto';
 
 // 좋아요·댓글·찜 — 경로가 /trips, /comments, /saves 로 갈려 클래스 프리픽스 없이 메서드별 전체 경로 사용.
 @ApiTags('social')
@@ -62,6 +63,41 @@ export class SocialController {
   @Get('saves')
   listSaves(@CurrentUser() u: AuthUser) {
     return this.social.listSaves(u.id);
+  }
+
+  // ── 다이어리 저장(북마크) ──
+  @ApiOperation({
+    summary: '다이어리 저장(북마크) — 멱등',
+    description:
+      '좋아요(POST /trips/{id}/likes)와 다른 개념이다 — 좋아요는 공개 반응, 저장은 개인 북마크다. ' +
+      '공개·완성된 다이어리만 저장할 수 있고, 그 외에는 존재를 숨기기 위해 404를 준다.',
+  })
+  @ApiParam({ name: 'id', description: '저장할 다이어리(여행) id' })
+  @ApiResponse({ status: 201, type: SaveTripResponseDto })
+  @ApiResponse({ status: 404, description: 'NOT_FOUND — 없거나, 비공개·미완성·삭제된 다이어리', type: ErrorResponseDto })
+  @Post('trips/:id/saves')
+  saveTrip(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    return this.social.saveTrip(u.id, BigInt(id));
+  }
+
+  @ApiOperation({ summary: '다이어리 저장 해제 — 멱등(저장돼 있지 않아도 200)' })
+  @ApiParam({ name: 'id', description: '저장 해제할 다이어리(여행) id' })
+  @ApiResponse({ status: 200, type: DeletedResponseDto })
+  @Delete('trips/:id/saves')
+  unsaveTrip(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number) {
+    return this.social.unsaveTrip(u.id, BigInt(id));
+  }
+
+  @ApiOperation({
+    summary: '내가 저장한 다이어리 목록(저장한 순서)',
+    description:
+      '⚠️ 저장한 뒤 비공개로 바뀌거나 삭제·미완성으로 회귀한 다이어리는 목록에서 빠진다. ' +
+      '저장 레코드 자체는 남아 있어서 다시 공개되면 목록에 돌아온다.',
+  })
+  @ApiResponse({ status: 200, type: SavedDiaryListResponseDto })
+  @Get('saves/trips')
+  listSavedTrips(@CurrentUser() u: AuthUser, @Query() q: ListSavedTripsQueryDto) {
+    return this.social.listSavedTrips(u.id, q.page, q.pageSize);
   }
 
   @ApiOperation({ summary: '장소 찜 해제' })

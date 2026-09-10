@@ -37,6 +37,8 @@ export const MAP_BEHAVIOR_ACTIONS = [
   'PLACE_SAVE', // 찜(006)
   'PLACE_UNSAVE', // 찜 해제(007)
   'PLACE_DETAIL_VIEW', // 장소 상세(005) — 마커를 탭하면 이게 호출되므로 사실상 마커 클릭과 동일 이벤트
+  'DIARY_SAVE', // 다이어리 저장(북마크) — PLACE_SAVE 와 대칭
+  'DIARY_UNSAVE', // 다이어리 저장 해제 — PLACE_UNSAVE 와 대칭
   'DIARY_IMPRESSION', // 관련 다이어리 목록 노출(008)
   'ROUTE_REQUEST', // 길찾기(010)
   'NAVIGATION_START', // 외부 안내 시작(013) — 자체 내비 미구현, 연결 시점만 기록

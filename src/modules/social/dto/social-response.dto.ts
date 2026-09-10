@@ -64,3 +64,29 @@ export class SavedPlaceItemDto {
   @ApiProperty({ type: PlaceCacheSummaryDto, nullable: true, description: 'place_cache 에 아직 없으면 null' })
   place!: PlaceCacheSummaryDto | null;
 }
+
+export class SaveTripResponseDto {
+  @ApiProperty({ example: true, description: '멱등 — 이미 저장돼 있어도 true' }) saved!: boolean;
+  @ApiProperty({ example: '1' }) tripId!: string;
+}
+
+/** 저장 다이어리 1건. 공개 목록과 같은 화이트리스트 원칙 — 내부 필드는 안 내보낸다. */
+export class SavedDiaryItemDto {
+  @ApiProperty({ example: '1' }) tripId!: string;
+  @ApiProperty({ nullable: true }) title!: string | null;
+  @ApiProperty({ nullable: true, description: '작성자 닉네임(조회 실패 시 null)' }) authorNickname!: string | null;
+  @ApiProperty({ nullable: true, description: 'TourAPI 시도 코드' }) areaCode!: number | null;
+  @ApiProperty({ nullable: true }) publishedAt!: string | null;
+  @ApiProperty() likeCount!: number;
+  @ApiProperty({ description: '이 다이어리를 저장한 사람 수' }) saveCount!: number;
+  @ApiProperty({ nullable: true, description: '내가 저장한 시각 — 목록 정렬 기준' }) savedAt!: string | null;
+}
+
+export class SavedDiaryListResponseDto {
+  @ApiProperty({ type: [SavedDiaryItemDto], description: '저장한 순서(최근 저장 우선)' }) items!: SavedDiaryItemDto[];
+  @ApiProperty({ example: 1 }) page!: number;
+  @ApiProperty({ example: 20 }) pageSize!: number;
+  @ApiProperty() hasNext!: boolean;
+  @ApiProperty({ description: '공개 상태인 저장 다이어리 총 개수(비공개 전환분 제외)' }) total!: number;
+}
+
