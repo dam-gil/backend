@@ -43,12 +43,13 @@ export class AccountService {
     const ownTrips = await this.prisma.trip.findMany({ where: { userId }, select: { id: true } });
     const ownTripIds = ownTrips.map((t) => t.id);
 
-    const [tripItemCount, mediaCount, likeCount, commentCount, savedPlaceCount, courseCount, behaviorLogCount, feedbackCount] = await Promise.all([
+    const [tripItemCount, mediaCount, likeCount, commentCount, savedPlaceCount, savedDiaryCount, courseCount, behaviorLogCount, feedbackCount] = await Promise.all([
       ownTripIds.length ? this.prisma.tripItem.count({ where: { tripId: { in: ownTripIds } } }) : 0,
       this.prisma.media.count({ where: { ownerId: userId } }),
       this.prisma.like.count({ where: { userId } }),
       this.prisma.comment.count({ where: { userId, deletedAt: null } }),
       this.prisma.savedPlace.count({ where: { userId } }),
+      this.prisma.savedDiary.count({ where: { userId } }),
       this.prisma.course.count({ where: { userId } }),
       this.prisma.behaviorLog.count({ where: { userId } }),
       this.prisma.feedback.count({ where: { userId } }),
@@ -63,6 +64,7 @@ export class AccountService {
         likes: likeCount,
         comments: commentCount,
         savedPlaces: savedPlaceCount,
+        savedDiaries: savedDiaryCount,
         courses: courseCount,
         behaviorLogs: behaviorLogCount,
         feedback: feedbackCount,
@@ -220,6 +222,8 @@ export class AccountService {
     }
     if (ownTripIds.length) {
       ops.push(this.prisma.like.deleteMany({ where: { tripId: { in: ownTripIds } } }));
+      // §2-1 — 내 다이어리가 하드삭제되므로 남이 그걸 저장해 둔 기록도 같이 지운다(orphan 방지).
+      ops.push(this.prisma.savedDiary.deleteMany({ where: { tripId: { in: ownTripIds } } }));
       ops.push(this.prisma.comment.deleteMany({ where: { tripId: { in: ownTripIds } } }));
       ops.push(this.prisma.tripDailyCourse.deleteMany({ where: { tripId: { in: ownTripIds } } }));
       if (ownTripItemIds.length) {
@@ -230,6 +234,7 @@ export class AccountService {
     ops.push(this.prisma.like.deleteMany({ where: { userId } }));
     ops.push(this.prisma.comment.deleteMany({ where: { userId } }));
     ops.push(this.prisma.savedPlace.deleteMany({ where: { userId } }));
+    ops.push(this.prisma.savedDiary.deleteMany({ where: { userId } })); // §2-1 — 내가 저장한 다이어리 기록
     ops.push(this.prisma.block.deleteMany({ where: { OR: [{ blockerId: userId }, { blockedId: userId }] } }));
     ops.push(this.prisma.trip.deleteMany({ where: { userId } }));
     await this.prisma.$transaction(ops);

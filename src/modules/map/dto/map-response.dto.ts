@@ -84,6 +84,12 @@ export class MapDiaryCardDto {
   @ApiProperty({ description: '작성자 닉네임(탈퇴 작성자의 다이어리는 목록에서 제외됨)' }) authorNickname!: string;
   @ApiProperty({ nullable: true }) publishedAt!: string | null;
   @ApiProperty() likeCount!: number;
+
+  @ApiProperty({ description: '이 다이어리를 저장(북마크)한 사람 수 — 랭킹 가중치가 가장 큰 신호' })
+  saveCount!: number;
+
+  @ApiProperty({ description: '현재 로그인 사용자가 저장했는지(장소 찜의 saved 와 같은 의미)' })
+  isSaved!: boolean;
   @ApiProperty({ description: '랭킹 점수 = 5×저장 + 3×좋아요 + 1×시청(각 항 log1p 감쇠). 아래 signals 참고' })
   relevanceScore!: number;
 }

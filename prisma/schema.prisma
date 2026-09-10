@@ -108,6 +108,7 @@ model Trip {
   coverMediaId BigInt?
   publishedAt  DateTime?
   likeCount    Int        @default(0)
+  saveCount    Int        @default(0) // 저장(북마크) 수 — Like 와 동일하게 집계 컬럼 + 트랜잭션 원자 증감
   commentCount Int        @default(0)
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt // MP-BE-003 흡수(P2, additive) — "최근수정순" 기준(안 A: Trip 자체 필드
@@ -699,6 +700,19 @@ model Comment {
 
   @@index([tripId, createdAt])
   @@map("comments")
+}
+
+// 다이어리 저장(북마크). SavedPlace(장소 찜)와 같은 모양 — 복합 PK, createdAt, @relation 없음(§3-2).
+// ⚠️ user-owned 모델이라 AccountService.deleteAccount() 의 purge ops 에 반드시 등록해야 한다(§2-1).
+//    누락하면 탈퇴 후 orphan 이 남는다.
+model SavedDiary {
+  userId    BigInt
+  tripId    BigInt
+  createdAt DateTime @default(now())
+
+  @@id([userId, tripId])
+  @@index([tripId]) // 저장수 집계·역조회용
+  @@map("saved_diaries")
 }
 
 model SavedPlace {

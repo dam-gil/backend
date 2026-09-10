@@ -30,7 +30,7 @@ export const MAP_DIARY_RANK_DAMPING = true;
 export type SignalAvailability = 'available' | 'not_collected';
 export const MAP_DIARY_SIGNALS: Record<'like' | 'save' | 'view', SignalAvailability> = {
   like: 'available',
-  save: 'not_collected', // 다이어리 저장 모델 자체가 없음
+  save: 'available', // SavedDiary(북마크) 신설로 실집계 — Trip.saveCount 집계 컬럼을 그대로 읽는다
   view: 'not_collected', // 집계 코드·데이터 모두 없음(위 주석 참고)
 };
 
