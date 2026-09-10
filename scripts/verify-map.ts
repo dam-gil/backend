@@ -388,9 +388,11 @@ async function main() {
     check('MAP-BE-008 점수가 좋아요에 따라 실제로 다름', typeof scoreHigh === 'number' && typeof scoreTie === 'number' && scoreHigh > scoreTie, `high=${scoreHigh} tie=${scoreTie}`);
 
     // signals 플래그(정직성)
+    // 2026-09-10 — SavedDiary(북마크) 신설로 save 가 'not_collected' → 'available' 로 바뀌었다.
+    // view 는 여전히 미집계라 그 사실을 계속 정직하게 노출해야 한다(전부 available 로 위장하면 안 됨).
     check(
-      'MAP-BE-008 signals 로 미집계 신호를 정직하게 노출',
-      diaries.json?.signals?.like === 'available' && diaries.json?.signals?.save === 'not_collected' && diaries.json?.signals?.view === 'not_collected',
+      'MAP-BE-008 signals 로 집계 상태를 정직하게 노출(save 는 실집계, view 는 아직 미집계)',
+      diaries.json?.signals?.like === 'available' && diaries.json?.signals?.save === 'available' && diaries.json?.signals?.view === 'not_collected',
       `signals=${JSON.stringify(diaries.json?.signals)} damping=${diaries.json?.damping}`,
     );
     await sleep(450);
