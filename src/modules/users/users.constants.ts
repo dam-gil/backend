@@ -1,9 +1,21 @@
 // MP-BE-001/002 흡수(P3) — 프로필(이름·소개) 서버검증 상수. MP 원안 값 그대로 채택(이미 확정된
 // 완료조건 숫자라 다를 이유 없음) — signup/updateMe 둘 다 이 상수를 공유해서 가입 시점과 수정
 // 시점의 이름 규칙이 서로 어긋나지 않게 한다. 기존 저장된 닉네임엔 소급 영향 없음(입력검증만).
-export const PROFILE_NAME_MIN_LENGTH = 1;
-export const PROFILE_NAME_MAX_LENGTH = 30;
-/** 한글/영문/숫자/공백만 허용(특수문자 금지) */
-export const PROFILE_NAME_PATTERN = /^[가-힣a-zA-Z0-9\s]+$/;
+export const PROFILE_NAME_MIN_LENGTH = 2;
+export const PROFILE_NAME_MAX_LENGTH = 20;
+
+/**
+ * 닉네임 허용 문자 — 인스타그램 핸들 스타일(영문·숫자·밑줄·점). 한글·공백·그 외 특수문자는 불가.
+ *
+ * ⚠️ 기존 저장값에는 소급 적용하지 않는다(grandfather) — 2026-09-11 실측 기준 활성 18명 중 3명이
+ * 이 규칙을 위반한다(한글 2, 공백 1, 전부 테스트·팀 계정). 저장된 닉네임을 강제로 바꾸면
+ * 그 유저의 표시 이름이 임의로 변하므로 건드리지 않고, **입력 검증만** 강화한다.
+ * 대신 그 유저가 닉네임을 "수정하려는 순간"에는 새 규칙을 통과해야 한다(의도된 동작).
+ */
+export const PROFILE_NAME_PATTERN = /^[a-zA-Z0-9._]+$/;
+
+/** 검증 실패 메시지 — 허용 문자를 사용자가 바로 알 수 있게 나열한다. */
+export const PROFILE_NAME_PATTERN_MESSAGE =
+  '닉네임은 영문·숫자·밑줄(_)·점(.)만 사용할 수 있습니다(한글·공백 불가).';
 
 export const PROFILE_BIO_MAX_LENGTH = 500;

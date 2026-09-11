@@ -42,7 +42,8 @@
     "public-contract:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-public-contract.ts",
     "pagination:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-pagination.ts",
     "public-diary:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-public-diary-filter.ts",
-    "saved-diary:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-saved-diary.ts"
+    "saved-diary:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-saved-diary.ts",
+    "nickname:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-nickname-rule.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",

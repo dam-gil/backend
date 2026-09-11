@@ -14,6 +14,7 @@ import { AgreementsDto, SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
 import { KakaoLoginDto } from './dto/kakao-login.dto';
 import { LogoutDto } from './dto/logout.dto';
+import { assertNicknameAvailable } from '../users/nickname.guard';
 
 /** 원문 저장 금지 — refresh 토큰 문자열의 sha256 해시만 RefreshToken.tokenHash 에 보관. */
 function hashToken(token: string): string {
@@ -49,6 +50,9 @@ export class AuthService {
 
     const exists = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (exists) throw new ConflictException({ code: 'EMAIL_TAKEN', message: '이미 가입된 이메일' });
+
+    // 닉네임은 활성 유저 사이에서 유일해야 한다(DB 부분 유니크 인덱스의 앱레벨 사전검사).
+    await assertNicknameAvailable(this.prisma, dto.nickname);
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
 

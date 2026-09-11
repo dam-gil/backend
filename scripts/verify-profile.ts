@@ -112,27 +112,34 @@ async function main() {
     const bioTooLong = await hit('/api/v1/users/me', { method: 'PATCH', token, body: { bio: 'a'.repeat(501) } });
     check('소개 501자는 400(최대 500자 검증)', bioTooLong.status === 400, `status=${bioTooLong.status}`);
 
-    // 이름 길이(1~30)/허용문자(한글·영문·숫자·공백) 서버검증 — BURST_LIMIT=5/2000ms라 매 호출 사이 페이싱
+    // 2026-09-11 — 닉네임 규칙이 인스타 핸들 스타일(^[a-zA-Z0-9._]+$, 2~20자)로 바뀌었다.
+    // 예전엔 한글·공백을 허용하고 1~30자였다. 규칙 변경이 의도된 것이므로 단언을 실제에 맞춘다.
+    // BURST_LIMIT=5/2000ms라 매 호출 사이 페이싱.
+    const VALID_NICK = `prof_verify.${TEST_USER}`.slice(0, 20);
     await sleep(2100);
-    const nicknameOk = await hit('/api/v1/users/me', { method: 'PATCH', token, body: { nickname: '정상 이름123' } });
-    check('허용문자(한글/영문/숫자/공백)로만 된 이름은 200', nicknameOk.status === 200 && nicknameOk.json?.nickname === '정상 이름123', `status=${nicknameOk.status}`);
+    const nicknameOk = await hit('/api/v1/users/me', { method: 'PATCH', token, body: { nickname: VALID_NICK } });
+    check('허용문자(영문/숫자/밑줄/점)로만 된 닉네임은 200', nicknameOk.status === 200 && nicknameOk.json?.nickname === VALID_NICK, `status=${nicknameOk.status} nick=${VALID_NICK}`);
 
     await sleep(450);
-    const nicknameTooLong = await hit('/api/v1/users/me', { method: 'PATCH', token, body: { nickname: '가'.repeat(31) } });
-    check('이름 31자는 400(최대 30자 검증)', nicknameTooLong.status === 400, `status=${nicknameTooLong.status}`);
+    const nicknameTooLong = await hit('/api/v1/users/me', { method: 'PATCH', token, body: { nickname: 'a'.repeat(21) } });
+    check('닉네임 21자는 400(최대 20자 검증)', nicknameTooLong.status === 400, `status=${nicknameTooLong.status}`);
 
     await sleep(450);
-    const nicknameEmpty = await hit('/api/v1/users/me', { method: 'PATCH', token, body: { nickname: '' } });
-    check('이름 0자는 400(최소 1자 검증)', nicknameEmpty.status === 400, `status=${nicknameEmpty.status}`);
+    const nicknameTooShort = await hit('/api/v1/users/me', { method: 'PATCH', token, body: { nickname: 'a' } });
+    check('닉네임 1자는 400(최소 2자 검증)', nicknameTooShort.status === 400, `status=${nicknameTooShort.status}`);
 
     await sleep(2100);
-    const nicknameBadChars = await hit('/api/v1/users/me', { method: 'PATCH', token, body: { nickname: '이름!@#$' } });
-    check('특수문자 포함 이름은 400(허용문자 검증)', nicknameBadChars.status === 400, `status=${nicknameBadChars.status}`);
+    const nicknameBadChars = await hit('/api/v1/users/me', { method: 'PATCH', token, body: { nickname: 'name!@#$' } });
+    check('특수문자 포함 닉네임은 400(허용문자 검증)', nicknameBadChars.status === 400, `status=${nicknameBadChars.status}`);
+
+    await sleep(450);
+    const nicknameKorean = await hit('/api/v1/users/me', { method: 'PATCH', token, body: { nickname: '한글닉' } });
+    check('한글 닉네임은 400(새 규칙에서 불허)', nicknameKorean.status === 400, `status=${nicknameKorean.status}`);
 
     // 변경 안 되고 그대로인지(위 거부된 시도들이 실제로 반영 안 됐는지)
     await sleep(450);
     const meFinal = await hit('/api/v1/users/me', { token });
-    check('거부된 이름 변경 시도는 반영 안 됨(직전 성공값 유지)', meFinal.json?.nickname === '정상 이름123', `nickname=${meFinal.json?.nickname}`);
+    check('거부된 닉네임 변경 시도는 반영 안 됨(직전 성공값 유지)', meFinal.json?.nickname === VALID_NICK, `nickname=${meFinal.json?.nickname}`);
   } finally {
     await app.close();
     await prisma.user.deleteMany({ where: { id: BigInt(TEST_USER) } });
