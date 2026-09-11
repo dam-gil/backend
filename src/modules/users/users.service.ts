@@ -5,6 +5,7 @@ import { ALL_AGREEMENT_DOC_TYPES, AGREEMENT_VERSION, REQUIRED_AGREEMENTS } from 
 import { UpdateAgreementsDto } from './dto/agreements.dto';
 import { UpdateMeDto } from './dto/update-me.dto';
 import { UpdateProfileDto } from './dto/profile.dto';
+import { assertNicknameAvailable } from './nickname.guard';
 
 @Injectable()
 export class UsersService {
@@ -27,6 +28,8 @@ export class UsersService {
   /** User 본체 수정(닉네임·소개, MP-BE-002) — 변경 시 updatedAt 자동 갱신(@updatedAt). 본인만(JWT 소유자 스코프). */
   async updateMe(userId: bigint, dto: UpdateMeDto) {
     if (dto.nickname === undefined && dto.bio === undefined) return this.me(userId);
+    // 본인은 제외 — 닉네임을 그대로 두고 bio 만 수정하는 경우가 막히면 안 된다.
+    if (dto.nickname !== undefined) await assertNicknameAvailable(this.prisma, dto.nickname, userId);
     const user = await this.prisma.user.update({
       where: { id: userId },
       data: {
