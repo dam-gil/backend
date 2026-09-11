@@ -84,7 +84,7 @@ async function main() {
 
   try {
     // ── 회귀: 실제 signup — 세션 A(=기기 1) ──
-    const signup = await hit('/api/v1/auth/signup', { method: 'POST', body: { email: EMAIL, password: PASSWORD, nickname: 'P5검증', agreements: AGREEMENTS } });
+    const signup = await hit('/api/v1/auth/signup', { method: 'POST', body: { email: EMAIL, password: PASSWORD, nickname: 'p5_verify', agreements: AGREEMENTS } });
     check('회귀 — signup 201 + 토큰쌍 발급', signup.status === 201 && typeof signup.json?.access === 'string' && typeof signup.json?.refresh === 'string', `status=${signup.status}`);
     const sessionA = signup.json as { access: string; refresh: string };
     const userId = BigInt(jwt.decode(sessionA.access) ? (jwt.decode(sessionA.access) as any).sub : 0);
@@ -161,7 +161,7 @@ async function main() {
     }
 
     // (1) 가입 직후 곧바로 로그인 — sleep 없이 연속 호출
-    const ssSignup = await hit('/api/v1/auth/signup', { method: 'POST', body: { email: SAME_SEC_EMAIL, password: PASSWORD, nickname: '동시발급검증', agreements: AGREEMENTS } });
+    const ssSignup = await hit('/api/v1/auth/signup', { method: 'POST', body: { email: SAME_SEC_EMAIL, password: PASSWORD, nickname: 'same_sec_verify', agreements: AGREEMENTS } });
     const ssLogin = await hit('/api/v1/auth/login', { method: 'POST', body: { email: SAME_SEC_EMAIL, password: PASSWORD } });
     const ssUserId = BigInt((jwt.decode(ssSignup.json.access) as any).sub);
     const sameSecond = (jwt.decode(ssSignup.json.refresh) as any).iat === (jwt.decode(ssLogin.json?.refresh ?? '') as any)?.iat;
