@@ -38,8 +38,10 @@ export class MapController {
   @ApiOperation({
     summary: '외부 안내(내비) 연결 파라미터 — MAP-BE-013',
     description:
-      '자체 turn-by-turn 은 구현하지 않는다 — 카카오내비 앱 딥링크/웹 폴백 URL 만 만들어 넘긴다. ' +
-      '안내 시작 전에 수단 지원 여부를 확인하고, 미지원이면 링크 없이 unsupported 상태를 반환한다. ' +
+      '자체 turn-by-turn 은 구현하지 않는다 — 카카오 앱 딥링크/웹 폴백 URL 만 만들어 넘긴다. ' +
+      '길찾기는 카카오에 전면 위임하므로 **네 수단(CAR·TRANSIT·WALK·BICYCLE) 전부** 유효한 링크를 준다 — ' +
+      'CAR 은 카카오내비 스킴(목적지 이름 포함), 나머지는 카카오맵 길찾기 스킴(by=publictransit|foot|bicycle). ' +
+      'in-app 폴리라인(POST /map/directions)은 모빌리티 REST 제약으로 여전히 CAR 전용 — 별개 기능이다. ' +
       'NAVIGATION_START 는 best-effort 로 기록되며 적재 실패가 안내 연결을 막지 않는다. ' +
       '⚠️ body 에 출발지(origin)를 보내지 말 것 — 내비 앱이 현위치를 알아서 출발지로 잡으므로 불필요하고, ' +
       '딥링크에 출발지를 싣지 않는다는 결정(DATA-009-④와 같은 취지)과도 맞지 않는다. destination·mode 만 보낸다.',
