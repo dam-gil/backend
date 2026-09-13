@@ -20,6 +20,35 @@ export const SUPPORTED_MODES: readonly TravelMode[] = ['CAR'];
 
 export const UNSUPPORTED_REASON = 'PROVIDER_UNSUPPORTED';
 
+/**
+ * MAP-BE-013 — **안내 연결(navigate) 전용** 지원수단. 위 SUPPORTED_MODES(모빌리티 REST 제약)와
+ * 의도적으로 분리한다.
+ *
+ * 이유: SUPPORTED_MODES 가 CAR 뿐인 건 "우리가 폴리라인을 그릴 수 있는 수단"의 한계일 뿐인데,
+ * navigate 는 경로를 직접 그리지 않고 **카카오 앱에 넘기기만** 한다. 카카오맵 URL 스킴은 도보·
+ * 대중교통·자전거를 모두 지원하므로(아래 KAKAOMAP_BY 참고) 모빌리티 REST 의 제약에 묶일 이유가 없다.
+ * directions(폴리라인)는 이 상수를 쓰지 않는다 — 그쪽은 SUPPORTED_MODES 그대로다.
+ */
+export const NAVIGATE_SUPPORTED_MODES: readonly TravelMode[] = TRAVEL_MODES;
+
+/**
+ * 카카오맵 URL 스킴의 이동수단 파라미터(`by`) 매핑.
+ * 출처: KakaoMapsSDK v2 for Android — URL Scheme 공식 문서
+ * https://apis.map.kakao.com/android_v2/docs/api-guide/urlscheme/
+ *   형식: kakaomap://route?sp={위도},{경도}&ep={위도},{경도}&by={car|publictransit|foot|bicycle}
+ *   ⚠️ 좌표는 **위도,경도** 순서다(모빌리티 REST 의 x=경도/y=위도와 반대 — 섞지 말 것).
+ */
+export const KAKAOMAP_BY: Record<TravelMode, string> = {
+  CAR: 'car',
+  TRANSIT: 'publictransit',
+  WALK: 'foot',
+  BICYCLE: 'bicycle',
+};
+
+export function isNavigateSupported(mode: TravelMode): boolean {
+  return NAVIGATE_SUPPORTED_MODES.includes(mode);
+}
+
 /** MAP-DATA-011 — 공통 경로 결과 구조(provider 중립). 다른 provider 를 붙여도 이 모양은 유지. */
 export interface NormalizedRoute {
   /** API 가 실제로 준 경로만 표기한다 — 가짜 대안을 만들어내지 않는다(011-⑥). */
@@ -145,19 +174,37 @@ export function buildNavigateParams(
   destination: LatLng,
   destinationName: string | undefined,
   mode: TravelMode,
-  isSupported: boolean,
 ): NavigateParams {
-  if (!isSupported) {
+  if (!isNavigateSupported(mode)) {
     return { mode, supported: false, reason: UNSUPPORTED_REASON, deepLink: null, webUrl: null, handoff: 'none' };
   }
-  // 카카오내비 스킴은 목적지 기준(출발지는 앱이 현위치를 씀) — 출발 좌표를 링크에 안 실어서
+
+  // 어느 스킴을 쓰든 출발지(sp)는 싣지 않는다 — 카카오 앱이 현위치를 출발지로 잡으므로 불필요하고,
   // 딥링크가 로그·클립보드로 새더라도 사용자의 현위치가 노출되지 않는다(DATA-009-④와 같은 취지).
   const name = encodeURIComponent(destinationName?.slice(0, 60) || '목적지');
+
+  // CAR 는 기존 카카오내비 경로를 그대로 둔다 — 내비 스킴은 목적지 '이름'을 실을 수 있어서
+  // 안내 화면에 실제 장소명이 뜬다(kakaomap://route 에는 이름 파라미터가 없다). 잘 동작하는
+  // 경로를 라벨까지 버려가며 통일할 이유가 없어 수단별로 스킴을 나눈다.
+  if (mode === 'CAR') {
+    return {
+      mode,
+      supported: true,
+      deepLink: `kakaonavi://navigate?name=${name}&x=${destination.lng}&y=${destination.lat}&coord_type=wgs84`,
+      webUrl: `https://map.kakao.com/link/to/${name},${destination.lat},${destination.lng}`,
+      handoff: 'external-navi',
+    };
+  }
+
+  // 도보·대중교통·자전거 — 카카오맵 길찾기 스킴. 좌표는 위도,경도 순서(KAKAOMAP_BY 주석 참고).
+  const ep = `${destination.lat},${destination.lng}`;
+  const by = KAKAOMAP_BY[mode];
   return {
     mode,
     supported: true,
-    deepLink: `kakaonavi://navigate?name=${name}&x=${destination.lng}&y=${destination.lat}&coord_type=wgs84`,
-    webUrl: `https://map.kakao.com/link/to/${name},${destination.lat},${destination.lng}`,
-    handoff: 'external-navi',
+    deepLink: `kakaomap://route?ep=${ep}&by=${by}`,
+    // 문서의 모바일웹 폴백은 http 표기지만 https 로 올린다 — iOS ATS 가 평문 http 를 막는다.
+    webUrl: `https://m.map.kakao.com/scheme/route?ep=${ep}&by=${by}`,
+    handoff: 'external-map',
   };
 }

@@ -658,11 +658,33 @@ async function main() {
     );
     await sleep(450);
 
-    const navUnsupported = await hit('/api/v1/map/directions/navigate', { method: 'POST', token, body: { origin: SEOUL, destination: NAMSAN, mode: 'WALK' } });
+    // MAP-BE-013 — 길찾기를 카카오 앱에 전면 위임하면서 navigate 는 directions(모빌리티 CAR-only)의
+    // 제약에서 분리됐다. 이제 도보·대중교통·자전거도 카카오맵 길찾기 스킴으로 유효한 링크를 준다
+    // (예전 단언: WALK 가 supported:false + 링크 null 이었음).
+    for (const [mode, by] of [['WALK', 'foot'], ['TRANSIT', 'publictransit'], ['BICYCLE', 'bicycle']] as const) {
+      const nav = await hit('/api/v1/map/directions/navigate', { method: 'POST', token, body: { destination: NAMSAN, mode } });
+      check(
+        `MAP-BE-013 ${mode} 은 카카오맵 스킴 딥링크·웹URL 을 준다(by=${by})`,
+        nav.json?.supported === true &&
+          String(nav.json?.deepLink).startsWith('kakaomap://route?ep=') &&
+          String(nav.json?.deepLink).includes(`&by=${by}`) &&
+          String(nav.json?.webUrl).startsWith('https://m.map.kakao.com/scheme/route?ep=') &&
+          // 출발지(sp)는 절대 싣지 않는다 — DATA-009-④
+          !String(nav.json?.deepLink).includes('sp=') &&
+          !String(nav.json?.webUrl).includes('sp='),
+        `body=${JSON.stringify(nav.json)}`,
+      );
+      await sleep(450);
+    }
+
+    // CAR 는 기존 카카오내비 경로 유지 — 목적지 라벨(name=)이 실리는 건 이 스킴뿐이라 안 건드렸다.
+    const navCar = await hit('/api/v1/map/directions/navigate', { method: 'POST', token, body: { destination: NAMSAN, mode: 'CAR' } });
     check(
-      'MAP-BE-013 미지원 수단은 링크 없이 unsupported',
-      navUnsupported.json?.supported === false && navUnsupported.json?.deepLink === null && navUnsupported.json?.webUrl === null,
-      `body=${JSON.stringify(navUnsupported.json)}`,
+      'MAP-BE-013 CAR 은 카카오내비 스킴 + 목적지 라벨 유지',
+      navCar.json?.supported === true &&
+        String(navCar.json?.deepLink).startsWith('kakaonavi://navigate?name=') &&
+        !String(navCar.json?.deepLink).includes('sp='),
+      `body=${JSON.stringify(navCar.json)}`,
     );
     await sleep(450);
     const navEvents = await prisma.behaviorLog.findMany({ where: { userId: BigInt(USER), action: 'NAVIGATION_START' } });

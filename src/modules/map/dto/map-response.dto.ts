@@ -162,9 +162,9 @@ export class NavigateResponseDto {
   @ApiProperty({ enum: [...TRAVEL_MODES], example: 'CAR' }) mode!: string;
   @ApiProperty() supported!: boolean;
   @ApiProperty({ required: false }) reason?: string;
-  @ApiProperty({ nullable: true, description: '카카오내비 앱 딥링크(모바일). 미지원 수단이면 null' })
+  @ApiProperty({ nullable: true, description: '카카오 앱 딥링크(모바일). CAR=kakaonavi://navigate, 그 외=kakaomap://route. 출발지는 싣지 않는다' })
   deepLink!: string | null;
-  @ApiProperty({ nullable: true, description: '웹 폴백 URL(앱 미설치 시). 미지원 수단이면 null' })
+  @ApiProperty({ nullable: true, description: '웹 폴백 URL(앱 미설치 시). CAR=map.kakao.com/link/to, 그 외=m.map.kakao.com/scheme/route' })
   webUrl!: string | null;
   @ApiProperty({ description: '자체 turn-by-turn 은 구현하지 않는다 — SDK/외부 앱으로 연결만 한다' })
   handoff!: string;

@@ -106,7 +106,9 @@ export class MapService {
     // 대신 fallback("목적지")만 떴다. placeId 가 오면(선택 필드다) 캐시에서 이름을 채운다.
     // 조회는 행동로그 축 보강과 **같은 한 번**으로 끝낸다 — 결과를 아래로 넘겨 중복 쿼리를 만들지 않는다.
     const place = await this.lookupRoutePlace(destination.placeId);
-    const params = buildNavigateParams(destination, place?.title ?? undefined, mode, this.directions.isSupported(mode));
+    // 지원수단 판정은 buildNavigateParams 내부(NAVIGATE_SUPPORTED_MODES)에서 한다 — 예전에는
+    // directions.isSupported(=모빌리티 REST 제약, CAR 뿐)를 넘겨서 도보·대중교통까지 막혔다.
+    const params = buildNavigateParams(destination, place?.title ?? undefined, mode);
     void this.logRouteBehavior(userId, 'NAVIGATION_START', destination.placeId, { mode, supported: params.supported }, place);
     return params;
   }
