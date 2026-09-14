@@ -4,7 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { BlockFilterService } from '../../common/moderation/block-filter.service';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateLookahead, sliceLookahead, toSkip } from '../../common/pagination/paginate';
 import { PUBLISHED_DIARY_FILTER } from '../../common/trip/public-diary.filter';
-import { mediaDerivativeKey } from '../media/media-derivative';
+import { mediaDerivativeKey, mediaVariantKey } from '../media/media-derivative';
 import { PUBLIC_MEDIA_CACHE_CONTROL, PUBLIC_S3_PRESIGN_TTL_SECONDS } from '../media/media.constants';
 import { S3Service } from '../../integrations/s3/s3.service';
 
@@ -79,7 +79,8 @@ export class FeedService {
     const coverMedia = coverIds.length
       ? await this.prisma.media.findMany({
           where: { id: { in: coverIds }, status: 'ready' },
-          select: { id: true, storageKey: true },
+          // mime 은 응답에 안 나간다 — 사진/영상 분기용 내부 컬럼.
+          select: { id: true, storageKey: true, mime: true },
         })
       : [];
     // presign 은 로컬 서명 계산이라 네트워크가 없다 — 건수만큼 돌려도 왕복이 늘지 않는다.
@@ -88,7 +89,11 @@ export class FeedService {
     await Promise.all(
       coverMedia.map(async (m) => {
         const id = m.id.toString();
-        coverUrlById.set(id, await this.s3.presignGet(m.storageKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL));
+        // 피드 카드도 list(480px) — 원본(평균 1.4MB)을 카드마다 내려주면 스크롤이 그대로 느려진다.
+        coverUrlById.set(
+          id,
+          await this.s3.presignGet(mediaVariantKey(m.storageKey, m.mime, 'list'), PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL),
+        );
         // 피드 카드 썸네일은 list(480px) — 원본은 1~2.5MB 라 목록에 쓰면 안 된다.
         renderedUrlById.set(
           id,
