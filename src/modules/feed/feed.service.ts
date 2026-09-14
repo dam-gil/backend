@@ -4,12 +4,16 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { BlockFilterService } from '../../common/moderation/block-filter.service';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateLookahead, sliceLookahead, toSkip } from '../../common/pagination/paginate';
 import { PUBLISHED_DIARY_FILTER } from '../../common/trip/public-diary.filter';
+import { mediaDerivativeKey } from '../media/media-derivative';
+import { PUBLIC_MEDIA_CACHE_CONTROL, PUBLIC_S3_PRESIGN_TTL_SECONDS } from '../media/media.constants';
+import { S3Service } from '../../integrations/s3/s3.service';
 
 @Injectable()
 export class FeedService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly blockFilter: BlockFilterService,
+    private readonly s3: S3Service,
   ) {}
 
   /** 개인 피드 — 내 모든 여행(공개범위 무관, 삭제된 여행 제외), 최근 생성순. */
@@ -54,6 +58,16 @@ export class FeedService {
     const authorIds = [...new Set(trips.map((t) => t.userId))];
     const tripIds = trips.map((t) => t.id);
 
+    // 표지 URL 을 목록 응답에 직접 실어 보낸다(A안) — 예전엔 coverMediaId(raw id)만 줘서 프론트가
+    // 카드마다 /public/trips/{id} 를 한 번씩 더 불러 URL 을 얻었다(N+1 왕복). 여기서 배치로 한 번에
+    // presign 하면 그 왕복이 통째로 사라진다.
+    const coverIds = [
+      ...new Set(
+        trips
+          .flatMap((t) => [t.coverMediaId, t.renderedCoverMediaId])
+          .filter((v): v is bigint => v != null),
+      ),
+    ];
     const [authors, myLikes] = await Promise.all([
       authorIds.length
         ? this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, nickname: true } })
@@ -62,6 +76,27 @@ export class FeedService {
         ? this.prisma.like.findMany({ where: { userId: viewerId, tripId: { in: tripIds } }, select: { tripId: true } })
         : Promise.resolve([]),
     ]);
+    const coverMedia = coverIds.length
+      ? await this.prisma.media.findMany({
+          where: { id: { in: coverIds }, status: 'ready' },
+          select: { id: true, storageKey: true },
+        })
+      : [];
+    // presign 은 로컬 서명 계산이라 네트워크가 없다 — 건수만큼 돌려도 왕복이 늘지 않는다.
+    const coverUrlById = new Map<string, string>();
+    const renderedUrlById = new Map<string, string>();
+    await Promise.all(
+      coverMedia.map(async (m) => {
+        const id = m.id.toString();
+        coverUrlById.set(id, await this.s3.presignGet(m.storageKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL));
+        // 피드 카드 썸네일은 list(480px) — 원본은 1~2.5MB 라 목록에 쓰면 안 된다.
+        renderedUrlById.set(
+          id,
+          await this.s3.presignGet(mediaDerivativeKey(m.storageKey, 'list'), PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL),
+        );
+      }),
+    );
+
     const nickById = new Map(authors.map((a) => [a.id, a.nickname]));
     const likedSet = new Set(myLikes.map((l) => l.tripId));
 
@@ -71,7 +106,10 @@ export class FeedService {
       authorNickname: nickById.get(t.userId) ?? null,
       title: t.title,
       areaCode: t.areaCode,
-      coverMediaId: t.coverMediaId,
+      coverMediaId: t.coverMediaId, // 기존 계약 유지(프론트 사용처 확인 전까지 그대로 둔다)
+      coverUrl: t.coverMediaId != null ? (coverUrlById.get(t.coverMediaId.toString()) ?? null) : null,
+      renderedCoverUrl:
+        t.renderedCoverMediaId != null ? (renderedUrlById.get(t.renderedCoverMediaId.toString()) ?? null) : null,
       visibility: t.visibility,
       likeCount: t.likeCount,
       commentCount: t.commentCount,

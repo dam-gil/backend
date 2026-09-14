@@ -21,6 +21,7 @@ export const PUBLIC_TRIP_SELECT = {
   startedAt: true,
   endedAt: true,
   areaCode: true,
+  renderedCoverMediaId: true, // 렌더 표지 presign 용 — coverMediaId 와 같이 응답에는 안 넣는다
   coverMediaId: true, // presigned coverUrl 을 만들기 위해 조회만 하고 응답에는 안 넣는다
   publishedAt: true,
   likeCount: true,
@@ -52,7 +53,12 @@ export type PublicTripRow = Prisma.TripGetPayload<{ select: typeof PUBLIC_TRIP_S
  *   - startDate/endDate : 사용자가 입력한 여행 "기간"(날짜만, 미입력이면 null)
  * startDate 가 없는 여행도 있어서 startedAt 이 유일한 기간 신호가 되는 경우가 있다 — 둘 다 내보낸다.
  */
-export function toPublicTrip(row: PublicTripRow, coverUrl: string | null, authorNickname: string | null) {
+export function toPublicTrip(
+  row: PublicTripRow,
+  coverUrl: string | null,
+  authorNickname: string | null,
+  renderedCoverUrl: string | null = null,
+) {
   return {
     id: row.id.toString(),
     userId: row.userId.toString(),
@@ -69,5 +75,8 @@ export function toPublicTrip(row: PublicTripRow, coverUrl: string | null, author
     coverTitleFont: row.coverTitleFont,
     coverStickerLayout: row.coverStickerLayout,
     coverUrl,
+    // 표지 꾸미기 스냅샷(있으면 목록 카드가 합성 없이 바로 그린다). 없으면 null —
+    // coverUrl 은 배경 원본 그대로라 오버로드하지 않는다(편집기 이중렌더 방지).
+    renderedCoverUrl,
   };
 }
