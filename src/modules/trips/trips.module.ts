@@ -16,6 +16,6 @@ import { DiaryEditorStateService } from './diary-editor-state.service';
   ],
   controllers: [TripsController, PublicTripsController], // PublicTripsController — TR-BE-013 흡수(P6), 가드 없음
   providers: [TripsService, JwtAuthGuard, DailyCourseService, IdempotencyInterceptor, DiaryEditorStateService], // TR-BE-012(P5)/014(P6) · MP 흡수(P1)
-  exports: [TripsService],
+  exports: [TripsService, DailyCourseService], // DailyCourseService — scripts/recompute-daily-courses.ts 가 app.get() 으로 꺼내 쓴다
 })
 export class TripsModule {}
