@@ -75,8 +75,93 @@ export class KakaoLocalService {
     return withRetry((attempt) => this.searchByCategoryOnce(categoryGroupCode, x, y, radius, size, attempt));
   }
 
+  /**
+   * 키워드 장소 검색(`/search/keyword.json`) — 사진 태깅용 "내 주변 키워드 검색".
+   *
+   * TourAPI searchKeyword2 는 관광 데이터셋이라 일반 상호 리콜이 거의 없다(2026-09-15 실측:
+   * "스타벅스" 2건, "속초 카페" 0건). 반면 카카오는 카페·식당 롱테일을 덮고 **거리순 정렬과
+   * 중심좌표까지의 distance 값을 네이티브로** 준다.
+   *
+   * ⚠️ sort='distance' 는 x·y 가 있어야만 쓸 수 있다(카카오 제약). 좌표가 없으면 정확도순으로
+   * 폴백하고, 그때는 응답에 distance 필드도 안 온다.
+   * ⚠️ x=경도, y=위도 다(위/경도 순서가 바뀌면 엉뚱한 지역이 나온다).
+   */
+  async searchByKeyword(
+    query: string,
+    opts: { x?: string; y?: string; radius?: number; size?: number } = {},
+  ): Promise<KakaoSearchResult> {
+    return withRetry((attempt) => this.searchByKeywordOnce(query, opts, attempt));
+  }
+
   async coord2RegionCode(x: string, y: string): Promise<KakaoRegionResult> {
     return withRetry((attempt) => this.coord2RegionCodeOnce(x, y, attempt));
+  }
+
+  private async searchByKeywordOnce(
+    query: string,
+    opts: { x?: string; y?: string; radius?: number; size?: number },
+    attempt: number,
+  ): Promise<KakaoSearchResult> {
+    if (!this.key) throw new KakaoApiError('KAKAO_REST_KEY 미설정', 'CONFIG', false);
+
+    const hasCoords = !!opts.x && !!opts.y;
+    const qs = new URLSearchParams({
+      query,
+      size: String(Math.min(opts.size ?? 15, 15)), // 카카오 상한 15
+    });
+    if (hasCoords) {
+      qs.set('x', opts.x!);
+      qs.set('y', opts.y!);
+      qs.set('radius', String(Math.min(opts.radius ?? 20000, 20000))); // 카카오 상한 20km
+      qs.set('sort', 'distance'); // 좌표가 있을 때만 허용된다
+    }
+    // 좌표가 없으면 sort 를 안 보낸다 → 카카오 기본값 accuracy(정확도순). distance 필드도 안 온다.
+    const url = `${BASE}/search/keyword.json?${qs.toString()}`;
+
+    const maskedParams = maskSensitiveParams({ query, x: opts.x, y: opts.y, radius: opts.radius, size: opts.size, sort: hasCoords ? 'distance' : 'accuracy' });
+    const startedAtNs = process.hrtime.bigint();
+    const logResult = (success: boolean, extra: Record<string, unknown>) => {
+      const durationMs = Math.round((Number(process.hrtime.bigint() - startedAtNs) / 1e6) * 100) / 100;
+      logStructured(this.logger, success ? 'log' : 'warn', 'external_api_call', {
+        service: 'kakao-local',
+        op: 'search/keyword',
+        params: maskedParams,
+        durationMs,
+        success,
+        attempt,
+        ...extra,
+      });
+      void this.stats.record('kakao', success);
+    };
+
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: { Authorization: `KakaoAK ${this.key}` },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (e) {
+      logResult(false, { error: summarizeErrorDetail((e as Error).message) });
+      throw new KakaoApiError(`요청 실패: ${(e as Error).message}`, 'KAKAO_UPSTREAM', true);
+    }
+
+    const text = await res.text();
+    let json: any;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      logResult(false, { httpStatus: res.status, error: summarizeErrorDetail(text) });
+      throw new KakaoApiError('JSON 파싱 실패: ' + summarizeErrorDetail(text), 'KAKAO_UPSTREAM', false);
+    }
+    if (!res.ok) {
+      const message = json?.message ?? summarizeErrorDetail(text);
+      logResult(false, { httpStatus: res.status, error: message });
+      throw new KakaoApiError(`API ${res.status}: ${message}`, String(res.status), res.status >= 500);
+    }
+
+    const items = json?.documents ?? [];
+    logResult(true, { httpStatus: res.status, resultCount: items.length });
+    return { totalCount: json?.meta?.total_count ?? 0, items };
   }
 
   private async searchByCategoryOnce(

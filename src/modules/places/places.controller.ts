@@ -1,7 +1,7 @@
 import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
-import { KakaoPlaceUpsertResponseDto, UpsertKakaoPlaceDto } from './dto/kakao-place.dto';
+import { KakaoPlaceUpsertResponseDto, NearbySearchResponseDto, UpsertKakaoPlaceDto } from './dto/kakao-place.dto';
 import { PlacesService } from './places.service';
 import { PlaceDetailResponseDto, TourApiResultDto } from './dto/place-response.dto';
 import { FestivalDetailResponseDto, FestivalListResponseDto } from './dto/festival-response.dto';
@@ -39,6 +39,44 @@ export class PlacesController {
   @Get('places/search')
   search(@Query('q') q: string, @Query('type') type?: string, @Query('rows') rows?: string) {
     return this.places.search(q, type, rows ?? '12');
+  }
+
+  @ApiOperation({
+    summary: '내 주변 키워드 장소 검색(사진 태깅용)',
+    description:
+      '카페·식당 등 일반 상호를 **가까운 순**으로 찾는다. lat/lng 를 주면 거리순(sort=distance)으로 ' +
+      '정렬되고 각 항목에 distanceMeters(미터)가 실린다 — 프론트가 따로 정렬할 필요가 없다. ' +
+      '좌표를 안 주면 정확도순으로 폴백하고 distanceMeters 는 null 이다. ' +
+      '결과의 `kakaoPlace` 를 그대로 POST /places/from-kakao 에 넘겨 contentId 를 받고, ' +
+      'PATCH /trips/{id}/items/{itemId}/location 에 쓰면 태깅이 완성된다. ' +
+      '⚠️ 관광지 검색은 GET /places/search(TourAPI)를 계속 쓸 것 — 용도가 다르다. ' +
+      '이 라우트는 우리 카카오 일일 쿼터를 쓰므로 인증이 필요하다(익명 호출이 쿼터를 소진하면 ' +
+      'AI 코스 생성·카테고리 검색까지 같이 막힌다).',
+  })
+  @ApiBearerAuth('access-token')
+  @ApiResponse({ status: 200, type: NearbySearchResponseDto })
+  @ApiResponse({ status: 400, description: 'VALIDATION — q 누락' })
+  @ApiResponse({ status: 503, description: 'KAKAO_QUOTA_EXCEEDED — 일일 카카오 한도 초과' })
+  @ApiQuery({ name: 'q', required: true, description: '검색 키워드(상호명 등)' })
+  @ApiQuery({ name: 'lat', required: false, description: '중심 위도. lng 와 함께 주면 거리순 정렬' })
+  @ApiQuery({ name: 'lng', required: false, description: '중심 경도' })
+  @ApiQuery({ name: 'radius', required: false, description: '반경(m). 미지정 20000, 카카오 상한 20000' })
+  @ApiQuery({ name: 'size', required: false, description: '개수(1~15). 미지정 15' })
+  @UseGuards(JwtAuthGuard)
+  @Get('places/nearby-search')
+  nearbySearch(
+    @Query('q') q: string,
+    @Query('lat') lat?: string,
+    @Query('lng') lng?: string,
+    @Query('radius') radius?: string,
+    @Query('size') size?: string,
+  ) {
+    return this.places.nearbySearch(q, {
+      lat,
+      lng,
+      radius: radius ? Number(radius) : undefined,
+      size: size ? Number(size) : undefined,
+    });
   }
 
   @ApiOperation({

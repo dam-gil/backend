@@ -119,6 +119,73 @@ export class PlacesService {
     return this.tour.call(op, params);
   }
 
+  /**
+   * MAP — 내 주변 키워드 장소 검색(카카오 Local `keyword.json`).
+   *
+   * 사진 태깅용이다. TourAPI searchKeyword2 는 관광 데이터셋이라 일반 상호 리콜이 거의 없어
+   * (2026-09-15 실측: "스타벅스" 2건, "속초 카페" 0건) 카페·식당을 고를 수가 없었다.
+   * 카카오는 롱테일을 덮고 거리순 정렬·distance 값을 네이티브로 준다.
+   *
+   * 좌표가 오면 거리순(sort=distance), 없으면 정확도순으로 폴백한다 — 후자는 distance 가 null.
+   * 응답에는 정규화 필드와 함께 `kakaoPlace`(카카오 원본 그대로)를 실어 보낸다. 프론트가 그걸
+   * 손대지 않고 POST /places/from-kakao 에 넘기면 place_cache 승격 → contentId → PATCH location
+   * 으로 이어진다(필드명을 중간에서 바꾸면 매핑 실수가 난다).
+   *
+   * ⚠️ 기존 /places/search(TourAPI 관광 검색)는 건드리지 않는다 — 용도가 다르다.
+   */
+  async nearbySearch(q: string, opts: { lat?: string; lng?: string; radius?: number; size?: number }) {
+    const query = (q ?? '').trim();
+    if (!query) {
+      throw new HttpException({ code: 'VALIDATION', message: 'q 는 필수' }, HttpStatus.BAD_REQUEST);
+    }
+
+    // 카카오 x=경도, y=위도 — 우리 파라미터(lat/lng)와 순서가 반대다. 여기서 한 번만 뒤집는다.
+    const x = opts.lng?.trim() || undefined;
+    const y = opts.lat?.trim() || undefined;
+    const hasCoords = !!x && !!y;
+
+    const quota = await this.cache.consumeQuota(KAKAO_DAILY_QUOTA, 'kakao');
+    if (!quota.allowed) {
+      throw new HttpException(
+        { code: 'KAKAO_QUOTA_EXCEEDED', message: `일일 카카오 Local 한도 초과(${quota.count})` },
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+
+    const result = await this.kakao.searchByKeyword(query, { x, y, radius: opts.radius, size: opts.size });
+
+    const items = (result.items ?? []).map((doc: Record<string, any>) => ({
+      kakaoId: String(doc.id ?? ''),
+      placeName: doc.place_name ?? null,
+      // 카카오 x=경도/y=위도 → 우리 계약(lat/lng)으로 정규화.
+      lat: doc.y != null && String(doc.y).trim() ? Number(doc.y) : null,
+      lng: doc.x != null && String(doc.x).trim() ? Number(doc.x) : null,
+      addressName: doc.address_name ?? null,
+      roadAddressName: doc.road_address_name ?? null,
+      categoryGroupCode: doc.category_group_code || null,
+      categoryName: doc.category_name ?? null,
+      // 카카오가 계산해 준 중심좌표까지 거리(미터). 좌표를 안 줬으면 카카오도 안 준다.
+      distanceMeters: doc.distance != null && String(doc.distance).trim() ? Number(doc.distance) : null,
+      // POST /places/from-kakao 가 그대로 받는 원본 — 프론트는 이 객체를 건드리지 말고 통과시킬 것.
+      kakaoPlace: {
+        id: String(doc.id ?? ''),
+        place_name: doc.place_name ?? undefined,
+        x: doc.x != null ? String(doc.x) : undefined,
+        y: doc.y != null ? String(doc.y) : undefined,
+        road_address_name: doc.road_address_name || undefined,
+        address_name: doc.address_name || undefined,
+        category_group_code: doc.category_group_code || undefined,
+      },
+    }));
+
+    return {
+      query,
+      sort: hasCoords ? 'distance' : 'accuracy',
+      totalCount: result.totalCount,
+      items,
+    };
+  }
+
   /** 카카오 Local 실호출 래퍼: 쿼터 소비(별도 카운터) → 초과 시 503 */
   private async callKakaoGuarded(categoryGroupCode: string, x: string, y: string, radius: number, size: number) {
     const quota = await this.cache.consumeQuota(KAKAO_DAILY_QUOTA, 'kakao');

@@ -70,3 +70,39 @@ export class KakaoPlaceUpsertResponseDto {
   regionId!: number | null;
   @ApiProperty({ example: 'kakao' }) source!: string;
 }
+
+/** 내 주변 키워드 검색 결과 1건. */
+export class NearbySearchItemDto {
+  @ApiProperty({ example: '23226341', description: '카카오 place id' }) kakaoId!: string;
+  @ApiProperty({ nullable: true }) placeName!: string | null;
+  @ApiProperty({ nullable: true, description: '위도(카카오 y 를 정규화)' }) lat!: number | null;
+  @ApiProperty({ nullable: true, description: '경도(카카오 x 를 정규화)' }) lng!: number | null;
+  @ApiProperty({ nullable: true }) addressName!: string | null;
+  @ApiProperty({ nullable: true }) roadAddressName!: string | null;
+  @ApiProperty({ nullable: true, description: 'CE7=카페 FD6=음식점 등' }) categoryGroupCode!: string | null;
+  @ApiProperty({ nullable: true, description: '카카오 분류 전체 경로' }) categoryName!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description: '중심좌표까지 거리(미터). lat/lng 를 안 보내면 null — 그땐 정확도순이라 거리 개념이 없다',
+  })
+  distanceMeters!: number | null;
+
+  @ApiProperty({
+    type: UpsertKakaoPlaceDto,
+    description:
+      '⚠️ 카카오 원본 그대로. 이 객체를 **손대지 말고** POST /places/from-kakao 의 body 로 넘길 것 — ' +
+      '필드명을 중간에서 바꾸면 매핑 실수가 난다. 거기서 받은 contentId 를 ' +
+      'PATCH /trips/{id}/items/{itemId}/location 에 쓰면 핀·장소명·상세·관련 다이어리가 붙는다.',
+  })
+  kakaoPlace!: UpsertKakaoPlaceDto;
+}
+
+export class NearbySearchResponseDto {
+  @ApiProperty({ example: '스타벅스' }) query!: string;
+  @ApiProperty({ enum: ['distance', 'accuracy'], description: 'lat/lng 를 주면 distance(거리순), 없으면 accuracy(정확도순)' })
+  sort!: string;
+  @ApiProperty({ description: '카카오가 보고한 전체 매칭 수' }) totalCount!: number;
+  @ApiProperty({ type: [NearbySearchItemDto], description: 'sort 기준 정렬됨 — 프론트가 다시 정렬할 필요 없다' })
+  items!: NearbySearchItemDto[];
+}
