@@ -1,5 +1,7 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard';
+import { KakaoPlaceUpsertResponseDto, UpsertKakaoPlaceDto } from './dto/kakao-place.dto';
 import { PlacesService } from './places.service';
 import { PlaceDetailResponseDto, TourApiResultDto } from './dto/place-response.dto';
 import { FestivalDetailResponseDto, FestivalListResponseDto } from './dto/festival-response.dto';
@@ -37,6 +39,27 @@ export class PlacesController {
   @Get('places/search')
   search(@Query('q') q: string, @Query('type') type?: string, @Query('rows') rows?: string) {
     return this.places.search(q, type, rows ?? '12');
+  }
+
+  @ApiOperation({
+    summary: '카카오에서 고른 장소를 캐시에 등록하고 contentId 발급',
+    description:
+      '사진에 위치를 태깅할 때 쓴다. 카카오 로컬 API 의 place 객체를 그대로 보내면 place_cache 에 ' +
+      'upsert 하고 `contentId`(= `kakao_{카카오 place id}`)를 돌려준다. ' +
+      '⚠️ 그 contentId 를 PATCH /trips/{id}/items/{itemId}/location 의 placeContentId 로 넘길 것 — ' +
+      '카카오 raw place id 를 직접 넣으면 place_cache miss 라 장소명·지도 상세·관련 다이어리가 끊긴다. ' +
+      'contentId 가 카카오 id 에서 결정적으로 파생돼 같은 장소를 몇 번 보내도 중복 행이 생기지 않는다(멱등). ' +
+      '이 라우트만 인증이 필요하다(캐시에 행을 만드는 쓰기라서 — 나머지 조회 라우트는 그대로 공개).',
+  })
+  @ApiBearerAuth('access-token')
+  @ApiBody({ type: UpsertKakaoPlaceDto })
+  @ApiResponse({ status: 200, type: KakaoPlaceUpsertResponseDto })
+  @ApiResponse({ status: 400, description: 'VALIDATION — id 누락 또는 좌표가 한국 범위 밖(x=경도/y=위도 확인)' })
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Post('places/from-kakao')
+  upsertFromKakao(@Body() dto: UpsertKakaoPlaceDto) {
+    return this.places.upsertFromKakao(dto);
   }
 
   @ApiOperation({ summary: '장소 상세(공통정보+소개+이미지+주변 추천+소속 코스)' })

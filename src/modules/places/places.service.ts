@@ -6,6 +6,8 @@ import { KakaoLocalService, KakaoSearchResult } from '../../integrations/kakao-l
 import { RegionsService } from '../regions/regions.service';
 import { PlaceCacheService } from './place-cache.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { evaluatePlaceCoordinate } from './place-coordinate-quality';
+import { UpsertKakaoPlaceDto } from './dto/kakao-place.dto';
 
 // 캐시 TTL(초) — docs/04_BACKEND_DESIGN §6.1
 const TTL = {
@@ -168,6 +170,59 @@ export class PlacesService {
   }
 
   /** 키워드 검색 */
+  /**
+   * 카카오에서 고른 장소를 place_cache 에 승격하고 contentId 를 돌려준다.
+   *
+   * 왜 필요한가: 사진에 위치를 태깅할 때 카카오 raw place id 를 그대로 placeContentId 에 넣으면
+   * place_cache miss 라 일자별 코스의 장소명이 비고(핀만 뜸) 지도 상세·관련 다이어리도 끊긴다.
+   * 이 엔드포인트를 한 번 거치면 캐시에 행이 생겨서 이름·좌표·상세·관련 다이어리가 전부 붙는다.
+   *
+   * upsert 로직은 기존 upsertKakaoItems() 를 그대로 호출한다(재구현하지 않음) — contentId 가
+   * `kakao_{id}` 로 결정적이라 같은 장소를 몇 번 보내도 같은 행이 갱신될 뿐 중복이 안 생긴다.
+   * 그 함수는 실패를 삼키고 void 를 반환하므로, upsert 뒤 되읽어 성공 여부를 판정한다.
+   */
+  async upsertFromKakao(dto: UpsertKakaoPlaceDto) {
+    const id = String(dto.id ?? '').trim();
+    if (!id) {
+      throw new HttpException({ code: 'VALIDATION', message: 'id 는 필수' }, HttpStatus.BAD_REQUEST);
+    }
+
+    // 좌표는 있으면 한국 범위인지 확인한다(축제 시드의 isSearchable 판정과 같은 함수) — 0,0 이나
+    // x/y 를 뒤집어 보낸 값이 그대로 캐시에 박히면 지도에 엉뚱한 핀이 생긴다.
+    const lat = dto.y != null && String(dto.y).trim() ? Number(dto.y) : null;
+    const lng = dto.x != null && String(dto.x).trim() ? Number(dto.x) : null;
+    if (lat != null || lng != null) {
+      const quality = evaluatePlaceCoordinate(lat, lng);
+      if (!quality.isSearchable) {
+        throw new HttpException(
+          { code: 'VALIDATION', message: '좌표가 유효한 한국 범위가 아닙니다(x=경도, y=위도 확인)', detail: { lat, lng, status: quality.status } },
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
+
+    await this.placeCache.upsertKakaoItems([{ ...dto, id }], dto.category_group_code ?? '');
+
+    const row = await this.placeCache.findByContentId(`kakao_${id}`);
+    if (!row) {
+      throw new HttpException(
+        { code: 'PLACE_UPSERT_FAILED', message: '장소를 캐시에 저장하지 못했습니다' },
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+
+    return {
+      contentId: row.contentId,
+      title: row.title,
+      addr1: row.addr1,
+      lat: row.lat,
+      lng: row.lng,
+      placeType: row.placeType,
+      regionId: row.regionId,
+      source: row.source,
+    };
+  }
+
   async search(q: string, type?: string, rows = '12'): Promise<TourApiResult> {
     if (!q) throw new HttpException({ code: 'VALIDATION', message: 'q 는 필수' }, HttpStatus.BAD_REQUEST);
     const key = `tour:search:${q}:${type ?? 'all'}:${rows}`;

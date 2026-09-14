@@ -1,0 +1,72 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+
+/**
+ * 카카오 로컬 API 의 place 객체를 **그대로** 받는다.
+ *
+ * 필드명을 우리 식으로 바꾸지 않는 이유: 프론트가 카카오 응답을 그대로 넘길 수 있어야 매핑 실수가
+ * 안 생기고, 서버도 기존 upsertOneKakaoItem() 이 읽는 키와 1:1 이라 변환 계층이 필요 없다.
+ */
+export class UpsertKakaoPlaceDto {
+  @ApiProperty({ example: '23226341', description: '카카오 place id — place_cache contentId 가 `kakao_{id}` 로 파생된다(멱등키)' })
+  @IsString()
+  @MaxLength(64)
+  id!: string;
+
+  @ApiPropertyOptional({ example: '솔향한송정카페', description: '장소명' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  place_name?: string;
+
+  @ApiPropertyOptional({ example: '128.9473094259', description: '경도(카카오 x). 위도와 바뀌지 않게 주의' })
+  @IsOptional()
+  @IsString()
+  x?: string;
+
+  @ApiPropertyOptional({ example: '37.7726104945', description: '위도(카카오 y)' })
+  @IsOptional()
+  @IsString()
+  y?: string;
+
+  @ApiPropertyOptional({ description: '도로명 주소 — 있으면 지번보다 우선. 주소에서 regionId 가 파생된다' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  road_address_name?: string;
+
+  @ApiPropertyOptional({ description: '지번 주소' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  address_name?: string;
+
+  @ApiPropertyOptional({
+    enum: ['CE7', 'FD6'],
+    description:
+      '카카오 카테고리 그룹 코드. CE7=카페 → placeType=cafe, FD6=음식점 → food, 그 외/미지정 → unknown. ' +
+      'unknown 이어도 지도 카테고리는 OTHER 로 파생돼 마커·검색에 정상 노출된다(숙박만 지도에서 제외됨).',
+  })
+  @IsOptional()
+  @IsIn(['CE7', 'FD6'])
+  category_group_code?: string;
+}
+
+export class KakaoPlaceUpsertResponseDto {
+  @ApiProperty({
+    example: 'kakao_23226341',
+    description:
+      '⚠️ 이 값을 PATCH /trips/{id}/items/{itemId}/location 의 placeContentId 로 사용할 것. ' +
+      '카카오 raw place id 를 그대로 넣으면 place_cache 에 없어서 지도 상세·관련 다이어리가 끊긴다.',
+  })
+  contentId!: string;
+
+  @ApiProperty({ nullable: true }) title!: string | null;
+  @ApiProperty({ nullable: true, description: '도로명 우선 주소' }) addr1!: string | null;
+  @ApiProperty({ nullable: true }) lat!: number | null;
+  @ApiProperty({ nullable: true }) lng!: number | null;
+  @ApiProperty({ nullable: true, description: 'cafe | food | unknown' }) placeType!: string | null;
+  @ApiProperty({ nullable: true, description: '주소(시군구→시도) 또는 좌표에서 파생. 못 풀면 null' })
+  regionId!: number | null;
+  @ApiProperty({ example: 'kakao' }) source!: string;
+}
