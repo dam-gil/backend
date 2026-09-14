@@ -22,6 +22,7 @@ import { SIDO_SEED } from '../regions/region-seed-data';
 import { PUBLIC_TRIP_ITEM_SELECT, PUBLIC_TRIP_SELECT, toPublicTrip } from './public-trip.serialization';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateLookahead, paginateWithTotal, sliceLookahead, toSkip } from '../../common/pagination/paginate';
 import { PUBLISHED_DIARY_FILTER } from '../../common/trip/public-diary.filter';
+import { mediaDerivativeKey } from '../media/media-derivative';
 
 // MP-BE-003 흡수(P2) — Trip.areaCode(TourAPI 시도 코드) → 시도명. TripRegion/Region(canonical, AI-DATA-001
 // 장소·코스추천 태깅용)과는 다른 목적이라 재사용 안 함(대부분 미시딩 상태이기도 함).
@@ -128,6 +129,14 @@ export class TripsService {
         const cover = await tx.media.findUnique({ where: { id: trip.coverMediaId }, select: { status: true } });
         if (!cover || cover.status !== 'ready') {
           issues.push({ type: 'MEDIA_NOT_READY', mediaId: trip.coverMediaId.toString(), context: 'cover' });
+        }
+      }
+
+      // 렌더 표지도 게시 전 참조 무결성 대상 — 목록 썸네일로 바로 나가는 이미지라 ready 여야 한다.
+      if (trip.renderedCoverMediaId != null) {
+        const rendered = await tx.media.findUnique({ where: { id: trip.renderedCoverMediaId }, select: { status: true } });
+        if (!rendered || rendered.status !== 'ready') {
+          issues.push({ type: 'MEDIA_NOT_READY', mediaId: trip.renderedCoverMediaId.toString(), context: 'renderedCover' });
         }
       }
 
@@ -253,7 +262,21 @@ export class TripsService {
       : [];
     const mediaIdByItemId = new Map(media.map((m) => [m.tripItemId, m.id]));
     const itemsWithMedia = items.map((i) => ({ ...i, mediaId: mediaIdByItemId.get(i.id)?.toString() ?? null }));
-    return { ...trip, items: itemsWithMedia, regionIds: regions.map((r) => r.regionId) };
+
+    // 본인 조회라 짧은 TTL·private 캐시(006 접근제어) — 공개 경로의 1시간 TTL 을 쓰지 않는다.
+    // 편집 재진입에서 표지 한 장을 크게 띄우므로 detail(1080px).
+    let renderedCoverUrl: string | null = null;
+    if (trip.renderedCoverMediaId != null) {
+      const rendered = await this.prisma.media.findFirst({
+        where: { id: trip.renderedCoverMediaId, status: 'ready' },
+        select: { storageKey: true },
+      });
+      renderedCoverUrl = rendered
+        ? await this.s3.presignGet(mediaDerivativeKey(rendered.storageKey, 'detail'), S3_PRESIGN_TTL_SECONDS, PRIVATE_MEDIA_CACHE_CONTROL)
+        : null;
+    }
+
+    return { ...trip, items: itemsWithMedia, regionIds: regions.map((r) => r.regionId), renderedCoverUrl };
   }
 
   async update(userId: bigint, tripId: bigint, dto: UpdateTripDto) {
@@ -434,10 +457,24 @@ export class TripsService {
       coverMediaId = media.id;
     }
 
+    // 렌더 표지도 배경과 똑같이 소유자·ready 를 확인한다 — 남의 미디어 지정 차단, 인코딩 미완료
+    // 이미지가 목록 썸네일로 새어나가는 것 방지.
+    let renderedCoverMediaId: bigint | undefined;
+    if (dto.renderedCoverMediaId != null) {
+      const media = await this.prisma.media.findUnique({ where: { id: BigInt(dto.renderedCoverMediaId) } });
+      if (!media) throw new NotFoundException({ code: 'MEDIA_NOT_FOUND', message: '미디어를 찾을 수 없음' });
+      if (media.ownerId !== userId) throw new ForbiddenException({ code: 'FORBIDDEN', message: '본인 미디어만 표지로 지정할 수 있음' });
+      if (media.status !== 'ready') {
+        throw new ConflictException({ code: 'MEDIA_NOT_READY', message: `미디어가 아직 처리 중이거나 실패함(${media.status})` });
+      }
+      renderedCoverMediaId = media.id;
+    }
+
     // TR-SRV-007 — 새 표지는 정리 후보에서 해제, 밀려나는 이전 표지는 이 시점부터 유예기간 시작
     // (tripItemId 로 어딘가 붙어있진 않은지 방어적으로 확인 — 정상 흐름에선 표지 미디어는 tripItemId
     // 가 없지만, 혹시라도 있으면 그쪽 참조가 우선이라 orphanedAt 을 건드리지 않는다).
     const previousCoverMediaId = trip.coverMediaId;
+    const previousRenderedCoverMediaId = trip.renderedCoverMediaId;
     return this.prisma.$transaction(async (tx) => {
       if (coverMediaId != null) {
         await tx.media.update({ where: { id: coverMediaId }, data: { orphanedAt: null } });
@@ -448,10 +485,21 @@ export class TripsService {
           data: { orphanedAt: new Date() },
         });
       }
+      // 렌더 표지도 같은 규칙 — 새 것은 정리 후보에서 해제, 밀려난 것은 유예기간 시작.
+      if (renderedCoverMediaId != null) {
+        await tx.media.update({ where: { id: renderedCoverMediaId }, data: { orphanedAt: null } });
+      }
+      if (previousRenderedCoverMediaId != null && previousRenderedCoverMediaId !== renderedCoverMediaId) {
+        await tx.media.updateMany({
+          where: { id: previousRenderedCoverMediaId, tripItemId: null },
+          data: { orphanedAt: new Date() },
+        });
+      }
       return tx.trip.update({
         where: { id: tripId },
         data: {
           ...(coverMediaId != null ? { coverMediaId } : {}),
+          ...(renderedCoverMediaId != null ? { renderedCoverMediaId } : {}),
           ...(dto.titleFont !== undefined ? { coverTitleFont: dto.titleFont } : {}),
           ...(dto.stickerLayout !== undefined ? { coverStickerLayout: dto.stickerLayout as Prisma.InputJsonValue } : {}),
         },
@@ -513,13 +561,28 @@ export class TripsService {
     const { rows: pageTrips, hasNext } = sliceLookahead(trips, pageSize);
 
     const coverMediaIds = pageTrips.map((t) => t.coverMediaId).filter((id): id is bigint => id != null);
-    const coverMedia = coverMediaIds.length
-      ? await this.prisma.media.findMany({ where: { id: { in: coverMediaIds }, status: 'ready' }, select: { id: true, storageKey: true } })
+    // 렌더 표지도 같이 모아 한 번에 조회한다(카드당 추가 쿼리 금지 — 기존 배치 패턴 그대로).
+    const renderedIds = [...new Set(pageTrips.map((t) => t.renderedCoverMediaId).filter((v): v is bigint => v != null))];
+    const allCoverIds = [...new Set([...coverMediaIds, ...renderedIds])];
+    const coverMedia = allCoverIds.length
+      ? await this.prisma.media.findMany({ where: { id: { in: allCoverIds }, status: 'ready' }, select: { id: true, storageKey: true } })
       : [];
     const coverUrlById = new Map(
       await Promise.all(
         coverMedia.map(
           async (m) => [m.id.toString(), await this.s3.presignGet(m.storageKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL)] as const,
+        ),
+      ),
+    );
+    // 카드 썸네일은 list(480px) 파생본 — 원본(1~2.5MB)을 목록에 깔면 스크롤이 그대로 느려진다.
+    const renderedUrlById = new Map(
+      await Promise.all(
+        coverMedia.map(
+          async (m) =>
+            [
+              m.id.toString(),
+              await this.s3.presignGet(mediaDerivativeKey(m.storageKey, 'list'), PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL),
+            ] as const,
         ),
       ),
     );
@@ -536,6 +599,7 @@ export class TripsService {
         t,
         t.coverMediaId != null ? (coverUrlById.get(t.coverMediaId.toString()) ?? null) : null,
         nicknameById.get(t.userId.toString()) ?? null,
+        t.renderedCoverMediaId != null ? (renderedUrlById.get(t.renderedCoverMediaId.toString()) ?? null) : null,
       ),
     );
     return paginateLookahead(items, page, pageSize, hasNext);
@@ -590,10 +654,19 @@ export class TripsService {
       coverUrl = cover ? await this.s3.presignGet(cover.storageKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL) : null;
     }
 
+    // 상세는 표지 한 장을 크게 보여주는 화면이라 detail(1080px) 파생본을 쓴다(목록은 list/480).
+    let renderedCoverUrl: string | null = null;
+    if (trip.renderedCoverMediaId != null) {
+      const rendered = await this.prisma.media.findFirst({ where: { id: trip.renderedCoverMediaId, status: 'ready' }, select: { storageKey: true } });
+      renderedCoverUrl = rendered
+        ? await this.s3.presignGet(mediaDerivativeKey(rendered.storageKey, 'detail'), PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL)
+        : null;
+    }
+
     const author = await this.prisma.user.findUnique({ where: { id: trip.userId }, select: { nickname: true } });
 
     return {
-      ...toPublicTrip(trip, coverUrl, author?.nickname ?? null),
+      ...toPublicTrip(trip, coverUrl, author?.nickname ?? null, renderedCoverUrl),
       items: itemsWithMedia,
       regionIds: regions.map((r) => r.regionId),
     };

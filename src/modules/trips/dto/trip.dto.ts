@@ -62,6 +62,13 @@ export class ConfirmItemLocationDto {
 // TR-BE-010 흡수(P5) — 표지 편집. coverMediaId는 기존 필드(Trip.coverMediaId) 재사용.
 export class SetTripCoverDto {
   @IsOptional() @Type(() => Number) @IsInt() @IsPositive() coverMediaId?: number;
+  /**
+   * 표지 꾸미기 결과를 프론트가 스냅샷(react-native-view-shot 등)으로 올린 평탄화 이미지의 Media id.
+   * coverMediaId(배경 원본)와 겸하지 않는다 — 겸하면 편집기가 합성 결과 위에 스티커를 또 얹는다.
+   * ⚠️ UpdateTripDto 가 아니라 여기에 두는 이유: 전역 ValidationPipe({whitelist:true}) 가 DTO 에
+   * 없는 필드를 200 을 주면서 조용히 버리므로(2026-09-13 startDate 사례), 표지 전용 DTO 에 명시한다.
+   */
+  @IsOptional() @Type(() => Number) @IsInt() @IsPositive() renderedCoverMediaId?: number;
   @IsOptional() @IsString() @MaxLength(50) titleFont?: string;
   @IsOptional() @IsObject() stickerLayout?: Record<string, unknown>;
 }

@@ -141,8 +141,16 @@ export class PublicTripDto {
   @ApiProperty({ nullable: true, type: Object, description: 'TR-BE-010 — 표지 스티커 레이아웃(자유 JSON)' })
   coverStickerLayout!: Record<string, unknown> | null;
 
-  @ApiProperty({ nullable: true, description: '표지 이미지 presigned URL(공개 TTL). 표지가 없거나 인코딩 미완이면 null' })
+  @ApiProperty({ nullable: true, description: '표지 배경 사진 presigned URL(원본, 공개 TTL). 표지가 없거나 인코딩 미완이면 null' })
   coverUrl!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      '표지 꾸미기 결과 스냅샷의 presigned URL — 목록은 list(480px), 상세는 detail(1080px) 파생본. ' +
+      '스냅샷이 없으면 null 이므로 coverUrl 로 폴백할 것. coverUrl 은 배경 원본 그대로라 이 값과 역할이 다르다.',
+  })
+  renderedCoverUrl!: string | null;
 }
 
 /** 공개 여행 상세의 기록 1건 — 내부 편집 필드(clientKey·isExcluded 등)는 나가지 않는다. */

@@ -7,6 +7,20 @@ export class FeedItemDto {
   @ApiProperty({ nullable: true }) title!: string | null;
   @ApiProperty({ nullable: true }) areaCode!: number | null;
   @ApiProperty({ nullable: true, example: null }) coverMediaId!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description: '표지 배경 사진 presigned URL(원본). 표지가 없거나 인코딩 미완이면 null',
+  })
+  coverUrl!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      '표지 꾸미기 결과 스냅샷의 presigned URL(list 480px 파생본) — 목록 카드가 합성 없이 바로 그린다. ' +
+      '아직 스냅샷을 올리지 않은 다이어리면 null 이므로 coverUrl 로 폴백할 것.',
+  })
+  renderedCoverUrl!: string | null;
   @ApiProperty({ example: 'public', description: 'private | public' }) visibility!: string;
   @ApiProperty() likeCount!: number;
   @ApiProperty() commentCount!: number;
