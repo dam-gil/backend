@@ -36,7 +36,7 @@ function assertShape(label: string, body: any, extraAllowed: string[] = []) {
 async function main() {
   const U = 91100n, V = 91101n;
   for (const [id, em, nick] of [[U, 'pg-a', '페이징검증'], [V, 'pg-b', '페이징타인']] as const) {
-    await prisma.user.upsert({ where: { id: id as bigint }, create: { id: id as bigint, email: `${em}@test.local`, nickname: nick }, update: { deletedAt: null, status: 'active', nickname: nick } });
+    await prisma.user.upsert({ where: { id: id as bigint }, create: { id: id as bigint, email: `${em}@test.local`, nickname: nick, isTest: true }, update: { deletedAt: null, status: 'active', nickname: nick } });
   }
   await prisma.trip.deleteMany({ where: { userId: { in: [U, V] } } });
 

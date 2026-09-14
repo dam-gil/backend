@@ -81,7 +81,7 @@ async function main() {
     await prisma.behaviorLog.deleteMany({ where: { userId: BigInt(id) } });
     await prisma.user.upsert({
       where: { id: BigInt(id) },
-      create: { id: BigInt(id), email: `map-verify-${id}@test.local`, nickname: `지도검증${id}` },
+      create: { id: BigInt(id), email: `map-verify-${id}@test.local`, nickname: `지도검증${id}`, isTest: true },
       update: { deletedAt: null, status: 'active' },
     });
   }
@@ -318,7 +318,7 @@ async function main() {
     for (const id of [DIARY_AUTHOR, WITHDRAWN_AUTHOR]) {
       await prisma.user.upsert({
         where: { id: BigInt(id) },
-        create: { id: BigInt(id), email: `map-diary-${id}@test.local`, nickname: `작성자${id}` },
+        create: { id: BigInt(id), email: `map-diary-${id}@test.local`, nickname: `작성자${id}`, isTest: true },
         update: { deletedAt: null, status: 'active', nickname: `작성자${id}` },
       });
     }

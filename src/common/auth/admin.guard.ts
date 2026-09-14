@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { AuthUser } from './jwt-auth.guard';
+import { adminUserIds } from './admin-ids';
 
 /**
  * 운영자 전용 가드. JwtAuthGuard 뒤에 배치(req.user 필요).
@@ -15,10 +16,7 @@ export class AdminGuard implements CanActivate {
   canActivate(ctx: ExecutionContext): boolean {
     const req = ctx.switchToHttp().getRequest<Request & { user?: AuthUser }>();
     const uid = req.user?.id;
-    const ids = (this.config.get<string>('ADMIN_USER_IDS') ?? '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const ids = adminUserIds(this.config); // 파싱은 admin-ids.ts 단일 소스(사용자 검색도 같은 목록을 쓴다)
     if (uid != null && ids.includes(uid.toString())) return true;
     throw new ForbiddenException({ code: 'FORBIDDEN', message: '운영자 권한이 필요함' });
   }

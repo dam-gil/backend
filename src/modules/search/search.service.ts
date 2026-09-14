@@ -1,4 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { adminUserIdsAsBigInt } from '../../common/auth/admin-ids';
 import { Prisma } from '@prisma/client';
 import { S3Service } from '../../integrations/s3/s3.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -64,6 +66,7 @@ export class SearchService {
     private readonly prisma: PrismaService,
     private readonly s3: S3Service,
     private readonly trips: TripsService,
+    private readonly config: ConfigService,
   ) {}
 
   async searchRegions(dto: SearchQueryDto) {
@@ -264,10 +267,16 @@ export class SearchService {
       throw new BadRequestException('q는 필수입니다.');
     }
 
+    // 운영자 계정은 지우지 않고 검색에서만 뺀다 — 테스트 계정(isTest)과는 성격이 달라 축을 분리한다.
+    const adminIds = adminUserIdsAsBigInt(this.config);
+
     const where: Prisma.UserWhereInput = {
       nickname: { contains: query, mode: 'insensitive' },
       status: 'active',
       deletedAt: null,
+      // 배포 스모크·검증 스크립트가 만든 계정 제외(계정 자체는 살아 있고 다른 기능은 그대로 동작).
+      isTest: false,
+      ...(adminIds.length ? { id: { notIn: adminIds } } : {}),
     };
 
     const [total, users] = await this.prisma.$transaction([
