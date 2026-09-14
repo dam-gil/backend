@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BlockFilterService } from '../../common/moderation/block-filter.service';
 import { BehaviorLoggerService } from '../../common/behavior/behavior-logger.service';
@@ -285,5 +286,83 @@ export class SocialService {
     }));
 
     return { items, page, pageSize, hasNext: page * pageSize < total, total };
+  }
+
+  /**
+   * 내가 좋아요한 다이어리 목록 — 좋아요 누른 시각 최신순.
+   *
+   * ⚠️ 왜 $queryRaw 인가: Like 는 §3-2 스칼라 FK 정책이라 `trip: {...}` 관계 필터를 쓸 수 없다
+   * (Like·Trip 어느 쪽에도 @relation 이 없다). listSavedTrips() 는 그래서 좋아요/저장을 **전량**
+   * 메모리로 올린 뒤 잘라내는데, 저장은 건수가 적어 견뎠지만 좋아요는 한 사용자가 수천 건을 누를 수
+   * 있어 같은 방식을 물려받으면 안 된다. 관계를 새로 다는 건 FK 제약 마이그레이션 + 정책 변경이라
+   * 범위를 넘으므로, 조인과 LIMIT/OFFSET 을 SQL 로 내려 **쿼리 레벨에서 페이지네이션**한다
+   * (place-cache.service / map-bbox.source 의 기존 $queryRaw 패턴과 동일).
+   *
+   * 공개 판정 네 조건은 PUBLIC_DIARY_FILTER 와 같은 의미를 SQL 로 옮긴 것이다 — 좋아요한 뒤
+   * 비공개·삭제·미완성으로 바뀐 다이어리는 목록에서 빠지고, 다시 공개되면 자연히 돌아온다
+   * (Like 레코드 자체는 건드리지 않는다). 필터를 손으로 옮긴 만큼 public-diary.filter.ts 가
+   * 바뀌면 여기도 같이 고쳐야 한다.
+   *
+   * where 의 선두가 l."userId" 라 likes 복합 PK(userId, tripId) 인덱스가 그대로 먹는다 — 추가 인덱스 불필요.
+   */
+  async listLikedTrips(userId: bigint, page = DEFAULT_PAGE, pageSize = DEFAULT_PAGE_SIZE) {
+    const skip = toSkip(page, pageSize);
+
+    // 컬럼은 Trip/Like 스키마와 1:1 — $queryRaw 는 타입 검사 밖이라 스키마 변경 시 여기도 확인할 것.
+    type LikedTripRow = {
+      id: bigint; // trips.id
+      userId: bigint; // trips."userId" (작성자)
+      title: string | null; // trips.title
+      areaCode: number | null; // trips."areaCode"
+      publishedAt: Date | null; // trips."publishedAt"
+      likeCount: number; // trips."likeCount"
+      saveCount: number; // trips."saveCount"
+      likedAt: Date; // likes."createdAt" — 정렬 기준
+    };
+
+    // hasNext 판정을 위해 한 건 더 읽는다(count 쿼리를 따로 돌지 않는다 — feed 와 같은 정책).
+    const rows = await this.prisma.$queryRaw<LikedTripRow[]>(Prisma.sql`
+      SELECT t."id",
+             t."userId",
+             t."title",
+             t."areaCode",
+             t."publishedAt",
+             t."likeCount",
+             t."saveCount",
+             l."createdAt" AS "likedAt"
+        FROM "likes" l
+        JOIN "trips" t ON t."id" = l."tripId"
+       WHERE l."userId" = ${userId}
+         AND t."visibility" = 'public'::"Visibility"
+         AND t."status" = 'completed'::"TripStatus"
+         AND t."isDeleted" = false
+         AND t."publishedAt" IS NOT NULL
+       ORDER BY l."createdAt" DESC, t."id" DESC
+       LIMIT ${pageSize + 1} OFFSET ${skip}
+    `);
+
+    const { rows: pageRows, hasNext } = sliceLookahead(rows, pageSize);
+
+    // 작성자는 관계가 없어 별도 배치 조회(카드당 추가 쿼리 금지 — listSavedTrips 와 동일 패턴).
+    const authorIds = [...new Set(pageRows.map((t) => t.userId))];
+    const authors = authorIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, nickname: true } })
+      : [];
+    const nickById = new Map(authors.map((a) => [a.id.toString(), a.nickname]));
+
+    const items = pageRows.map((t) => ({
+      tripId: t.id.toString(),
+      title: t.title,
+      authorNickname: nickById.get(t.userId.toString()) ?? null,
+      areaCode: t.areaCode,
+      publishedAt: t.publishedAt,
+      likeCount: t.likeCount,
+      saveCount: t.saveCount,
+      likedAt: t.likedAt,
+    }));
+
+    // total 은 내지 않는다 — 정확한 총계는 같은 조인의 COUNT(*) 를 매 페이지 더 도는 비용이라,
+    // lookahead 로 얻는 hasNext 로 충분하다(feed.service 와 같은 정책).
+    return { items, page, pageSize, hasNext };
   }
 }
