@@ -33,6 +33,8 @@
     "media:cleanup": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/media-cleanup.ts",
     "daily-course:recompute": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/recompute-daily-courses.ts",
     "daily-course:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-daily-course-kst.ts",
+    "festival-region:backfill": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/backfill-festival-region.ts",
+    "festival-region:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-festival-address-region.ts",
     "festivals:sync": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/preprocess-festivals.ts",
     "documents:seed": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/seed-service-documents.ts",
     "settings:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-settings.ts",
