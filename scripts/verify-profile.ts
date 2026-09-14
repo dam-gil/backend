@@ -68,7 +68,7 @@ async function main() {
 
   await prisma.user.upsert({
     where: { id: BigInt(TEST_USER) },
-    create: { id: BigInt(TEST_USER), email: `verify-profile-${TEST_USER}@test.local`, nickname: '프로필검증' },
+    create: { id: BigInt(TEST_USER), email: `verify-profile-${TEST_USER}@test.local`, nickname: '프로필검증', isTest: true },
     update: { deletedAt: null, status: 'active', email: `verify-profile-${TEST_USER}@test.local`, nickname: '프로필검증', bio: null },
   });
 

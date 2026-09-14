@@ -67,6 +67,18 @@ model User {
   // MP-BE-001/002 흡수(P3, additive, nullable — 백필 불필요) — 마이페이지 소개글.
   bio String?
 
+  /**
+   * 배포 스모크·검증 스크립트가 만든 계정 표시. true 면 GET /search/users 결과에서 제외된다.
+   *
+   * 계정을 지우지 않고 플래그로 거르는 이유: 스모크 계정은 배포 검증에 계속 쓰이고(로그인·업로드 등
+   * 다른 기능은 그대로 동작해야 한다), soft-delete 하면 그 계정이 쓴 공개 다이어리의 작성자까지
+   * "(탈퇴한 사용자)" 로 바뀐다. 검색 노출만 끄는 게 목적이라 별도 축으로 둔다.
+   *
+   * 운영자 계정(ADMIN_USER_IDS)은 이 플래그를 쓰지 않는다 — 테스트 계정이 아니라 성격이 달라서
+   * 검색 제외는 admin id 목록으로 따로 처리한다(개념 분리).
+   */
+  isTest Boolean @default(false)
+
   @@unique([provider, providerId])
   @@map("users")
 }

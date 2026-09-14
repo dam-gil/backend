@@ -39,13 +39,13 @@ async function cleanup() {
 async function main() {
   await cleanup();
   // 활성 유저 1명이 닉네임을 선점
-  await prisma.user.create({ data: { id: EXISTING, email: 'nickrule-taken@test.local', nickname: TAKEN_NICK } });
+  await prisma.user.create({ data: { id: EXISTING, email: 'nickrule-taken@test.local', nickname: TAKEN_NICK, isTest: true } });
   // grandfather 대상: 새 규칙 위반 닉네임을 DB 에 직접 심는다(입력 경로로는 이제 못 만든다)
-  await prisma.user.create({ data: { id: LEGACY, email: 'nickrule-legacy@test.local', nickname: '한글 닉네임' } });
+  await prisma.user.create({ data: { id: LEGACY, email: 'nickrule-legacy@test.local', nickname: '한글 닉네임', isTest: true } });
   // 탈퇴자 2명이 같은 닉네임 — 부분 유니크가 아니면 존재 자체가 불가능한 상태
   for (const id of [DEL_A, DEL_B]) {
     await prisma.user.create({
-      data: { id, email: `deleted+${id}@deleted.local`, nickname: '(탈퇴한 사용자)', status: 'deleted', deletedAt: new Date() },
+      data: { id, email: `deleted+${id}@deleted.local`, nickname: '(탈퇴한 사용자)', status: 'deleted', deletedAt: new Date(), isTest: true },
     });
   }
 
