@@ -34,6 +34,25 @@ interface RegionTarget {
   sigunguCode: string;
 }
 
+/**
+ * 전국조회 모드(--nationwide)용 가상 target.
+ *
+ * 왜 필요한가: TourAPI 축제 데이터는 areacode/sigungucode 가 대부분 빈 값이라(2026-09-14 실측:
+ * 샘플 100건 중 1건만 채워짐) 시군구별 조회(--all)로는 한 건도 안 잡힌다. 반면 지역 파라미터
+ * 없이 부르면 전국 264건이 그대로 온다(/festivals 가 264건을 받는 원리와 동일).
+ *
+ * areaCode/sigunguCode 를 빈 문자열로 두면 TourApiService.callOnce() 가 빈 값 파라미터를
+ * 쿼리에서 빼주므로(tour-api.service.ts), fetch/ingest/요약 경로를 하나도 안 고치고 그대로 탄다.
+ * regionId 는 빈 문자열이라 upsert·집계에서 `|| null` 로 NULL 이 된다 —
+ * festivals.regionId 에 Region FK 가 걸려 있어 빈 문자열은 FK 위반이다.
+ */
+const NATIONWIDE_TARGET: RegionTarget = {
+  regionId: '',
+  regionName: '전국',
+  areaCode: '',
+  sigunguCode: '',
+};
+
 interface TourFestivalItem {
   contentid?: string;
   contenttypeid?: string;
@@ -522,7 +541,7 @@ async function ingestFestival(
         address:
           String(item.addr1 ?? '').trim() || null,
 
-        regionId: target.regionId,
+        regionId: target.regionId || null,
 
         lat,
         lng,
@@ -564,7 +583,7 @@ async function ingestFestival(
         address:
           String(item.addr1 ?? '').trim() || null,
 
-        regionId: target.regionId,
+        regionId: target.regionId || null,
 
         lat,
         lng,
@@ -633,34 +652,34 @@ async function printRegionSummary(
   ] = await Promise.all([
     prisma.festival.count({
       where: {
-        regionId: target.regionId,
+        regionId: target.regionId || null,
       },
     }),
 
     prisma.festival.count({
       where: {
-        regionId: target.regionId,
+        regionId: target.regionId || null,
         isSearchable: true,
       },
     }),
 
     prisma.festival.count({
       where: {
-        regionId: target.regionId,
+        regionId: target.regionId || null,
         isSearchable: false,
       },
     }),
 
     prisma.festival.count({
       where: {
-        regionId: target.regionId,
+        regionId: target.regionId || null,
         eventStartDate: null,
       },
     }),
 
     prisma.festival.count({
       where: {
-        regionId: target.regionId,
+        regionId: target.regionId || null,
         eventEndDate: null,
       },
     }),
@@ -915,7 +934,12 @@ async function main() {
     return;
   }
 
-  const target = await resolveTarget(args);
+  // --nationwide: 지역 파라미터 없이 전국 조회(TourAPI 축제는 지역코드가 비어 있어 시군구 순회로는
+  // 0건이다). 나머지 fetch/ingest/요약 경로는 단일 지역 모드와 완전히 동일하게 재사용한다.
+  const target =
+    args.nationwide === 'true'
+      ? NATIONWIDE_TARGET
+      : await resolveTarget(args);
 
   console.log('=== Damgil Festival preprocessing ===');
 
@@ -965,6 +989,13 @@ async function main() {
   }
 
   await printRegionSummary(target);
+
+  // 크론 로그 grep 용 한 줄 — processAllTargets(--all) 와 같은 형식으로 맞춘다.
+  console.log(
+    `[festival:sync] regions=1 ok=1 failed=0 ` +
+      `festivals=${items.length} created=${result.created} updated=${result.updated} ` +
+      `excluded=${result.excluded} enrichFailed=${result.regionEnrichmentFailed}`,
+  );
 
   console.log('\n완료');
 }
