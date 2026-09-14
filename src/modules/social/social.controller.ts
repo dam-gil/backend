@@ -6,7 +6,8 @@ import { CreateCommentDto, ListCommentsDto, ListSavedTripsQueryDto, SavePlaceDto
 import { SocialService } from './social.service';
 import { DeletedResponseDto } from '../../common/dto/deleted-response.dto';
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
-import { CommentDto, CommentsListResponseDto, SavedDiaryListResponseDto, SavedPlaceItemDto, SavePlaceResponseDto, SaveTripResponseDto, ToggleLikeResponseDto } from './dto/social-response.dto';
+import { CommentDto, CommentsListResponseDto, LikedDiaryListResponseDto,
+  SavedDiaryListResponseDto, SavedPlaceItemDto, SavePlaceResponseDto, SaveTripResponseDto, ToggleLikeResponseDto } from './dto/social-response.dto';
 
 // 좋아요·댓글·찜 — 경로가 /trips, /comments, /saves 로 갈려 클래스 프리픽스 없이 메서드별 전체 경로 사용.
 @ApiTags('social')
@@ -98,6 +99,19 @@ export class SocialController {
   @Get('saves/trips')
   listSavedTrips(@CurrentUser() u: AuthUser, @Query() q: ListSavedTripsQueryDto) {
     return this.social.listSavedTrips(u.id, q.page, q.pageSize);
+  }
+
+  @ApiOperation({
+    summary: '내가 좋아요한 다이어리 목록(좋아요 누른 순서)',
+    description:
+      '⚠️ 좋아요한 뒤 비공개로 바뀌거나 삭제·미완성으로 회귀한 다이어리는 목록에서 빠진다. ' +
+      '좋아요 레코드 자체는 남아 있어서 다시 공개되면 목록에 돌아온다(저장 목록과 동일 규칙). ' +
+      '정렬은 좋아요를 누른 시각 기준 최신순이며, total 은 내지 않는다(hasNext 로 다음 페이지 유무만 판정).',
+  })
+  @ApiResponse({ status: 200, type: LikedDiaryListResponseDto })
+  @Get('likes/trips')
+  listLikedTrips(@CurrentUser() u: AuthUser, @Query() q: ListSavedTripsQueryDto) {
+    return this.social.listLikedTrips(u.id, q.page, q.pageSize);
   }
 
   @ApiOperation({ summary: '장소 찜 해제' })

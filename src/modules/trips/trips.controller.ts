@@ -86,7 +86,14 @@ export class TripsController {
     return this.trips.changeStatus(u.id, BigInt(id), dto);
   }
 
-  @ApiOperation({ summary: '여행 정보 수정(제목·공개범위)' })
+  @ApiOperation({
+    summary: '여행 정보 수정(제목·공개범위)',
+    description:
+      'visibility 변경은 서버에서 즉시 반영된다 — private 로 바꾸면 publishedAt 도 함께 비워져서 ' +
+      '다음 조회부터 공개 피드·공개 목록·검색에서 빠진다(서버측 캐시 없음). ' +
+      '변경 후에도 한동안 노출된다면 클라이언트 캐시이므로 그쪽 무효화가 필요하다. ' +
+      '응답에는 갱신된 값이 그대로 실린다.',
+  })
   @ApiResponse({ status: 200, type: TripDto })
   @ApiParam({ name: 'id', description: '여행(다이어리) id' })
   @Put(':id')
