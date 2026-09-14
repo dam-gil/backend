@@ -31,6 +31,7 @@
     "profile:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-profile.ts",
     "env:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-env-profiles.ts",
     "media:cleanup": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/media-cleanup.ts",
+    "festivals:sync": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/preprocess-festivals.ts",
     "documents:seed": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/seed-service-documents.ts",
     "settings:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-settings.ts",
     "account-deletion:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-account-deletion.ts",

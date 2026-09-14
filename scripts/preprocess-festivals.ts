@@ -10,7 +10,13 @@
 import '../src/config/load-env';
 import { assertNotProduction } from './lib/guard-not-production';
 
-assertNotProduction('festival:preprocess');
+// 축제 동기화는 운영에서도 정기적으로 돌아야 한다(cron) — 다만 가드를 걷어내지는 않고,
+// `--force-production` 을 명시한 실행만 통과시킨다. 플래그 없이 운영에 대고 실행하면 기존과
+// 똑같이 즉시 종료된다(실수로 운영 DB에 시드하는 사고 방지).
+// argv 는 parseArgs() 보다 먼저 필요해서 여기서 직접 본다(가드가 DB 접근 전에 돌아야 하므로).
+assertNotProduction('festival:preprocess', {
+  allowProduction: process.argv.includes('--force-production'),
+});
 
 import { NestFactory } from '@nestjs/core';
 import { RegionLevel, RegionSource } from '@prisma/client';
@@ -815,6 +821,15 @@ async function processAllTargets(
       await sleep(REQUEST_DELAY_MS);
     }
   }
+
+  // 무인 크론 로그(/var/log/triplog-festival-sync.log)에서 한 줄 grep 으로 결과를 보기 위한 요약.
+  // 아래 사람이 읽는 블록은 그대로 두고, 기계가 집는 줄을 하나 더 둔다 —
+  // `grep '\[festival:sync\]' ...` 로 회차별 성패를 바로 확인할 수 있다.
+  console.log(
+    `[festival:sync] regions=${targets.length} ok=${successCount} failed=${failures.length} ` +
+      `festivals=${tourFestivalIds.size} created=${created} updated=${updated} ` +
+      `excluded=${excluded} enrichFailed=${regionEnrichmentFailed}`,
+  );
 
   console.log('\n[전국 처리 요약]');
   console.log(`대상 지역 수: ${targets.length}`);
