@@ -22,7 +22,7 @@ import { SIDO_SEED } from '../regions/region-seed-data';
 import { PUBLIC_TRIP_ITEM_SELECT, PUBLIC_TRIP_SELECT, toPublicTrip } from './public-trip.serialization';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateLookahead, paginateWithTotal, sliceLookahead, toSkip } from '../../common/pagination/paginate';
 import { PUBLISHED_DIARY_FILTER } from '../../common/trip/public-diary.filter';
-import { mediaDerivativeKey } from '../media/media-derivative';
+import { mediaDerivativeKey, mediaVariantKey } from '../media/media-derivative';
 
 // MP-BE-003 흡수(P2) — Trip.areaCode(TourAPI 시도 코드) → 시도명. TripRegion/Region(canonical, AI-DATA-001
 // 장소·코스추천 태깅용)과는 다른 목적이라 재사용 안 함(대부분 미시딩 상태이기도 함).
@@ -565,12 +565,21 @@ export class TripsService {
     const renderedIds = [...new Set(pageTrips.map((t) => t.renderedCoverMediaId).filter((v): v is bigint => v != null))];
     const allCoverIds = [...new Set([...coverMediaIds, ...renderedIds])];
     const coverMedia = allCoverIds.length
-      ? await this.prisma.media.findMany({ where: { id: { in: allCoverIds }, status: 'ready' }, select: { id: true, storageKey: true } })
+      ? await this.prisma.media.findMany({
+          where: { id: { in: allCoverIds }, status: 'ready' },
+          // mime 은 응답에 안 나간다 — 사진/영상 분기용 내부 컬럼(영상에 파생본 키를 씌우면 404).
+          select: { id: true, storageKey: true, mime: true },
+        })
       : [];
     const coverUrlById = new Map(
       await Promise.all(
         coverMedia.map(
-          async (m) => [m.id.toString(), await this.s3.presignGet(m.storageKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL)] as const,
+          // 목록 카드는 list(480px) — 원본은 평균 1.4MB 라 카드 10장이면 14MB 가 나간다.
+          async (m) =>
+            [
+              m.id.toString(),
+              await this.s3.presignGet(mediaVariantKey(m.storageKey, m.mime, 'list'), PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL),
+            ] as const,
         ),
       ),
     );
@@ -630,7 +639,7 @@ export class TripsService {
     const media = itemIds.length
       ? await this.prisma.media.findMany({
           where: { tripItemId: { in: itemIds }, status: 'ready' },
-          select: { id: true, tripItemId: true, storageKey: true, thumbKey: true },
+          select: { id: true, tripItemId: true, storageKey: true, thumbKey: true, mime: true },
         })
       : [];
     const mediaByItemId = new Map(media.map((m) => [m.tripItemId, m]));
@@ -642,7 +651,9 @@ export class TripsService {
           ...i,
           id: i.id.toString(),
           mediaId: m ? m.id.toString() : null,
-          mediaUrl: m ? await this.s3.presignGet(m.storageKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL) : null,
+          // 상세 타임라인은 detail(1080px) — MediaPreview 가 화면폭 밴드로 그려서 원본이 필요 없다.
+          // 영상은 play.mp4 그대로(재생 URL). 원본 접근은 GET /media/{id} 의 url 로 남아 있다.
+          mediaUrl: m ? await this.s3.presignGet(mediaVariantKey(m.storageKey, m.mime, 'detail'), PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL) : null,
           thumbUrl: m?.thumbKey ? await this.s3.presignGet(m.thumbKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL) : null,
         };
       }),
@@ -650,8 +661,11 @@ export class TripsService {
 
     let coverUrl: string | null = null;
     if (trip.coverMediaId != null) {
-      const cover = await this.prisma.media.findFirst({ where: { id: trip.coverMediaId, status: 'ready' }, select: { storageKey: true } });
-      coverUrl = cover ? await this.s3.presignGet(cover.storageKey, PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL) : null;
+      const cover = await this.prisma.media.findFirst({ where: { id: trip.coverMediaId, status: 'ready' }, select: { storageKey: true, mime: true } });
+      // 상세는 표지를 크게 보여주므로 detail(1080px).
+      coverUrl = cover
+        ? await this.s3.presignGet(mediaVariantKey(cover.storageKey, cover.mime, 'detail'), PUBLIC_S3_PRESIGN_TTL_SECONDS, PUBLIC_MEDIA_CACHE_CONTROL)
+        : null;
     }
 
     // 상세는 표지 한 장을 크게 보여주는 화면이라 detail(1080px) 파생본을 쓴다(목록은 list/480).

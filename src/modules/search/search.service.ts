@@ -21,6 +21,7 @@ import {
 } from './dto/search-response.dto';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateWithTotal, toSkip } from '../../common/pagination/paginate';
 import { PUBLISHED_DIARY_FILTER } from '../../common/trip/public-diary.filter';
+import { mediaVariantKey } from '../media/media-derivative';
 
 const JEJU_SIDO_NAME = '제주특별자치도';
 
@@ -373,7 +374,8 @@ export class SearchService {
           id: { in: coverMediaIds },
           status: 'ready',
         },
-        select: { id: true, storageKey: true },
+        // mime 은 응답에 안 나간다 — 사진/영상 분기용 내부 컬럼.
+        select: { id: true, storageKey: true, mime: true },
       }),
     ]);
 
@@ -395,8 +397,9 @@ export class SearchService {
           async (media) =>
             [
               media.id.toString(),
+              // 검색 결과 카드도 list(480px).
               await this.s3.presignGet(
-                media.storageKey,
+                mediaVariantKey(media.storageKey, media.mime, 'list'),
                 PUBLIC_S3_PRESIGN_TTL_SECONDS,
                 PUBLIC_MEDIA_CACHE_CONTROL,
               ),

@@ -20,3 +20,24 @@ export function mediaBaseKey(storageKey: string): string {
 export function mediaDerivativeKey(storageKey: string, kind: MediaDerivative): string {
   return `${mediaBaseKey(storageKey)}/${kind}.jpg`;
 }
+
+/**
+ * 사진이면 파생본 키, **영상이면 storageKey 그대로**.
+ *
+ * ⚠️ 영상에 파생본 규칙을 적용하면 안 된다. 인코딩이 끝난 영상은 storageKey 가
+ * `media/{owner}/{id}/play.mp4` 로 바뀌는데(media.processor 가 트랜스코딩 결과로 갱신),
+ * 여기엔 `/original.xxx` 패턴이 없어 위 replace 가 불발한다 —
+ *   `media/28/82/play.mp4` → `media/28/82/play.mp4/list.jpg` (존재하지 않는 키, 404)
+ * 영상은 재생용 play.mp4 와 대표프레임 thumb.jpg 만 있고 list/detail 자체가 없다.
+ *
+ * 판정은 media.service.get() 과 같은 규칙(mime 기반)을 쓴다 — 규칙이 두 벌이 되면
+ * 한쪽만 고쳐졌을 때 영상 URL 이 조용히 깨진다.
+ */
+export function mediaVariantKey(
+  storageKey: string,
+  mime: string | null | undefined,
+  kind: MediaDerivative,
+): string {
+  const isImage = !!mime && !mime.startsWith('video/');
+  return isImage ? mediaDerivativeKey(storageKey, kind) : storageKey;
+}
