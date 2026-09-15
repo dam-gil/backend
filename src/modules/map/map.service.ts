@@ -12,6 +12,12 @@ import { compareDiaryRank, MAP_DIARY_RANK_DAMPING, MAP_DIARY_SIGNALS, scoreDiary
 import { buildNavigateParams, MapDirectionsService, TravelMode } from './map-directions.service';
 import { LatLng } from '../../integrations/kakao-mobility/kakao-mobility.service';
 import { PUBLIC_DIARY_FILTER } from '../../common/trip/public-diary.filter';
+import { haversineMeters, mergeSearchResults, type MergeInput, type MergedItem } from './map-search-merge';
+import { normalizeKakaoPlaceType } from '../places/place-type.util';
+import { KAKAO_PLACE_TYPE_TO_CATEGORY } from './map-category.util';
+
+/** 지도 검색 결과 1건 — 병합 결과에 찜 여부만 얹은 형태. */
+export type MapSearchItem = MergedItem & { saved: boolean };
 
 /** MAP-BE-003 — 뷰포트 상한. 줌 레벨을 클라이언트에서 받는 대신 서버가 bbox 면적으로 판단한다
  *  (클라이언트마다 줌 정의가 달라도 서버 기준이 흔들리지 않게). 한국 전역이 대략 6°×6° 라
@@ -314,36 +320,80 @@ export class MapService {
     q: string,
     categories: MapCategoryCode[],
     rows: string,
-  ): Promise<{ items: MapPlaceItem[]; total: number }> {
-    const result = await this.places.search(q, undefined, rows);
+    from?: { lat: number; lng: number },
+  ): Promise<{ items: MapSearchItem[]; total: number; degradedSources: string[] }> {
+    // 두 소스를 **병렬로** 친다. 한쪽이 죽어도 다른쪽 결과는 그대로 내보낸다(결정 S-3 의 부분 격리와
+    // 같은 원칙) — 어느 쪽이 빠졌는지는 degradedSources 로 알린다.
+    const [tourRes, kakaoRes] = await Promise.allSettled([
+      this.places.search(q, undefined, rows),
+      // 좌표는 distance 를 받기 위해 넘긴다. 조회 자체는 정확도순이다(sort 를 안 보냄) —
+      // 거리순으로 조회하면 size 15 를 현위치 근처 무관 상호가 채워 정작 찾는 곳이 안 나온다.
+      this.places.nearbySearch(q, {
+        lat: from ? String(from.lat) : undefined,
+        lng: from ? String(from.lng) : undefined,
+        size: 15,
+      }),
+    ]);
+
+    const degradedSources: string[] = [];
+    if (tourRes.status === 'rejected') degradedSources.push('tour');
+    if (kakaoRes.status === 'rejected') degradedSources.push('kakao');
+
     const allowed = new Set<string>(categories);
+    const passes = (code: string) => !isExcludedFromMap(code as never) && allowed.has(code);
+    const distTo = (lat: number, lng: number) =>
+      from ? Math.round(haversineMeters(from, { lat, lng })) : null;
 
-    const raw = result.items.filter((item) => {
-      const categoryCode = categoryOfTourItem(item);
-      if (isExcludedFromMap(categoryCode)) return false;
-      if (!allowed.has(categoryCode as MapCategoryCode)) return false;
-      return item.mapy != null && item.mapx != null && item.mapy !== '' && item.mapx !== '';
-    });
+    const tour: MergeInput[] =
+      tourRes.status === 'fulfilled'
+        ? tourRes.value.items
+            .filter((i) => i.mapy != null && i.mapx != null && i.mapy !== '' && i.mapx !== '')
+            .map((i) => ({
+              id: String(i.contentid),
+              title: i.title ?? '',
+              addr1: i.addr1 ?? null,
+              lat: Number(i.mapy), // TourAPI: mapy=위도, mapx=경도
+              lng: Number(i.mapx),
+              categoryCode: categoryOfTourItem(i),
+              distanceMeters: distTo(Number(i.mapy), Number(i.mapx)),
+            }))
+            .filter((i) => passes(i.categoryCode))
+        : [];
 
-    const savedIds = await this.savedIdSet(userId, raw.map((i) => String(i.contentid)));
-    const items: MapPlaceItem[] = raw.map((item) => ({
-      placeId: String(item.contentid),
-      title: item.title ?? null,
-      addr1: item.addr1 ?? null,
-      lat: Number(item.mapy), // TourAPI: mapy=위도, mapx=경도
-      lng: Number(item.mapx),
-      categoryCode: categoryOfTourItem(item),
-      saved: savedIds.has(String(item.contentid)),
-    }));
+    const kakao: MergeInput[] =
+      kakaoRes.status === 'fulfilled'
+        ? kakaoRes.value.items
+            .filter((i) => i.lat != null && i.lng != null)
+            .map((i) => ({
+              id: i.kakaoId,
+              title: i.placeName ?? '',
+              addr1: i.roadAddressName ?? i.addressName ?? null,
+              lat: i.lat as number,
+              lng: i.lng as number,
+              // 라이브 카카오 결과도 place_cache 행과 **같은 매핑**을 태운다 — 그래야 숙박(AD5)이
+              // 여기서도 ACCOMMODATION 이 돼 지도에서 빠진다(결정 S-1 일관).
+              categoryCode:
+                KAKAO_PLACE_TYPE_TO_CATEGORY[normalizeKakaoPlaceType(i.categoryGroupCode)] ?? 'OTHER',
+              // 카카오가 준 값 우선. 좌표를 안 줬으면 카카오도 안 주므로 그때는 null 이다.
+              distanceMeters: i.distanceMeters ?? distTo(i.lat as number, i.lng as number),
+            }))
+            .filter((i) => passes(i.categoryCode))
+        : [];
+
+    const merged = mergeSearchResults(tour, kakao);
+
+    // 찜 여부는 대표 placeId 기준 — 카카오 단독 항목은 kakao_ 접두가 붙은 형태로 저장돼 있다.
+    const savedIds = await this.savedIdSet(userId, merged.map((m) => m.placeId));
+    const items: MapSearchItem[] = merged.map((m) => ({ ...m, saved: savedIds.has(m.placeId) }));
 
     this.behavior.fire({
       userId,
       action: 'MAP_SEARCH',
       categoryCode: categories.length === 1 ? categories[0] : null, // 단일 선택일 때만 축으로 확정(014-②)
-      meta: { q, categories, resultCount: items.length },
+      meta: { q, categories, resultCount: items.length, degradedSources },
     });
     this.fireFilterEvent(userId, categories, null); // 검색에도 카테고리 필터가 걸릴 수 있음(004)
-    return { items, total: items.length };
+    return { items, total: items.length, degradedSources };
   }
 
   /**

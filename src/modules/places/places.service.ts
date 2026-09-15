@@ -178,6 +178,18 @@ export class PlacesService {
       },
     }));
 
+    // 카카오 조회는 항상 정확도순이다(size 15 를 근처 무관 상호가 채우는 걸 막으려고 sort 를 안 보낸다
+    // — kakao-local.service 주석 참고). 좌표를 받았으면 **여기서 거리순으로 다시 세운다**:
+    // 조회는 관련성, 랭킹은 거리. 거리 미상은 뒤로 보내되 정확도 순서를 유지한다.
+    if (hasCoords) {
+      items.sort((a, b) => {
+        if (a.distanceMeters == null && b.distanceMeters == null) return 0;
+        if (a.distanceMeters == null) return 1;
+        if (b.distanceMeters == null) return -1;
+        return a.distanceMeters - b.distanceMeters;
+      });
+    }
+
     return {
       query,
       sort: hasCoords ? 'distance' : 'accuracy',

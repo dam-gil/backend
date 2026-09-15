@@ -48,10 +48,46 @@ export class MapBboxResponseDto {
   activeFilter!: boolean;
 }
 
+/**
+ * 지도 검색 결과 1건 — 마커용 공통 필드(MapPlaceItemDto)에 하이브리드 전용 필드를 얹었다.
+ * 기존 필드는 그대로라 프론트 무회귀(추가 필드는 안 읽으면 그만).
+ */
+export class MapSearchItemDto extends MapPlaceItemDto {
+  @ApiProperty({
+    nullable: true,
+    description: '현위치(lat·lng)까지 직선거리(m). 현위치를 안 보냈으면 null — 그땐 정확도순이라 거리 개념이 없다',
+  })
+  distanceMeters!: number | null;
+
+  @ApiProperty({
+    example: ['tour', 'kakao'],
+    description: '이 항목이 나온 출처. 둘 다면 같은 실물로 판정해 병합된 것(이름 완전일치 + 좌표 500m 이내)',
+  })
+  sources!: string[];
+
+  @ApiProperty({ nullable: true, description: 'TourAPI contentId — 사진·소개가 붙는 상세의 키. 카카오에만 있는 장소면 null' })
+  tourContentId!: string | null;
+
+  @ApiProperty({ nullable: true, description: '카카오 place id(접두 없는 원본). TourAPI 에만 있는 장소면 null' })
+  kakaoPlaceId!: string | null;
+}
+
 export class MapSearchResponseDto {
-  @ApiProperty({ type: [MapPlaceItemDto], description: '숙박·무좌표·미선택 카테고리는 서버에서 걸러져 요청 rows 보다 적을 수 있음' })
-  items!: MapPlaceItemDto[];
+  @ApiProperty({
+    type: [MapSearchItemDto],
+    description:
+      'TourAPI(관광 데이터셋) + 카카오(일반 상호)를 합친 결과. 숙박·무좌표·미선택 카테고리는 서버에서 ' +
+      '걸러져 요청 rows 보다 적을 수 있다. ⚠️ 지도 마커는 lat/lng 로 찍고, tap 상세는 placeId 로 조회할 것 ' +
+      '— 병합된 항목은 좌표가 카카오(건물 단위로 정확), placeId 가 TourAPI(상세가 풍부) 로 서로 다른 출처다.',
+  })
+  items!: MapSearchItemDto[];
   @ApiProperty() total!: number;
+
+  @ApiProperty({
+    example: [],
+    description: '이번 요청에서 응답하지 못한 소스(부분 격리). 예: ["kakao"] 면 TourAPI 결과만 담겨 있다',
+  })
+  degradedSources!: string[];
 }
 
 export class MapPlaceDetailResponseDto {

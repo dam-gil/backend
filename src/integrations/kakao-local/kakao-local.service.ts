@@ -82,10 +82,11 @@ export class KakaoLocalService {
    * "스타벅스" 2건, "속초 카페" 0건). 반면 카카오는 카페·식당 롱테일을 덮고 **거리순 정렬과
    * 중심좌표까지의 distance 값을 네이티브로** 준다.
    *
-   * ⚠️ sort='distance' 는 x·y 가 있어야만 쓸 수 있다(카카오 제약). 좌표가 없으면 정확도순으로
-   * 폴백하고, 그때는 응답에 distance 필드도 안 온다.
+   * ⚠️ **조회는 항상 정확도순(accuracy)이다** — sort 를 안 보낸다. 거리순 정렬은 호출부가
+   *    응답의 distance 로 직접 한다(조회/랭킹 분리. 이유는 searchByKeywordOnce 주석 참고).
+   * ⚠️ distance(중심좌표까지 미터)는 x·y 를 주면 따라온다. 좌표를 안 주면 아예 안 온다.
    * ⚠️ x=경도, y=위도 다(위/경도 순서가 바뀌면 엉뚱한 지역이 나온다).
-   * ⚠️ radius 는 **선택**이다 — 안 주면 거리 상한 없이 전국에서 찾고 거리순으로만 정렬한다.
+   * ⚠️ radius 는 **선택**이다 — 안 주면 거리 상한 없이 전국에서 찾는다.
    *    키워드 검색은 "이름을 아는 곳"을 찾는 용도라 기본 상한을 두면 먼 목적지가 통째로 사라진다.
    *    반경을 좁히고 싶은 호출자만 명시할 것(카테고리 기반 '내 주변'은 searchByCategory 쪽이다).
    */
@@ -118,16 +119,20 @@ export class KakaoLocalService {
       // ⚠️ radius 는 **호출자가 준 경우에만** 보낸다. 예전엔 미지정 시 20000(카카오 상한)을 넣었는데,
       // 그게 "이름으로 찾는 검색"에 거리 상한을 걸어버렸다 — 안산에서 '경포해수욕장'(약 191km)을
       // 정확히 쳐도 0건이었다(실측: radius 생략 3건 / radius=20000 0건).
-      // 파라미터를 빼면 카카오는 전국에서 찾아 sort=distance 로 가까운 순 랭킹만 해준다
-      // (distance 필드는 x·y 만 있으면 그대로 온다 — radius 와 무관).
+      // 파라미터를 빼면 카카오는 전국에서 찾는다.
       // 클램프는 유지 — 20000 초과는 카카오가 400(ValidationError)으로 거부한다.
       if (opts.radius != null) qs.set('radius', String(Math.min(opts.radius, 20000)));
-      qs.set('sort', 'distance'); // 좌표가 있을 때만 허용된다
     }
-    // 좌표가 없으면 sort 를 안 보낸다 → 카카오 기본값 accuracy(정확도순). distance 필드도 안 온다.
+    // ⚠️ sort 를 **주지 않는다**(카카오 기본 accuracy = 정확도순). 예전엔 좌표가 있으면
+    // sort=distance 를 강제했는데, size 상한이 15 라 그 15칸을 **현위치 근처의 무관한 상호**가
+    // 채워버려서 정작 찾는 장소가 조회조차 안 됐다(부산 시청 기준 실측:
+    // "해운대" → 1위 온천천, 해운대해수욕장은 상위 15에 없음 / "홍대" → 1위 쯔루하시후게츠 명동점).
+    // 랭킹 보정으로는 못 고친다 — 이미 조회된 것만 재정렬하기 때문이다.
+    // 그래서 **조회는 정확도순(관련성), 정렬은 호출부가 distance 로** 하도록 나눴다.
+    // distance 필드는 x·y 만 있으면 sort 와 무관하게 그대로 온다(실측 확인).
     const url = `${BASE}/search/keyword.json?${qs.toString()}`;
 
-    const maskedParams = maskSensitiveParams({ query, x: opts.x, y: opts.y, radius: opts.radius, size: opts.size, sort: hasCoords ? 'distance' : 'accuracy' });
+    const maskedParams = maskSensitiveParams({ query, x: opts.x, y: opts.y, radius: opts.radius, size: opts.size, sort: 'accuracy' });
     const startedAtNs = process.hrtime.bigint();
     const logResult = (success: boolean, extra: Record<string, unknown>) => {
       const durationMs = Math.round((Number(process.hrtime.bigint() - startedAtNs) / 1e6) * 100) / 100;
