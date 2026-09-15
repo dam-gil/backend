@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsOptional, IsString, MaxLength } from 'class-validator';
 
 /**
  * 카카오 로컬 API 의 place 객체를 **그대로** 받는다.
@@ -42,13 +42,18 @@ export class UpsertKakaoPlaceDto {
   address_name?: string;
 
   @ApiPropertyOptional({
-    enum: ['CE7', 'FD6'],
+    example: 'CE7',
     description:
-      '카카오 카테고리 그룹 코드. CE7=카페 → placeType=cafe, FD6=음식점 → food, 그 외/미지정 → unknown. ' +
-      'unknown 이어도 지도 카테고리는 OTHER 로 파생돼 마커·검색에 정상 노출된다(숙박만 지도에서 제외됨).',
+      '카카오 카테고리 그룹 코드를 **그대로** 넘길 것(원본 값 수정 금지). ' +
+      'CE7=카페 → CAFE, FD6=음식점 → FOOD, AT4=관광명소 → ATTRACTION, CT1=문화시설 → CULTURE, ' +
+      'MT1/CS2=마트·편의점 → SHOPPING, **AD5=숙박 → ACCOMMODATION(지도에서 제외됨)**, ' +
+      '그 외/미지정 → OTHER 로 지도 마커·검색에 노출된다. ' +
+      '⚠️ 예전엔 CE7/FD6 만 받고 나머지는 400 이었는데, 그 탓에 숙박을 코드 없이 보내면 OTHER 로 ' +
+      '지도에 떠버렸다(결정 S-1 우회). 이제 전 코드를 받아 서버가 분류한다.',
   })
   @IsOptional()
-  @IsIn(['CE7', 'FD6'])
+  @IsString()
+  @MaxLength(16)
   category_group_code?: string;
 }
 

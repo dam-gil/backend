@@ -22,6 +22,13 @@ export class MapSearchQueryDto extends MapCategoryQueryDto {
   @IsString() @MinLength(1) @MaxLength(100) q!: string;
   @ApiPropertyOptional({ description: '가져올 개수(문자열). 미지정 시 15 — 숙박·무좌표·미선택 카테고리가 걸러져 실제 결과는 이보다 적을 수 있다' })
   @IsOptional() @IsString() @MaxLength(3) rows?: string;
+
+  // 현위치. lat·lng 를 **둘 다** 줘야 거리순 정렬 + distanceMeters 가 붙는다(하나만 주면 무시).
+  // 조회 자체는 좌표와 무관하게 정확도순이다 — 좌표는 랭킹·거리표시에만 쓴다.
+  @ApiPropertyOptional({ description: '현위치 위도. lng 와 함께 주면 거리순 정렬 + distanceMeters 제공' })
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(-90) @Max(90) lat?: number;
+  @ApiPropertyOptional({ description: '현위치 경도' })
+  @IsOptional() @Type(() => Number) @IsNumber() @Min(-180) @Max(180) lng?: number;
 }
 
 /**

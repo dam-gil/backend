@@ -88,13 +88,20 @@ export class MapController {
 
   @ApiOperation({
     summary: '지도 장소 검색 — MAP-BE-002/004',
-    description: '기존 /places/search(TourAPI) 재사용 + 지도 공통형식 변환. 숙박·무좌표·미선택 카테고리는 제외되어 요청 rows 보다 적을 수 있음',
+    description:
+      'TourAPI(관광 데이터셋) + 카카오(일반 상호)를 **병렬 조회해 병합**한다. 같은 실물은 한 건으로 합치고' +
+      '(이름 완전일치 + 좌표 500m 이내), 병합된 항목은 좌표·거리는 카카오, placeId·상세는 TourAPI 를 쓴다. ' +
+      'lat·lng 를 주면 distanceMeters 가 붙고 거리순으로 정렬된다(미지정 시 정확도순 + null). ' +
+      '숙박·무좌표·미선택 카테고리는 제외되어 요청 rows 보다 적을 수 있고, 한쪽 소스가 실패하면 ' +
+      'degradedSources 에 표시된 채 나머지만 반환한다.',
   })
   @ApiResponse({ status: 200, type: MapSearchResponseDto })
   @ApiResponse({ status: 400, description: 'VALIDATION(q 누락·100자 초과) | CATEGORY_NOT_SUPPORTED(숙박) | VALIDATION(알 수 없는 코드)', type: ErrorResponseDto })
   @Get('search')
   search(@CurrentUser() u: AuthUser, @Query() query: MapSearchQueryDto) {
-    return this.map.search(u.id, query.q, parseMapCategories(query.category), query.rows ?? '15');
+    // lat·lng 는 **둘 다** 있을 때만 거리 계산에 쓴다(하나만 오면 무시 — 상세와 같은 규약).
+    const from = query.lat != null && query.lng != null ? { lat: query.lat, lng: query.lng } : undefined;
+    return this.map.search(u.id, query.q, parseMapCategories(query.category), query.rows ?? '15', from);
   }
 
   @ApiOperation({

@@ -21,7 +21,7 @@ export const MAP_EXCLUDED_CATEGORY: PlaceCategoryCode = 'ACCOMMODATION';
  * 그 비대칭이 숙박 제외를 무력화해서(아래 categoryOfCachedPlace 주석 참고) 여기서 대응을 편다.
  * PlaceType 의 나머지('event' 등)는 카카오 매핑에 없어 자연히 OTHER 로 떨어진다.
  */
-const KAKAO_PLACE_TYPE_TO_CATEGORY: Record<string, PlaceCategoryCode> = {
+export const KAKAO_PLACE_TYPE_TO_CATEGORY: Record<string, PlaceCategoryCode> = {
   cafe: 'CAFE', // 기존 동작 그대로
   food: 'FOOD', // 기존 동작 그대로
   lodging: 'ACCOMMODATION', // ★ 이 값이 나와야 지도에서 빠진다
