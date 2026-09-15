@@ -85,6 +85,9 @@ export class KakaoLocalService {
    * ⚠️ sort='distance' 는 x·y 가 있어야만 쓸 수 있다(카카오 제약). 좌표가 없으면 정확도순으로
    * 폴백하고, 그때는 응답에 distance 필드도 안 온다.
    * ⚠️ x=경도, y=위도 다(위/경도 순서가 바뀌면 엉뚱한 지역이 나온다).
+   * ⚠️ radius 는 **선택**이다 — 안 주면 거리 상한 없이 전국에서 찾고 거리순으로만 정렬한다.
+   *    키워드 검색은 "이름을 아는 곳"을 찾는 용도라 기본 상한을 두면 먼 목적지가 통째로 사라진다.
+   *    반경을 좁히고 싶은 호출자만 명시할 것(카테고리 기반 '내 주변'은 searchByCategory 쪽이다).
    */
   async searchByKeyword(
     query: string,
@@ -112,7 +115,13 @@ export class KakaoLocalService {
     if (hasCoords) {
       qs.set('x', opts.x!);
       qs.set('y', opts.y!);
-      qs.set('radius', String(Math.min(opts.radius ?? 20000, 20000))); // 카카오 상한 20km
+      // ⚠️ radius 는 **호출자가 준 경우에만** 보낸다. 예전엔 미지정 시 20000(카카오 상한)을 넣었는데,
+      // 그게 "이름으로 찾는 검색"에 거리 상한을 걸어버렸다 — 안산에서 '경포해수욕장'(약 191km)을
+      // 정확히 쳐도 0건이었다(실측: radius 생략 3건 / radius=20000 0건).
+      // 파라미터를 빼면 카카오는 전국에서 찾아 sort=distance 로 가까운 순 랭킹만 해준다
+      // (distance 필드는 x·y 만 있으면 그대로 온다 — radius 와 무관).
+      // 클램프는 유지 — 20000 초과는 카카오가 400(ValidationError)으로 거부한다.
+      if (opts.radius != null) qs.set('radius', String(Math.min(opts.radius, 20000)));
       qs.set('sort', 'distance'); // 좌표가 있을 때만 허용된다
     }
     // 좌표가 없으면 sort 를 안 보낸다 → 카카오 기본값 accuracy(정확도순). distance 필드도 안 온다.
