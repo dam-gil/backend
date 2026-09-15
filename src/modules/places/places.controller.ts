@@ -60,7 +60,13 @@ export class PlacesController {
   @ApiQuery({ name: 'q', required: true, description: '검색 키워드(상호명 등)' })
   @ApiQuery({ name: 'lat', required: false, description: '중심 위도. lng 와 함께 주면 거리순 정렬' })
   @ApiQuery({ name: 'lng', required: false, description: '중심 경도' })
-  @ApiQuery({ name: 'radius', required: false, description: '반경(m). 미지정 20000, 카카오 상한 20000' })
+  @ApiQuery({
+    name: 'radius',
+    required: false,
+    description:
+      '반경(m). **미지정 시 거리 제한 없음** — 전국에서 찾아 거리순으로만 정렬한다(이름을 아는 먼 장소도 잡힌다). ' +
+      '주면 그 반경 안으로만 한정하며 카카오 상한 20000 으로 잘린다.',
+  })
   @ApiQuery({ name: 'size', required: false, description: '개수(1~15). 미지정 15' })
   @UseGuards(JwtAuthGuard)
   @Get('places/nearby-search')
