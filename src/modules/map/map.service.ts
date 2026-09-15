@@ -374,11 +374,18 @@ export class MapService {
     const lat = toNum(detail.common?.mapy) ?? cached?.lat ?? null;
     const lng = toNum(detail.common?.mapx) ?? cached?.lng ?? null;
 
-    const categoryCode = detail.common
-      ? categoryOfTourItem(detail.common)
-      : cached
+    // 카카오 장소는 **캐시 판정을 먼저** 쓴다. 카카오 행은 contentTypeId 가 없고(NULL) 수집 시점
+    // lane 이 placeType(cafe/food)에만 남는데, categoryOfTourItem 은 contenttypeid 로만 판단해서
+    // 전부 OTHER 로 떨어뜨린다 — 카카오 상세가 common 을 채우게 된 뒤로는 이 순서가 아니면
+    // 카페·음식점이 지도 카테고리 필터에서 통째로 사라진다(운영 기준 95건).
+    const categoryCode =
+      cached?.source === 'kakao'
         ? categoryOfCachedPlace(cached)
-        : 'OTHER';
+        : detail.common
+          ? categoryOfTourItem(detail.common)
+          : cached
+            ? categoryOfCachedPlace(cached)
+            : 'OTHER';
     this.behavior.fire({
       userId,
       action: 'PLACE_DETAIL_VIEW',

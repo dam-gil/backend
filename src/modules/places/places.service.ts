@@ -318,6 +318,12 @@ export class PlacesService {
     if (!contentId) {
       throw new HttpException({ code: 'VALIDATION', message: 'contentId 는 필수' }, HttpStatus.BAD_REQUEST);
     }
+    // 카카오 장소(kakao_ 접두)는 TourAPI 에 존재하지 않는다. 그런데 detailCommon2 는 모르는 id 에
+    // **에러가 아니라 "0건 성공"** 을 돌려줘서, 아래 catch 의 place_cache 폴백이 영영 안 걸렸다
+    // → common:null 인 빈 상세가 나가고(그게 7일 캐시까지 됐다) 좌표·장소명이 끊겼다.
+    // 그래서 여기서 먼저 갈라 캐시로 직접 만든다 — 덤으로 TourAPI 3콜(일 900 한도)도 안 쓴다.
+    if (contentId.startsWith('kakao_')) return this.detailFromCache(contentId);
+
     const key = `tour:detail:${contentId}:${contentTypeId}`;
     try {
       return await this.cache.wrap(key, TTL.detail, async () => {
@@ -379,23 +385,37 @@ export class PlacesService {
       });
     } catch (e) {
       this.logger.warn(`detail(${contentId}) 실패 → place_cache 폴백: ${(e as Error).message}`);
-      const cached = await this.placeCache.findByContentId(contentId);
-      if (!cached) {
-        throw new HttpException(
-          { code: 'PLACE_UNAVAILABLE', message: '외부 API 장애로 상세 정보를 가져올 수 없고 캐시에도 없음' },
-          HttpStatus.SERVICE_UNAVAILABLE,
-        );
-      }
-      const common = await this.placeCache.toRawTourItem(cached);
-      return {
-        common,
-        intro: null,
-        images: cached.firstImage ? [cached.firstImage] : [],
-        related: [],
-        course: [],
-        degraded: true,
-      };
+      return this.detailFromCache(contentId);
     }
+  }
+
+  /**
+   * place_cache 만으로 상세를 구성한다 — TourAPI 장애 폴백과 카카오 장소가 **같은 규약**을 쓰게 하나로 묶었다.
+   *
+   * 채우는 건 common(장소명·주소·좌표)뿐이다. intro(운영정보)·images·related·course 는 TourAPI 전용
+   * 데이터셋이라 캐시에 없다 — 빈 값으로 두고 `degraded: true` 로 "내용이 얕다"를 명시한다
+   * (호출부가 "정상인데 비어있음"과 구분할 수 있어야 한다. 예전 카카오 경로는 이 플래그조차 없었다).
+   *
+   * ⚠️ 응답을 캐시하지 않는다. place_cache 는 이미 DB 라 재조회가 싸고, 무엇보다 빈/얕은 응답을
+   * 7일(TTL.detail) 씩 굳히면 이번 같은 버그가 고쳐진 뒤에도 한참 남는다.
+   */
+  private async detailFromCache(contentId: string): Promise<PlaceDetail> {
+    const cached = await this.placeCache.findByContentId(contentId);
+    if (!cached) {
+      throw new HttpException(
+        { code: 'PLACE_UNAVAILABLE', message: '외부 API 장애로 상세 정보를 가져올 수 없고 캐시에도 없음' },
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    const common = await this.placeCache.toRawTourItem(cached);
+    return {
+      common,
+      intro: null,
+      images: cached.firstImage ? [cached.firstImage] : [],
+      related: [],
+      course: [],
+      degraded: true,
+    };
   }
 
   /** 상세 intro 단건 (추천 Group B 보정용 — detail 전체보다 가벼움, 1콜) */
