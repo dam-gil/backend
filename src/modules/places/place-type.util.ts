@@ -21,9 +21,27 @@ export function normalizeTourPlaceType(contentTypeId: string | null | undefined)
   return TOUR_CONTENT_TYPE_MAP[contentTypeId] ?? 'unknown';
 }
 
-/** 카카오는 이 프로젝트가 CE7(카페)/FD6(음식점) 두 그룹만 수집(결정 S-2/S-3) — 호출 시점에 그룹코드를 이미 알고 있어 파싱 불필요. */
-export function normalizeKakaoPlaceType(categoryGroupCode: string): PlaceType {
-  if (categoryGroupCode === 'CE7') return 'cafe';
-  if (categoryGroupCode === 'FD6') return 'food';
-  return 'unknown';
+/**
+ * 카카오 category_group_code → PlaceType.
+ *
+ * 원래는 CE7/FD6 만 있었다(결정 S-2/S-3 — 코스용 카페·음식점만 수집하던 시절). 키워드 검색으로
+ * 아무 장소나 들어올 수 있게 되면서 **AD5(숙박)** 가 문제가 된다: 매핑이 없으면 'unknown' →
+ * 카테고리 OTHER 로 파생돼, "숙박은 지도 탐색 대상이 아니다"(결정 S-1)를 우회해 지도에 뜬다.
+ *
+ * 여기 없는 코드(주차장 PK6, 중개업소 AG2, 은행 BK9, 병원 HP8 …)는 의도적으로 'unknown' 이다 —
+ * 지도에 OTHER 로 노출되는 게 맞는지는 별개 판단이라 이번 범위에 넣지 않았다.
+ */
+const KAKAO_CATEGORY_GROUP_MAP: Record<string, PlaceType> = {
+  CE7: 'cafe', // 카페
+  FD6: 'food', // 음식점
+  AD5: 'lodging', // 숙박 — 지도에서 제외되는 유일한 유형
+  AT4: 'attraction', // 관광명소
+  CT1: 'culture', // 문화시설
+  MT1: 'shopping', // 대형마트
+  CS2: 'shopping', // 편의점
+};
+
+export function normalizeKakaoPlaceType(categoryGroupCode: string | null | undefined): PlaceType {
+  if (!categoryGroupCode) return 'unknown';
+  return KAKAO_CATEGORY_GROUP_MAP[categoryGroupCode] ?? 'unknown';
 }

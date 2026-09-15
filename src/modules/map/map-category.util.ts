@@ -15,6 +15,23 @@ const MAP_CATEGORY_SET = new Set<string>(MAP_CATEGORIES);
 export const MAP_EXCLUDED_CATEGORY: PlaceCategoryCode = 'ACCOMMODATION';
 
 /**
+ * 카카오 place_cache 행의 placeType → PlaceCategoryCode.
+ *
+ * TourAPI 는 contentTypeId 로 8종이 다 나오는데 카카오만 CAFE/FOOD/OTHER 로 눌려 있었다.
+ * 그 비대칭이 숙박 제외를 무력화해서(아래 categoryOfCachedPlace 주석 참고) 여기서 대응을 편다.
+ * PlaceType 의 나머지('event' 등)는 카카오 매핑에 없어 자연히 OTHER 로 떨어진다.
+ */
+const KAKAO_PLACE_TYPE_TO_CATEGORY: Record<string, PlaceCategoryCode> = {
+  cafe: 'CAFE', // 기존 동작 그대로
+  food: 'FOOD', // 기존 동작 그대로
+  lodging: 'ACCOMMODATION', // ★ 이 값이 나와야 지도에서 빠진다
+  attraction: 'ATTRACTION',
+  culture: 'CULTURE',
+  shopping: 'SHOPPING',
+  activity: 'ACTIVITY',
+};
+
+/**
  * place_cache row → PlaceCategoryCode.
  * place_cache 에는 categoryCode 컬럼이 없고 source/contentTypeId/placeType 만 있어서, 기존
  * derivePlaceCategoryCode() 를 소스별로 그대로 태워 파생한다(매핑표를 새로 만들지 않는다 —
@@ -26,9 +43,13 @@ export function categoryOfCachedPlace(row: {
   placeType?: string | null;
 }): PlaceCategoryCode {
   if (row.source === 'kakao') {
-    // 카카오는 수집 시점 lane(cafe/food)이 placeType 에 그대로 남아있다.
-    const lane = row.placeType === 'cafe' || row.placeType === 'food' ? row.placeType : undefined;
-    return derivePlaceCategoryCode({}, 'kakao', lane);
+    // 카카오 행은 contentTypeId 가 없고 수집 시점 유형이 placeType 에만 남는다.
+    //
+    // 예전엔 placeType 을 cafe/food 인지만 보고 나머지를 전부 버렸다(derivePlaceCategoryCode 의
+    // kakao 분기가 CAFE/FOOD/OTHER 3종뿐이라서). 그 게이팅 때문에 placeType='lodging' 이어도
+    // OTHER 로 떨어져 **숙박이 지도 제외를 우회**했다 — normalizeKakaoPlaceType 을 아무리 넓혀도
+    // 여기서 막히므로 같이 푼다.
+    return KAKAO_PLACE_TYPE_TO_CATEGORY[row.placeType ?? ''] ?? 'OTHER';
   }
   return derivePlaceCategoryCode({ contenttypeid: row.contentTypeId ?? '' }, 'tour');
 }
