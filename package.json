@@ -50,7 +50,8 @@
     "public-diary:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-public-diary-filter.ts",
     "saved-diary:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-saved-diary.ts",
     "nickname:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-nickname-rule.ts",
-    "block-coverage:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-block-coverage.ts"
+    "block-coverage:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-block-coverage.ts",
+    "admin-moderation:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-admin-moderation.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",
