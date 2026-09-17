@@ -117,3 +117,84 @@ export class ModerationActionResponseDto {
   @ApiPropertyOptional({ example: 'active', description: '조치 후 사용자 상태(사용자 조치일 때)' }) status?: string;
   @ApiPropertyOptional({ type: String, nullable: true, description: '운영 기록용 메모(요청에 준 값 그대로)' }) reason?: string | null;
 }
+
+// ── ⑤' 문의 운영자 답변 (2026-09-17) ─────────────────────────────────────────
+/**
+ * `GET /inquiries/me` 항목 — 기존 InquiryResponseDto 에 답변 2개를 더한 모양.
+ * ⚠️ `repliedBy`(답변한 운영자 id)는 **의도적으로 없다** — 감사용으로 DB 에만 남긴다.
+ */
+export class MyInquiryDto {
+  @ApiProperty({ example: '1' }) id!: string;
+  @ApiProperty({ type: String, nullable: true, example: '1', description: '문의자 id. 탈퇴하면 null' })
+  userId!: string | null;
+  @ApiProperty({ example: 'other', description: '문의 유형' }) kind!: string;
+  @ApiProperty({ description: '문의 본문' }) body!: string;
+  @ApiProperty({ example: 'open', description: 'open | answered | closed' }) status!: string;
+  @ApiProperty() createdAt!: Date;
+  @ApiProperty({ type: String, nullable: true, description: '운영자 답변. 미답변이면 null' })
+  adminReply!: string | null;
+  @ApiProperty({ type: String, nullable: true, description: '답변 시각. 미답변이면 null' })
+  repliedAt!: Date | null;
+}
+
+export class AdminInquiryUserDto {
+  @ApiProperty({ example: '7' }) id!: string;
+  @ApiPropertyOptional({ type: String, nullable: true }) nickname?: string | null;
+}
+
+export class AdminInquiryItemDto {
+  @ApiProperty({ example: '1' }) id!: string;
+  @ApiProperty({ example: 'error' }) kind!: string;
+  @ApiProperty() body!: string;
+  @ApiProperty({ example: 'open', description: 'open | answered | closed' }) status!: string;
+  @ApiProperty() createdAt!: Date;
+  @ApiProperty({ type: String, nullable: true }) adminReply!: string | null;
+  @ApiProperty({ type: String, nullable: true }) repliedAt!: Date | null;
+  @ApiProperty({ type: String, nullable: true, description: '답변한 운영자 id(운영자 화면에만 노출)' })
+  repliedBy!: string | null;
+  @ApiProperty({
+    type: AdminInquiryUserDto,
+    nullable: true,
+    description: '문의자. 탈퇴했으면 null — 답변해도 볼 사람이 없다는 뜻이다',
+  })
+  user!: AdminInquiryUserDto | null;
+}
+
+export class AdminInquiryListResponseDto {
+  @ApiProperty({ type: [AdminInquiryItemDto] }) items!: AdminInquiryItemDto[];
+  @ApiProperty({ example: 1 }) page!: number;
+  @ApiProperty({ example: 20 }) pageSize!: number;
+  @ApiProperty() hasNext!: boolean;
+  @ApiProperty({ description: '전체 건수 — "미답변 N건" 표시에 쓴다' }) total!: number;
+}
+
+export class InquiryReplyResponseDto {
+  @ApiProperty({ example: '1' }) id!: string;
+  @ApiProperty({ example: 'answered' }) status!: string;
+  @ApiProperty({ type: String, nullable: true }) adminReply!: string | null;
+  @ApiProperty({ type: String, nullable: true }) repliedAt!: Date | null;
+  @ApiProperty({ type: String, nullable: true }) repliedBy!: string | null;
+}
+
+export class InquiryStatusResponseDto {
+  @ApiProperty({ example: '1' }) id!: string;
+  @ApiProperty({ example: 'closed' }) status!: string;
+}
+
+export class AdminFeedbackItemDto {
+  @ApiProperty({ example: '1' }) id!: string;
+  @ApiProperty({ example: 'bug_report', description: 'service_opinion | feature_request | bug_report | other' })
+  type!: string;
+  @ApiProperty() content!: string;
+  @ApiProperty() createdAt!: Date;
+  @ApiProperty({ type: AdminInquiryUserDto, description: '작성자. 탈퇴 시 피드백 행 자체가 삭제돼 null 이 안 나온다' })
+  user!: AdminInquiryUserDto;
+}
+
+export class AdminFeedbackListResponseDto {
+  @ApiProperty({ type: [AdminFeedbackItemDto] }) items!: AdminFeedbackItemDto[];
+  @ApiProperty({ example: 1 }) page!: number;
+  @ApiProperty({ example: 20 }) pageSize!: number;
+  @ApiProperty() hasNext!: boolean;
+  @ApiProperty() total!: number;
+}

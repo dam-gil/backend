@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseIntPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AdminGuard } from '../../common/auth/admin.guard';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
@@ -7,12 +7,21 @@ import {
   CreateBlockDto,
   CreateInquiryDto,
   CreateReportDto,
+  ListFeedbacksQueryDto,
+  ListInquiriesQueryDto,
   ListReportsQueryDto,
   ModerationActionDto,
+  ReplyInquiryDto,
+  UpdateInquiryStatusDto,
   UpdateReportStatusDto,
 } from './dto/moderation.dto';
 import {
+  AdminFeedbackListResponseDto,
+  AdminInquiryListResponseDto,
   AdminReportListResponseDto,
+  InquiryReplyResponseDto,
+  InquiryStatusResponseDto,
+  MyInquiryDto,
   BlockCreatedResponseDto,
   BlockItemDto,
   InquiryResponseDto,
@@ -176,10 +185,72 @@ export class ModerationController {
     return this.moderation.createInquiry(u.id, dto);
   }
 
-  @ApiOperation({ summary: '내 문의 목록' })
-  @ApiResponse({ status: 200, type: [InquiryResponseDto], description: '없으면 빈 배열' })
+  @ApiOperation({
+    summary: '내 문의 목록 — 운영자 답변 포함',
+    description:
+      '최신순. 답변이 달리면 adminReply/repliedAt 이 채워지고 status 가 answered 가 된다(미답변이면 둘 다 null). ' +
+      '답변한 운영자 id(repliedBy)는 내려주지 않는다. 푸시/이메일 알림이 없어 이 화면을 열어야 답변을 볼 수 있다.',
+  })
+  @ApiResponse({ status: 200, type: [MyInquiryDto], description: '없으면 빈 배열' })
   @Get('inquiries/me')
   myInquiries(@CurrentUser() u: AuthUser) {
     return this.moderation.listMyInquiries(u.id);
+  }
+
+  // ── ⑤' 운영자 문의·피드백 (읽기 + 문의 답변) ──
+  @ApiOperation({
+    summary: '[운영자 전용] 문의함 목록 — 접수된 문의 조회',
+    description:
+      '`status=open` 이 기본 운영 화면(미답변). 문의자 닉네임을 조인해 준다 — 탈퇴한 문의자는 user:null 이라 ' +
+      '답변해도 볼 사람이 없다는 걸 구분할 수 있다. total 을 항상 내려준다(미답변 N건 표시용).',
+  })
+  @ApiResponse({ status: 200, type: AdminInquiryListResponseDto })
+  @Get('admin/inquiries')
+  @UseGuards(AdminGuard)
+  listInquiries(@Query() query: ListInquiriesQueryDto) {
+    return this.moderation.listInquiries(query);
+  }
+
+  @ApiOperation({
+    summary: '[운영자 전용] 문의 답변 — open → answered 자동 전이',
+    description:
+      '재호출하면 답변을 덮어쓴다(오타 정정 등, answered → answered 멱등). 종결(closed)된 문의에는 409. ' +
+      '사용자는 GET /inquiries/me 에서 adminReply/repliedAt 으로 확인한다(알림 없음).',
+  })
+  @ApiParam({ name: 'id', description: '답변할 문의 id' })
+  @ApiResponse({ status: 200, type: InquiryReplyResponseDto })
+  @ApiResponse({ status: 404, description: 'NOT_FOUND — 문의 없음', type: ErrorResponseDto })
+  @ApiResponse({ status: 409, description: 'INQUIRY_CLOSED — 종결된 문의', type: ErrorResponseDto })
+  @HttpCode(HttpStatus.OK) // 자원 생성이 아니라 기존 문의에 대한 답변 액션 — 201 대신 200
+  @Post('admin/inquiries/:id/reply')
+  @UseGuards(AdminGuard)
+  replyInquiry(@CurrentUser() u: AuthUser, @Param('id', ParseIntPipe) id: number, @Body() dto: ReplyInquiryDto) {
+    return this.moderation.replyInquiry(BigInt(id), u.id, dto);
+  }
+
+  @ApiOperation({
+    summary: '[운영자 전용] 문의 상태 변경 — 주로 무답변 종결(스팸·중복)',
+    description: 'open → answered | closed, answered → closed. 같은 상태로의 전이는 멱등.',
+  })
+  @ApiParam({ name: 'id', description: '상태를 바꿀 문의 id' })
+  @ApiResponse({ status: 200, type: InquiryStatusResponseDto })
+  @ApiResponse({ status: 409, description: '허용되지 않는 상태 전이', type: ErrorResponseDto })
+  @Patch('admin/inquiries/:id/status')
+  @UseGuards(AdminGuard)
+  updateInquiryStatus(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateInquiryStatusDto) {
+    return this.moderation.updateInquiryStatus(BigInt(id), dto.status);
+  }
+
+  @ApiOperation({
+    summary: '[운영자 전용] 피드백함 목록 — 읽기 전용(답변 없음)',
+    description:
+      '피드백은 답변 루프가 없다 — 사용자가 본인 피드백을 다시 볼 경로가 없고 탈퇴 시 행째 삭제된다. ' +
+      '답변이 필요한 건은 문의(POST /inquiries)로 유도할 것. 목록이 없으면 피드백이 write-only 가 되므로 조회만 제공한다.',
+  })
+  @ApiResponse({ status: 200, type: AdminFeedbackListResponseDto })
+  @Get('admin/feedbacks')
+  @UseGuards(AdminGuard)
+  listFeedbacks(@Query() query: ListFeedbacksQueryDto) {
+    return this.moderation.listFeedbacks(query);
   }
 }
