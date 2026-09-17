@@ -19,18 +19,32 @@ export class SocialService {
   ) {}
 
   /**
-   * 조회/상호작용 가능한 여행인지 확인.
-   * - 내 여행이면 항상 OK
-   * - 남의 여행이면 public 이어야 하고, 상호 차단 관계가 없어야 함
+   * 조회/상호작용 가능한 여행인지 확인(좋아요·댓글 작성·댓글 목록의 공통 게이트).
+   * - 내 여행이면 항상 OK(초안·비공개여도 본인은 본다)
+   * - 남의 여행이면 **PUBLIC_DIARY_FILTER 를 통과**해야 하고, 상호 차단 관계가 없어야 함
    * 아니면 404(존재 노출 방지).
+   *
+   * ⚠️ 2026-09-17 — 예전엔 공개 판정을 여기서 손으로 적었고(`isDeleted` + `visibility` 만),
+   * 그래서 두 가지가 샜다:
+   *   1. `status` 미검사 — **미완성(임시저장) 다이어리에 좋아요·댓글이 달렸다.** 2026-09-07 의
+   *      "미완성 누출" 사고 때 공개 조회 5곳 중 4곳만 고쳐졌고 여기가 남은 한 곳이었다.
+   *   2. `hiddenAt` 미검사 — 운영자가 숨겨도 좋아요·댓글 작성·댓글 목록이 계속 동작했다.
+   * 이제 PUBLIC_DIARY_FILTER 단일 소스로 수렴시켜 둘 다 닫는다 — 조건이 늘어도 여기는 자동이다.
+   *
+   * 소유자 분기를 따로 두는 이유: 상수는 "남에게 공개되는가" 판정이라 본인에게 그대로 적용하면
+   * 자기 초안을 자기가 못 보게 된다.
    */
   private async visibleTrip(userId: bigint, tripId: bigint) {
     const trip = await this.prisma.trip.findUnique({ where: { id: tripId } });
     if (!trip || trip.isDeleted) throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
     if (trip.userId !== userId) {
-      if (trip.visibility !== 'public') {
-        throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
-      }
+      // 공개 판정은 단일 소스로 — 조건을 손으로 다시 적지 않는다(위 주석의 사고 이력 참고).
+      const visible = await this.prisma.trip.findFirst({
+        where: { id: tripId, ...PUBLIC_DIARY_FILTER },
+        select: { id: true },
+      });
+      if (!visible) throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
+
       const blocked = await this.blockFilter.blockedIds(userId);
       if (blocked.includes(trip.userId)) {
         throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
@@ -80,7 +94,7 @@ export class SocialService {
     return { ...comment, authorNickname: author?.nickname ?? null };
   }
 
-  /** 댓글 목록 — 삭제/차단 사용자 제외, 오래된순, 작성자 닉네임 조인 */
+  /** 댓글 목록 — 삭제/운영자숨김/차단 사용자 제외, 오래된순, 작성자 닉네임 조인 */
   async listComments(userId: bigint, tripId: bigint, page = DEFAULT_PAGE, pageSize = COMMENTS_DEFAULT_PAGE_SIZE) {
     await this.visibleTrip(userId, tripId);
 
@@ -88,6 +102,7 @@ export class SocialService {
       where: {
         tripId,
         deletedAt: null,
+        hiddenAt: null, // ④ 운영자 숨김 제외 — 숨길 때 Trip.commentCount 도 함께 내린다(정합)
         // 차단 제외는 BlockFilterService 단일 소스에서(2026-09-17 수렴). 동작은 종전과 동일.
         AND: await this.blockFilter.excludeBlockedCommentAuthors(userId),
       },
@@ -121,9 +136,14 @@ export class SocialService {
     if (comment.userId !== userId) {
       throw new ForbiddenException({ code: 'FORBIDDEN', message: '본인 댓글만 삭제할 수 있음' });
     }
+    // ④ 이미 운영자가 숨긴 댓글이면 commentCount 는 그때 이미 내려갔다 — 여기서 또 내리면 이중감소로
+    // 카운트가 음수 쪽으로 어긋난다. 삭제 표시만 하고 카운트는 건드리지 않는다.
+    const alreadyHidden = comment.hiddenAt != null;
     await this.prisma.$transaction([
       this.prisma.comment.update({ where: { id: commentId }, data: { deletedAt: new Date() } }),
-      this.prisma.trip.update({ where: { id: comment.tripId }, data: { commentCount: { decrement: 1 } } }),
+      ...(alreadyHidden
+        ? []
+        : [this.prisma.trip.update({ where: { id: comment.tripId }, data: { commentCount: { decrement: 1 } } })]),
     ]);
     return { deleted: true };
   }
@@ -304,10 +324,11 @@ export class SocialService {
    * 범위를 넘으므로, 조인과 LIMIT/OFFSET 을 SQL 로 내려 **쿼리 레벨에서 페이지네이션**한다
    * (place-cache.service / map-bbox.source 의 기존 $queryRaw 패턴과 동일).
    *
-   * 공개 판정 네 조건은 PUBLIC_DIARY_FILTER 와 같은 의미를 SQL 로 옮긴 것이다 — 좋아요한 뒤
-   * 비공개·삭제·미완성으로 바뀐 다이어리는 목록에서 빠지고, 다시 공개되면 자연히 돌아온다
-   * (Like 레코드 자체는 건드리지 않는다). 필터를 손으로 옮긴 만큼 public-diary.filter.ts 가
-   * 바뀌면 여기도 같이 고쳐야 한다. 상호 차단 작성자도 같은 규칙으로 빠진다(아래 blockedSql).
+   * 공개 판정 조건은 PUBLIC_DIARY_FILTER 와 같은 의미를 SQL 로 옮긴 것이다 — 좋아요한 뒤
+   * 비공개·삭제·미완성으로 바뀌었거나 **운영자가 숨긴(hiddenAt)** 다이어리는 목록에서 빠지고,
+   * 다시 공개되면 자연히 돌아온다(Like 레코드 자체는 건드리지 않는다). 필터를 손으로 옮긴 만큼
+   * public-diary.filter.ts 가 바뀌면 여기도 같이 고쳐야 한다(그쪽 주석의 우회 경로 목록 참고).
+   * 상호 차단 작성자도 같은 규칙으로 빠진다(아래 blockedSql).
    *
    * where 의 선두가 l."userId" 라 likes 복합 PK(userId, tripId) 인덱스가 그대로 먹는다 — 추가 인덱스 불필요.
    */
@@ -347,6 +368,7 @@ export class SocialService {
          AND t."visibility" = 'public'::"Visibility"
          AND t."status" = 'completed'::"TripStatus"
          AND t."isDeleted" = false
+         AND t."hiddenAt" IS NULL
          AND t."publishedAt" IS NOT NULL
          ${blockedSql}
        ORDER BY l."createdAt" DESC, t."id" DESC

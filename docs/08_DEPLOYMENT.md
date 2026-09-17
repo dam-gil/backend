@@ -84,7 +84,7 @@ EC2 (~/triplog-backend/)
 | `KAKAO_REST_KEY` | 실키 발급 완료 | 카카오 Local 검색 + 카카오 로그인(토큰 방식·서버 OAuth 둘 다) client_id 로 겸용 |
 | `KAKAO_CLIENT_SECRET` | 실키(카카오 콘솔에서 발급) | 서버 OAuth(`GET /auth/kakao/callback`) 토큰 교환용. 07_NEXT_STEPS A-3 |
 | `KAKAO_REDIRECT_URI` | `https://dam-gil.duckdns.org/api/v1/auth/kakao/callback` | 카카오 콘솔 Redirect URI 와 문자 그대로 일치해야 함 |
-| `ADMIN_USER_IDS` | (비어있음) | 운영자 지정 필요해지면 채움(신고 상태변경 권한) |
+| `ADMIN_USER_IDS` | `26` | 운영자 계정 id. 신고함 조회·상태변경·콘텐츠 숨김·사용자 정지 권한(AdminGuard). 2026-09-17 실측 확인 |
 
 | `S3_BUCKET` | `triplog-media-205474063205` | TR-SRV-001(2026-08-04) 운영 미디어 버킷 |
 | `S3_REGION` | `ap-northeast-2` | |
@@ -370,7 +370,7 @@ sudo /opt/triplog/restore-postgres.sh /var/backups/triplog/triplog-XXXX.sql.gz
 - **단일 인스턴스 — 가용성 한계**: 인스턴스가 죽으면(하드웨어 장애·수동 재부팅 등) 서비스가 중단됨. Auto Scaling/다중 AZ 없음. 지금은 상시가동 1대로 데모·MVP 목적엔 허용하기로 한 트레이드오프.
 - **RDS 자동백업 없음** — 위 §4의 수동(cron) 백업이 유일한 보호장치. 백업 스크립트/cron이 죽으면 무방비 상태가 되니 `/var/log/triplog-backup.log`를 가끔 확인할 것.
 - **미디어 저장(S3)은 완료, 인코딩은 미완료** — TR-SRV-001(2026-08-04)로 운영 S3 버킷+presigned PUT/GET 은 실측 완료(§3-2). 다만 **영상 인코딩은 ffprobe-static arm64 바이너리 누락으로 전부 실패, 사진 썸네일은 ffmpeg `.screenshots()` 의 duration 요구사항 때문에 전부 실패**(로컬도 동일 — 운영만의 문제 아님) — TR-SRV-003/004 로 분리(§3-2 참고). Redis/BullMQ 는 AI-SRV-005(2026-08-03)로 이미 배포됨(§3 참고).
-- **`ADMIN_USER_IDS` 비어있음** — 운영자 지정 전까지 신고 상태변경 API 사용 불가(기능 자체는 정상 배포됨). 카카오 키(`KAKAO_REST_KEY`/`KAKAO_CLIENT_SECRET`/`KAKAO_REDIRECT_URI`)는 전부 발급·설정 완료(07_NEXT_STEPS A-3 참고).
+- ~~**`ADMIN_USER_IDS` 비어있음**~~ — **해소(2026-09-17)**: 운영 `.env` 에 `ADMIN_USER_IDS=26` 이 설정돼 있는 것을 실측 확인했다(이 문서가 "비어있음"으로 남아 있어 실제와 어긋나 있었음). 운영자 API(신고함 조회·상태변경·콘텐츠 숨김·사용자 정지)는 26번 계정으로 정상 사용 가능하다. 카카오 키(`KAKAO_REST_KEY`/`KAKAO_CLIENT_SECRET`/`KAKAO_REDIRECT_URI`)는 전부 발급·설정 완료(07_NEXT_STEPS A-3 참고).
 
 ---
 

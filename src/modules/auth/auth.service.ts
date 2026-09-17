@@ -9,6 +9,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { createHash, randomUUID } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { isLoginAllowed } from '../users/users.constants';
 import { AGREEMENT_VERSION, REQUIRED_AGREEMENTS } from '../users/agreements.constants';
 import { AgreementsDto, SignupDto } from './dto/signup.dto';
 import { LoginDto } from './dto/login.dto';
@@ -77,6 +78,20 @@ export class AuthService {
     return this.issueTokens(user.id, user.tokenVersion);
   }
 
+  /**
+   * 정지 계정 로그인 차단(④). 401 인 이유: 403 은 "인증은 됐지만 권한이 없다" 라서 로그인 실패에
+   * 안 맞는다 — 기존 INVALID_CREDENTIALS/ACCOUNT_DELETED 와 같은 401 계열로 맞춘다.
+   * 코드를 따로 주는 건 앱이 "비밀번호가 틀렸다" 대신 정지 안내를 띄울 수 있어야 하기 때문이다.
+   */
+  private assertNotSuspended(status: string): void {
+    if (!isLoginAllowed(status)) {
+      throw new UnauthorizedException({
+        code: 'ACCOUNT_SUSPENDED',
+        message: '이용이 정지된 계정입니다. 문의하기로 이의를 접수해주세요.',
+      });
+    }
+  }
+
   async login(dto: LoginDto): Promise<TokenPair> {
     const user = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (!user || !user.passwordHash || user.deletedAt) {
@@ -86,6 +101,11 @@ export class AuthService {
     if (!ok) {
       throw new UnauthorizedException({ code: 'INVALID_CREDENTIALS', message: '이메일 또는 비밀번호가 올바르지 않음' });
     }
+    // ④ 운영자 정지(2026-09-17) — 예전엔 `deletedAt` 만 봐서 **정지 계정이 그대로 로그인됐다**
+    // (refresh() 는 status 를 보는데 login() 은 안 봐서 갈렸다). 비밀번호 확인 뒤에 검사하는 건
+    // 의도적이다 — 검사 순서를 앞당기면 비밀번호를 몰라도 "이 이메일은 정지됨"을 알 수 있어
+    // 계정 존재 여부가 새어나간다.
+    this.assertNotSuspended(user.status);
     return this.issueTokens(user.id, user.tokenVersion);
   }
 
@@ -126,6 +146,9 @@ export class AuthService {
       if (existing.deletedAt) {
         throw new UnauthorizedException({ code: 'ACCOUNT_DELETED', message: '삭제된 계정' });
       }
+      // ④ — 카카오 경로도 같은 구멍이 있었다. kakaoLogin(앱 SDK)·kakaoOAuthCallback(서버 OAuth)
+      // 둘 다 이 함수를 지나므로 여기 한 곳에서 막으면 두 진입점이 함께 닫힌다.
+      this.assertNotSuspended(existing.status);
       return this.issueTokens(existing.id, existing.tokenVersion);
     }
 
@@ -231,7 +254,8 @@ export class AuthService {
     // 갭#9 — 이전엔 서명만 확인하고 바로 재발급해서 (1) 로그아웃해도 예전 refresh 가 계속 살아있고
     // (2) 탈퇴한 계정의 refresh 로도 재발급이 계속 됐음. User 를 조회해서 둘 다 막는다.
     const user = await this.prisma.user.findUnique({ where: { id: BigInt(payload.sub) } });
-    if (!user || user.deletedAt || user.status !== 'active') {
+    // isLoginAllowed — status 판정을 users.constants 단일 소스로 수렴(④). 동작은 종전과 동일.
+    if (!user || user.deletedAt || !isLoginAllowed(user.status)) {
       throw new UnauthorizedException({ code: 'INVALID_TOKEN', message: '리프레시 토큰이 유효하지 않음' });
     }
     if (payload.ver !== user.tokenVersion) {

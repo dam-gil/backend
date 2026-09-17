@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
 
 export class FeedItemDto {
   @ApiProperty({ example: '1' }) id!: string;
@@ -22,6 +22,12 @@ export class FeedItemDto {
   })
   renderedCoverUrl!: string | null;
   @ApiProperty({ example: 'public', description: 'private | public' }) visibility!: string;
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description: '운영자가 숨긴 시각(④). null 이면 정상. /feed/me 에서 "관리자 숨김" 배지용 — 공개 피드는 항상 null',
+  })
+  hiddenAt!: Date | null;
   @ApiProperty() likeCount!: number;
   @ApiProperty() commentCount!: number;
   @ApiProperty({ description: '조회한 사용자가 좋아요 눌렀는지' }) liked!: boolean;

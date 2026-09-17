@@ -117,6 +117,15 @@ export class TripsService {
    */
   async publish(userId: bigint, tripId: bigint, dto: PublishTripDto) {
     const trip = await this.ownedTrip(userId, tripId);
+    // ④ 운영자 숨김(2026-09-17) — 숨겨진 다이어리는 작성자가 재게시로 되살릴 수 없다. 안 막으면
+    // hide 직후 publish 한 번으로 공개가 복구돼 모더레이션이 통째로 무력해진다(unhide 는 운영자만).
+    // 편집 자체는 계속 허용한다 — hiddenAt 은 보존되므로 고쳐 둔 내용은 unhide 시점에 반영된다.
+    if (trip.hiddenAt != null) {
+      throw new ConflictException({
+        code: 'CONTENT_HIDDEN',
+        message: '운영자가 숨긴 다이어리는 게시할 수 없습니다. 문의하기로 이의를 접수해주세요.',
+      });
+    }
     if (!ALLOWED_STATUS_TRANSITIONS[trip.status].includes('completed')) {
       throw new ConflictException({
         code: 'INVALID_STATUS_TRANSITION',

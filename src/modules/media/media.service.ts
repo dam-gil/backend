@@ -135,7 +135,10 @@ export class MediaService {
     if (!isOwner) {
       const trip = await this.resolveTripForMedia(media.id, media.tripItemId, media.tripId);
       // friends 는 아직 로직이 없어(P1) 소유자 외엔 private 과 동일하게 차단 — 'public' 만 명시 허용.
-      if (!trip || trip.isDeleted || trip.visibility !== 'public') {
+      // hiddenAt — ④ 운영자가 숨긴 다이어리의 미디어는 비소유자에게 presign 되면 안 된다(2026-09-17).
+      // 여긴 PUBLIC_DIARY_FILTER 를 못 쓴다(Trip 전체가 아니라 판정 컬럼만 select 하는 경로라서)
+      // — 그쪽 상수 주석에 이 우회 경로가 적혀 있으니 조건을 바꿀 땐 양쪽을 같이 볼 것.
+      if (!trip || trip.isDeleted || trip.hiddenAt != null || trip.visibility !== 'public') {
         throw new ForbiddenException({ code: 'FORBIDDEN', message: '권한 없음' });
       }
     }
@@ -190,15 +193,15 @@ export class MediaService {
       if (item) {
         const trip = await this.prisma.trip.findUnique({
           where: { id: item.tripId },
-          select: { visibility: true, isDeleted: true },
+          select: { visibility: true, isDeleted: true, hiddenAt: true },
         });
         if (trip) return trip;
       }
     }
     if (tripId != null) {
-      const trip = await this.prisma.trip.findUnique({ where: { id: tripId }, select: { visibility: true, isDeleted: true } });
+      const trip = await this.prisma.trip.findUnique({ where: { id: tripId }, select: { visibility: true, isDeleted: true, hiddenAt: true } });
       if (trip) return trip;
     }
-    return this.prisma.trip.findFirst({ where: { coverMediaId: mediaId }, select: { visibility: true, isDeleted: true } });
+    return this.prisma.trip.findFirst({ where: { coverMediaId: mediaId }, select: { visibility: true, isDeleted: true, hiddenAt: true } });
   }
 }
