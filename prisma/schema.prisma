@@ -795,6 +795,20 @@ model Inquiry {
   status    String   @default("open")
   createdAt DateTime @default(now())
 
+  /**
+   * 운영자 답변(⑤', 2026-09-17) — 1:1 단발. NULL 이면 미답변.
+   * 별도 InquiryReply 테이블(1:N 대화형)을 두지 않았다: 요구가 "운영자 1회 답변"이고,
+   * listMyInquiries() 가 Prisma row 를 그대로 반환해서 컬럼만 늘리면 사용자 응답에 자동으로 실린다.
+   * 대화형이 필요해지면 adminReply 를 첫 reply row 로 옮기는 additive 이관이 가능하다.
+   * ⚠️ repliedBy 는 감사용으로만 저장한다 — `GET /inquiries/me` 응답에서는 명시 매핑으로 제외한다
+   * (운영자 내부 id 를 사용자에게 노출할 이유가 없다). Report.reporterId 처럼 @relation 없는 스칼라 FK.
+   */
+  adminReply String?
+  repliedAt  DateTime?
+  repliedBy  BigInt?
+
+  // 운영자 문의함(GET /admin/inquiries?status=open) — 상태 필터 + 최신순 정렬을 그대로 태운다.
+  @@index([status, createdAt])
   @@map("inquiries")
 }
 
@@ -874,6 +888,8 @@ model Feedback {
   createdAt DateTime     @default(now())
 
   @@index([userId])
+  // 운영자 피드백함(GET /admin/feedbacks) — 최신순 정렬 전용(⑤').
+  @@index([createdAt])
   @@map("feedbacks")
 }
 

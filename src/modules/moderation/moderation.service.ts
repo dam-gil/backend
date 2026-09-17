@@ -3,9 +3,14 @@ import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateInquiryDto,
   CreateReportDto,
+  INQUIRY_TRANSITIONS,
+  InquiryStatus,
+  ListFeedbacksQueryDto,
+  ListInquiriesQueryDto,
   ListReportsQueryDto,
   ModerationActionDto,
   REPORT_TRANSITIONS,
+  ReplyInquiryDto,
   ReportStatus,
   ReportTargetType,
 } from './dto/moderation.dto';
@@ -348,7 +353,164 @@ export class ModerationService {
     return this.prisma.inquiry.create({ data: { userId, kind: dto.kind, body: dto.body } });
   }
 
-  listMyInquiries(userId: bigint) {
-    return this.prisma.inquiry.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } });
+  /**
+   * 내 문의 내역 — 답변까지 함께 본다(⑤').
+   *
+   * ⚠️ 예전엔 Prisma row 를 그대로 반환했다. 이제 **명시 매핑**으로 바꾼다 — `repliedBy`(답변한 운영자
+   * 내부 id)를 사용자에게 내보낼 이유가 없기 때문이다. 계약을 **좁히는** 방향이라 기존 필드는
+   * 하나도 바뀌지 않는다(무회귀). 정렬은 최신순 그대로.
+   *
+   * 페이지네이션은 두지 않는다 — 한 사용자의 문의는 소량이고, 기존 계약이 배열이라 래퍼로 바꾸면
+   * 프론트가 깨진다(필요해지면 별건으로).
+   */
+  async listMyInquiries(userId: bigint) {
+    const rows = await this.prisma.inquiry.findMany({ where: { userId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+    return rows.map((i) => ({
+      id: i.id.toString(),
+      userId: i.userId?.toString() ?? null,
+      kind: i.kind,
+      body: i.body,
+      status: i.status,
+      createdAt: i.createdAt,
+      adminReply: i.adminReply,   // 미답변이면 null
+      repliedAt: i.repliedAt,     // 미답변이면 null
+      // repliedBy 는 의도적으로 제외 — 운영자 내부 id 는 감사용으로 DB 에만 남긴다.
+    }));
+  }
+
+  // ── ⑤' 문의·피드백 운영자 읽기/답변 (2026-09-17) ──────────
+  /**
+   * 운영자 문의함. 예전엔 접수(POST /inquiries)와 본인 조회(GET /inquiries/me)만 있어서
+   * **아무도 읽지 않는 채 DB 에만 쌓였다**(피드백도 같은 상태였다 — 아래 listFeedbacks).
+   *
+   * 조인은 §3-2 스칼라 FK 정책대로 batch findMany($queryRaw 아님 — listReports 와 같은 패턴).
+   * 탈퇴한 문의자는 `userId=null` 로 de-link 되므로(AccountService.runMiscTarget) `user: null` 로 내려
+   * 운영자가 "답변할 곳이 없는 건"을 구분할 수 있게 한다.
+   */
+  async listInquiries(dto: ListInquiriesQueryDto) {
+    const page = dto.page ?? DEFAULT_PAGE;
+    const pageSize = dto.pageSize ?? DEFAULT_PAGE_SIZE;
+    const where = {
+      ...(dto.status ? { status: dto.status } : {}),
+      ...(dto.kind ? { kind: dto.kind } : {}),
+    };
+
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.inquiry.count({ where }),
+      this.prisma.inquiry.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: toSkip(page, pageSize),
+        take: pageSize,
+      }),
+    ]);
+
+    const userIds = [...new Set(rows.map((r) => r.userId).filter((v): v is bigint => v != null))];
+    const users = userIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, nickname: true, status: true } })
+      : [];
+    const userById = new Map(users.map((u) => [u.id.toString(), u]));
+
+    const items = rows.map((i) => ({
+      id: i.id.toString(),
+      kind: i.kind,
+      body: i.body,
+      status: i.status,
+      createdAt: i.createdAt,
+      adminReply: i.adminReply,
+      repliedAt: i.repliedAt,
+      repliedBy: i.repliedBy?.toString() ?? null, // 운영자 화면에는 노출(감사) — 사용자 응답과 다름
+      // 탈퇴자(userId=null)는 user:null — 답변해도 볼 사람이 없다는 걸 운영자가 알아야 한다.
+      user: i.userId ? { id: i.userId.toString(), nickname: userById.get(i.userId.toString())?.nickname ?? null } : null,
+    }));
+
+    return paginateWithTotal(items, page, pageSize, total);
+  }
+
+  /**
+   * 문의 답변 — 본문 저장 + `open → answered` 자동 전이.
+   * 재답변(answered → answered)은 **덮어쓰기로 허용**한다(오타 정정 등). 그래서 전이표를 그대로
+   * 쓰지 않고 여기서 따로 판정한다 — INQUIRY_TRANSITIONS 의 answered 는 ['closed'] 뿐이다.
+   * 이미 종결(closed)된 문의에는 답변하지 않는다(409) — 닫힌 건을 조용히 되살리지 않기 위해.
+   */
+  async replyInquiry(inquiryId: bigint, adminId: bigint, dto: ReplyInquiryDto) {
+    const inquiry = await this.prisma.inquiry.findUnique({ where: { id: inquiryId } });
+    if (!inquiry) throw new NotFoundException({ code: 'NOT_FOUND', message: '문의를 찾을 수 없음' });
+    if ((inquiry.status as InquiryStatus) === 'closed') {
+      throw new ConflictException({ code: 'INQUIRY_CLOSED', message: '종결된 문의에는 답변할 수 없음' });
+    }
+
+    const updated = await this.prisma.inquiry.update({
+      where: { id: inquiryId },
+      data: { adminReply: dto.reply, repliedAt: new Date(), repliedBy: adminId, status: 'answered' },
+    });
+    return {
+      id: updated.id.toString(),
+      status: updated.status,
+      adminReply: updated.adminReply,
+      repliedAt: updated.repliedAt,
+      repliedBy: updated.repliedBy?.toString() ?? null,
+    };
+  }
+
+  /**
+   * 문의 상태 직접 변경 — 주 용도는 **무답변 종결**(스팸·중복). 전이 검증은 Report 와 같은 패턴.
+   * 같은 상태로의 전이는 멱등(현재 문의를 그대로 반환).
+   */
+  async updateInquiryStatus(inquiryId: bigint, next: InquiryStatus) {
+    const inquiry = await this.prisma.inquiry.findUnique({ where: { id: inquiryId } });
+    if (!inquiry) throw new NotFoundException({ code: 'NOT_FOUND', message: '문의를 찾을 수 없음' });
+
+    const current = inquiry.status as InquiryStatus;
+    if (current === next) return { id: inquiry.id.toString(), status: current };
+    if (!(INQUIRY_TRANSITIONS[current] ?? []).includes(next)) {
+      throw new ConflictException({
+        code: 'INVALID_TRANSITION',
+        message: `'${current}' → '${next}' 전이는 허용되지 않음`,
+      });
+    }
+    const updated = await this.prisma.inquiry.update({ where: { id: inquiryId }, data: { status: next } });
+    return { id: updated.id.toString(), status: updated.status };
+  }
+
+  /**
+   * 운영자 피드백함 — **읽기 전용**(답변 없음).
+   *
+   * 피드백에 답변 루프를 두지 않은 이유: 사용자가 본인 피드백을 다시 볼 경로가 아예 없고
+   * (`/settings/feedback/me` 류 없음), 탈퇴 시 피드백 행은 하드삭제된다. 답변을 저장해도 보여줄
+   * 화면이 없다 — 답변이 필요한 건은 문의(POST /inquiries)로 유도하는 게 구조에 맞다.
+   * 그래도 목록은 필요하다: 없으면 피드백이 write-only 블랙홀로 남는다.
+   */
+  async listFeedbacks(dto: ListFeedbacksQueryDto) {
+    const page = dto.page ?? DEFAULT_PAGE;
+    const pageSize = dto.pageSize ?? DEFAULT_PAGE_SIZE;
+    const where = dto.type ? { type: dto.type } : {};
+
+    const [total, rows] = await this.prisma.$transaction([
+      this.prisma.feedback.count({ where }),
+      this.prisma.feedback.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: toSkip(page, pageSize),
+        take: pageSize,
+      }),
+    ]);
+
+    // Feedback.userId 는 NOT NULL 이고 탈퇴 시 행째 삭제되므로 문의와 달리 orphan 이 없다.
+    const userIds = [...new Set(rows.map((r) => r.userId))];
+    const users = userIds.length
+      ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, nickname: true } })
+      : [];
+    const nickById = new Map(users.map((u) => [u.id.toString(), u.nickname]));
+
+    const items = rows.map((f) => ({
+      id: f.id.toString(),
+      type: f.type,
+      content: f.content,
+      createdAt: f.createdAt,
+      user: { id: f.userId.toString(), nickname: nickById.get(f.userId.toString()) ?? null },
+    }));
+
+    return paginateWithTotal(items, page, pageSize, total);
   }
 }
