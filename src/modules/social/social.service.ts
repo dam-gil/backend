@@ -83,13 +83,13 @@ export class SocialService {
   /** 댓글 목록 — 삭제/차단 사용자 제외, 오래된순, 작성자 닉네임 조인 */
   async listComments(userId: bigint, tripId: bigint, page = DEFAULT_PAGE, pageSize = COMMENTS_DEFAULT_PAGE_SIZE) {
     await this.visibleTrip(userId, tripId);
-    const blocked = await this.blockFilter.blockedIds(userId);
 
     const comments = await this.prisma.comment.findMany({
       where: {
         tripId,
         deletedAt: null,
-        ...(blocked.length ? { userId: { notIn: blocked } } : {}),
+        // 차단 제외는 BlockFilterService 단일 소스에서(2026-09-17 수렴). 동작은 종전과 동일.
+        AND: await this.blockFilter.excludeBlockedCommentAuthors(userId),
       },
       orderBy: { createdAt: 'asc' },
       skip: toSkip(page, pageSize),
@@ -257,7 +257,13 @@ export class SocialService {
 
     const visible = saved.length
       ? await this.prisma.trip.findMany({
-          where: { id: { in: saved.map((s) => s.tripId) }, ...PUBLIC_DIARY_FILTER },
+          where: {
+            id: { in: saved.map((s) => s.tripId) },
+            ...PUBLIC_DIARY_FILTER,
+            // 저장한 뒤 차단한 작성자의 다이어리도 목록에서 뺀다(2026-09-17 차단 커버리지).
+            // 저장 레코드는 안 지운다 — 비공개 전환과 같은 규칙이라, 차단을 풀면 자연히 돌아온다.
+            AND: await this.blockFilter.excludeBlockedAuthors(userId),
+          },
           select: { id: true, userId: true, title: true, coverMediaId: true, publishedAt: true, likeCount: true, saveCount: true, areaCode: true },
         })
       : [];
@@ -301,7 +307,7 @@ export class SocialService {
    * 공개 판정 네 조건은 PUBLIC_DIARY_FILTER 와 같은 의미를 SQL 로 옮긴 것이다 — 좋아요한 뒤
    * 비공개·삭제·미완성으로 바뀐 다이어리는 목록에서 빠지고, 다시 공개되면 자연히 돌아온다
    * (Like 레코드 자체는 건드리지 않는다). 필터를 손으로 옮긴 만큼 public-diary.filter.ts 가
-   * 바뀌면 여기도 같이 고쳐야 한다.
+   * 바뀌면 여기도 같이 고쳐야 한다. 상호 차단 작성자도 같은 규칙으로 빠진다(아래 blockedSql).
    *
    * where 의 선두가 l."userId" 라 likes 복합 PK(userId, tripId) 인덱스가 그대로 먹는다 — 추가 인덱스 불필요.
    */
@@ -320,6 +326,11 @@ export class SocialService {
       likedAt: Date; // likes."createdAt" — 정렬 기준
     };
 
+    // 좋아요한 뒤 차단한 작성자의 다이어리를 뺀다(2026-09-17 차단 커버리지). Prisma where 를 못 쓰는
+    // 쿼리라 SQL 조각을 받아 끼운다 — 차단이 없으면 Prisma.empty 라 SQL 이 도입 전과 글자 그대로 같다
+    // (컬럼명은 값 바인딩이 안 되므로 식별자를 Prisma.sql 로 넘긴다).
+    const blockedSql = await this.blockFilter.excludeBlockedAuthorsSql(userId, Prisma.sql`t."userId"`);
+
     // hasNext 판정을 위해 한 건 더 읽는다(count 쿼리를 따로 돌지 않는다 — feed 와 같은 정책).
     const rows = await this.prisma.$queryRaw<LikedTripRow[]>(Prisma.sql`
       SELECT t."id",
@@ -337,6 +348,7 @@ export class SocialService {
          AND t."status" = 'completed'::"TripStatus"
          AND t."isDeleted" = false
          AND t."publishedAt" IS NOT NULL
+         ${blockedSql}
        ORDER BY l."createdAt" DESC, t."id" DESC
        LIMIT ${pageSize + 1} OFFSET ${skip}
     `);

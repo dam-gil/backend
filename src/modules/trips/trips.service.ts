@@ -22,6 +22,7 @@ import { SIDO_SEED } from '../regions/region-seed-data';
 import { PUBLIC_TRIP_ITEM_SELECT, PUBLIC_TRIP_SELECT, toPublicTrip } from './public-trip.serialization';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateLookahead, paginateWithTotal, sliceLookahead, toSkip } from '../../common/pagination/paginate';
 import { PUBLISHED_DIARY_FILTER } from '../../common/trip/public-diary.filter';
+import { BlockFilterService } from '../../common/moderation/block-filter.service';
 import { mediaDerivativeKey, mediaVariantKey } from '../media/media-derivative';
 
 // MP-BE-003 흡수(P2) — Trip.areaCode(TourAPI 시도 코드) → 시도명. TripRegion/Region(canonical, AI-DATA-001
@@ -48,6 +49,7 @@ export class TripsService {
     private readonly placeCache: PlaceCacheService,
     private readonly dailyCourse: DailyCourseService,
     private readonly s3: S3Service,
+    private readonly blockFilter: BlockFilterService,
   ) {}
 
   /** 소유권 확인 — 없거나 남의 여행이거나 삭제됐으면 404(존재 노출 방지) */
@@ -538,8 +540,13 @@ export class TripsService {
    * TR-BE-013 흡수(P6) — 공개 여행 목록(비인증). visibility=public AND isDeleted=false 인 것만
    * — private/friends/삭제된 여행은 이 쿼리 자체에서 걸러짐(비인증 사용자에게 노출 경로 없음).
    * 표지가 있으면 그 미디어도 공개 범위(=이미 필터 통과한 여행) 내에서만 presign.
+   *
+   * viewerId 는 OptionalJwtAuthGuard 가 채워주는 **선택적** 뷰어다(2026-09-17 차단 커버리지).
+   * 로그인 상태면 상호 차단 작성자를 빼고, 비로그인이면 `AND: []` 라 도입 전과 같은 쿼리가 나간다.
+   * ⚠️ 차단 조건을 스프레드가 아니라 `AND` 로 넣는 이유: 아래 `userId: BigInt(query.userId)`
+   * (작성자 지정 조회)와 키가 겹쳐서, 스프레드하면 둘 중 하나가 조용히 사라진다.
    */
-  async listPublic(query: ListPublicTripsQueryDto) {
+  async listPublic(query: ListPublicTripsQueryDto, viewerId?: bigint) {
     const page = query.page ?? DEFAULT_PAGE;
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const trips = await this.prisma.trip.findMany({
@@ -548,6 +555,7 @@ export class TripsService {
         ...PUBLISHED_DIARY_FILTER,
         ...(query.userId ? { userId: BigInt(query.userId) } : {}),
         ...(query.regionId ? { regions: { some: { regionId: query.regionId } } } : {}),
+        AND: await this.blockFilter.excludeBlockedAuthors(viewerId),
       },
       // 비인증 공개 응답이라 Prisma 단계에서 화이트리스트로 자른다(PUBLIC_TRIP_SELECT).
       // 응답 매핑에서 거르는 것보다 한 단계 앞이라, Trip 에 컬럼이 추가돼도 쿼리가 아예 안 집어온다.
@@ -618,10 +626,18 @@ export class TripsService {
    * TR-BE-013 흡수(P6) — 공개 여행 상세(비인증). trip 조회 자체가 visibility=public AND
    * isDeleted=false 로 게이트돼 있어서, private/friends/삭제된 여행·그 미디어는 이 시점에 404로
    * 완전히 차단됨(이후 어떤 쿼리도 안 나감 — 미디어 presign 자체가 발생하지 않음).
+   *
+   * 차단한 작성자의 다이어리도 같은 404 로 막는다(2026-09-17) — 403 이 아니라 404 인 건
+   * `SocialService.visibleTrip()` 과 같은 규약이다(존재 자체를 노출하지 않음). 차단 조건이 where 에
+   * 들어가 있어 **미디어 presign 을 포함한 이후 쿼리가 아예 안 나가는** 것도 목록과 동일하다.
    */
-  async getPublic(tripId: bigint) {
+  async getPublic(tripId: bigint, viewerId?: bigint) {
     const trip = await this.prisma.trip.findFirst({
-      where: { id: tripId, ...PUBLISHED_DIARY_FILTER },
+      where: {
+        id: tripId,
+        ...PUBLISHED_DIARY_FILTER,
+        AND: await this.blockFilter.excludeBlockedAuthors(viewerId),
+      },
       select: PUBLIC_TRIP_SELECT, // 목록과 같은 화이트리스트 — 두 라우트가 갈리지 않게 한 곳에서만 정의
     });
     if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '공개된 여행을 찾을 수 없음' });

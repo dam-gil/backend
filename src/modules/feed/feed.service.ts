@@ -34,12 +34,13 @@ export class FeedService {
   async publicFeed(userId: bigint, opts: { page?: number; pageSize?: number; area?: number }) {
     const page = opts.page ?? DEFAULT_PAGE;
     const pageSize = opts.pageSize ?? DEFAULT_PAGE_SIZE;
-    const blocked = await this.blockFilter.blockedIds(userId);
 
     const where: Prisma.TripWhereInput = {
       ...PUBLISHED_DIARY_FILTER,
       ...(opts.area != null ? { areaCode: opts.area } : {}),
-      ...(blocked.length ? { userId: { notIn: blocked } } : {}),
+      // 차단 제외는 BlockFilterService 단일 소스에서(조건을 손으로 스프레드하지 않는다 — 소비처마다
+      // 복사하다 4곳이 통째로 빠졌던 게 2026-09-17 픽스의 발단이다). 동작은 종전과 동일.
+      AND: await this.blockFilter.excludeBlockedAuthors(userId),
     };
 
     const trips = await this.prisma.trip.findMany({
