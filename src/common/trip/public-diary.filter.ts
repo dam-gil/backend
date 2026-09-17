@@ -18,7 +18,8 @@ import { Prisma } from '@prisma/client';
  *      네 조건을 SQL 로 손수 옮겨 적었다(hiddenAt 포함).
  *   2. `MediaService.resolveTripForMedia()` — Trip 전체가 아니라 판정에 필요한 컬럼만 select 하므로
  *      `select` 목록과 검사식 양쪽에 hiddenAt 이 들어가야 한다.
- * (`SocialService.visibleTrip()` 은 2026-09-17 에 이 상수로 수렴시켜 우회 목록에서 빠졌다.)
+ * (`SocialService.visibleTrip()` 은 2026-09-17 에 이 상수로 수렴시켜 우회 목록에서 빠졌다 —
+ *  그 전까지 `status` 를 안 봐서 미완성 다이어리에 좋아요·댓글이 달리고 있었다.)
  */
 export const PUBLIC_DIARY_FILTER = {
   status: 'completed',

@@ -19,18 +19,32 @@ export class SocialService {
   ) {}
 
   /**
-   * 조회/상호작용 가능한 여행인지 확인.
-   * - 내 여행이면 항상 OK
-   * - 남의 여행이면 public 이어야 하고, 상호 차단 관계가 없어야 함
+   * 조회/상호작용 가능한 여행인지 확인(좋아요·댓글 작성·댓글 목록의 공통 게이트).
+   * - 내 여행이면 항상 OK(초안·비공개여도 본인은 본다)
+   * - 남의 여행이면 **PUBLIC_DIARY_FILTER 를 통과**해야 하고, 상호 차단 관계가 없어야 함
    * 아니면 404(존재 노출 방지).
+   *
+   * ⚠️ 2026-09-17 — 예전엔 공개 판정을 여기서 손으로 적었고(`isDeleted` + `visibility` 만),
+   * 그래서 두 가지가 샜다:
+   *   1. `status` 미검사 — **미완성(임시저장) 다이어리에 좋아요·댓글이 달렸다.** 2026-09-07 의
+   *      "미완성 누출" 사고 때 공개 조회 5곳 중 4곳만 고쳐졌고 여기가 남은 한 곳이었다.
+   *   2. `hiddenAt` 미검사 — 운영자가 숨겨도 좋아요·댓글 작성·댓글 목록이 계속 동작했다.
+   * 이제 PUBLIC_DIARY_FILTER 단일 소스로 수렴시켜 둘 다 닫는다 — 조건이 늘어도 여기는 자동이다.
+   *
+   * 소유자 분기를 따로 두는 이유: 상수는 "남에게 공개되는가" 판정이라 본인에게 그대로 적용하면
+   * 자기 초안을 자기가 못 보게 된다.
    */
   private async visibleTrip(userId: bigint, tripId: bigint) {
     const trip = await this.prisma.trip.findUnique({ where: { id: tripId } });
     if (!trip || trip.isDeleted) throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
     if (trip.userId !== userId) {
-      if (trip.visibility !== 'public') {
-        throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
-      }
+      // 공개 판정은 단일 소스로 — 조건을 손으로 다시 적지 않는다(위 주석의 사고 이력 참고).
+      const visible = await this.prisma.trip.findFirst({
+        where: { id: tripId, ...PUBLIC_DIARY_FILTER },
+        select: { id: true },
+      });
+      if (!visible) throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
+
       const blocked = await this.blockFilter.blockedIds(userId);
       if (blocked.includes(trip.userId)) {
         throw new NotFoundException({ code: 'NOT_FOUND', message: '여행을 찾을 수 없음' });
