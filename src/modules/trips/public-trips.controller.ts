@@ -1,34 +1,44 @@
-import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Controller, Get, Param, ParseIntPipe, Query, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { CurrentUser } from '../../common/auth/current-user.decorator';
+import { AuthUser } from '../../common/auth/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from '../../common/auth/optional-jwt-auth.guard';
 import { ListPublicTripsQueryDto } from './dto/trip.dto';
 import { PublicTripDetailDto, PublicTripListResponseDto } from './dto/trip-response.dto';
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 import { TripsService } from './trips.service';
 
 /**
- * TR-BE-013 흡수(P6) — 공개 여행 조회. 인증 불필요(@UseGuards 없음, 클래스 레벨 가드도 없음
- * — TripsController와 별도 컨트롤러로 분리해서 실수로 가드가 섞이는 걸 원천 차단).
+ * TR-BE-013 흡수(P6) — 공개 여행 조회. **인증은 여전히 불필요**하다 — 토큰 없이도 200 이다.
  * rate limit은 AppThrottlerGuard가 전역(APP_GUARD)이라 자동 적용 — 비인증 요청은 IP 기준.
  * 실제 경로: /api/v1/public/trips ...
+ *
+ * 2026-09-17(애플 재심사 — 차단 커버리지): `OptionalJwtAuthGuard` 를 붙였다. **인증 필수로 바뀐 게
+ * 아니다** — 토큰이 있으면 뷰어를 알아내 상호 차단 작성자를 빼고, 없으면(또는 만료·위조면) 그대로
+ * 익명 통과시켜 기존 비인증 계약을 그대로 유지한다. 차단은 뷰어별 개념이라 뷰어를 식별하지 않고는
+ * 필터 자체를 걸 수 없어서, 가드 없이 두면 "차단해도 공개 목록엔 그대로 보이는" 구멍이 남는다.
+ * (TripsController 의 인증 필수 가드와 섞이지 않도록 컨트롤러가 분리돼 있는 구조는 그대로다.)
  */
 @ApiTags('public-trips')
+@ApiBearerAuth('access-token') // 선택적 — 토큰을 주면 차단 필터가 적용된다(없어도 200)
 @Controller('public/trips')
+@UseGuards(OptionalJwtAuthGuard)
 export class PublicTripsController {
   constructor(private readonly trips: TripsService) {}
 
-  @ApiOperation({ summary: '공개 여행 목록(비인증, visibility=public + 삭제 안 된 것만)' })
+  @ApiOperation({ summary: '공개 여행 목록(비인증 가능, visibility=public + 삭제 안 된 것만 / 토큰을 주면 차단 사용자 제외)' })
   @ApiResponse({ status: 200, type: PublicTripListResponseDto, description: 'page/pageSize 페이지네이션. total 은 count 비용 때문에 내려주지 않는다 — hasNext 로 다음 페이지 유무를 판단할 것' })
   @Get()
-  list(@Query() query: ListPublicTripsQueryDto) {
-    return this.trips.listPublic(query);
+  list(@Query() query: ListPublicTripsQueryDto, @CurrentUser() u?: AuthUser) {
+    return this.trips.listPublic(query, u?.id);
   }
 
-  @ApiOperation({ summary: '공개 여행 상세(비인증) — private/friends/삭제된 여행은 404' })
+  @ApiOperation({ summary: '공개 여행 상세(비인증 가능) — private/friends/삭제된 여행은 404. 토큰을 주면 차단한 작성자의 여행도 404' })
   @ApiParam({ name: 'id', description: '여행 id' })
   @ApiResponse({ status: 200, type: PublicTripDetailDto })
-  @ApiResponse({ status: 404, description: '비공개이거나 삭제된 여행(존재 노출 방지 — 이유 구분 안 함)', type: ErrorResponseDto })
+  @ApiResponse({ status: 404, description: '비공개·삭제됐거나, (로그인 시) 상호 차단한 작성자의 여행(존재 노출 방지 — 이유 구분 안 함)', type: ErrorResponseDto })
   @Get(':id')
-  get(@Param('id', ParseIntPipe) id: number) {
-    return this.trips.getPublic(BigInt(id));
+  get(@Param('id', ParseIntPipe) id: number, @CurrentUser() u?: AuthUser) {
+    return this.trips.getPublic(BigInt(id), u?.id);
   }
 }

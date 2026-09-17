@@ -21,6 +21,7 @@ import {
 } from './dto/search-response.dto';
 import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateWithTotal, toSkip } from '../../common/pagination/paginate';
 import { PUBLISHED_DIARY_FILTER } from '../../common/trip/public-diary.filter';
+import { BlockFilterService } from '../../common/moderation/block-filter.service';
 import { mediaVariantKey } from '../media/media-derivative';
 
 const JEJU_SIDO_NAME = '제주특별자치도';
@@ -68,6 +69,7 @@ export class SearchService {
     private readonly s3: S3Service,
     private readonly trips: TripsService,
     private readonly config: ConfigService,
+    private readonly blockFilter: BlockFilterService,
   ) {}
 
   async searchRegions(dto: SearchQueryDto) {
@@ -262,7 +264,15 @@ export class SearchService {
     return pageResult(query, page, pageSize, total, items);
   }
 
-  async searchUsers(dto: SearchQueryDto) {
+  /**
+   * viewerId 는 OptionalJwtAuthGuard 가 채워주는 선택적 뷰어(2026-09-17 차단 커버리지).
+   * 로그인 상태면 상호 차단한 상대가 검색 결과에 안 뜬다 — 차단했는데 검색에 그대로 나오면
+   * 사용자 입장에선 차단이 안 먹은 것으로 보인다.
+   *
+   * ⚠️ 차단 조건을 `id` 키로 스프레드하면 아래 운영자 제외(`id: { notIn: adminIds }`)를 덮어써서
+   * **운영자 계정이 검색에 다시 노출된다.** 그래서 `AND` 로 넣는다(둘 다 살아남음).
+   */
+  async searchUsers(dto: SearchQueryDto, viewerId?: bigint) {
     const { query, page, pageSize, skip } = pagination(dto);
     if (!query) {
       throw new BadRequestException('q는 필수입니다.');
@@ -278,6 +288,7 @@ export class SearchService {
       // 배포 스모크·검증 스크립트가 만든 계정 제외(계정 자체는 살아 있고 다른 기능은 그대로 동작).
       isTest: false,
       ...(adminIds.length ? { id: { notIn: adminIds } } : {}),
+      AND: await this.blockFilter.excludeBlockedUsers(viewerId),
     };
 
     const [total, users] = await this.prisma.$transaction([
@@ -304,7 +315,8 @@ export class SearchService {
     return pageResult(query, page, pageSize, total, items);
   }
 
-  async searchDiaries(dto: SearchQueryDto) {
+  /** viewerId — 위 searchUsers 와 동일(선택적 뷰어, 로그인 시 상호 차단 작성자 제외). */
+  async searchDiaries(dto: SearchQueryDto, viewerId?: bigint) {
     const { query, page, pageSize, skip } = pagination(dto);
     const hasQuery = query.length > 0;
     const hasRegion = typeof dto.regionId === 'string' && dto.regionId.trim().length > 0;
@@ -318,6 +330,7 @@ export class SearchService {
       ...(hasRegion ? { regions: { some: { regionId: dto.regionId!.trim() } } } : {}),
       // 공개·완성 판정은 단일 소스에서(예전엔 status 를 빠뜨려 임시저장 다이어리가 검색에 노출됐다)
       ...PUBLISHED_DIARY_FILTER,
+      AND: await this.blockFilter.excludeBlockedAuthors(viewerId),
     };
 
     const [total, trips] = await this.prisma.$transaction([
@@ -431,7 +444,12 @@ export class SearchService {
     return pageResult(query, page, pageSize, total, items);
   }
 
-  async searchUnified(dto: UnifiedSearchQueryDto) {
+  /**
+   * viewerId 를 받아 하위 분기(searchUsers·searchDiaries·trips.listPublic)로 그대로 내려꽂는다
+   * — unified 는 자체 쿼리가 없어서 내려꽂기만 하면 세 갈래 모두 차단 필터가 적용된다
+   * (2026-09-17 차단 커버리지). 응답 계약은 무변경.
+   */
+  async searchUnified(dto: UnifiedSearchQueryDto, viewerId?: bigint) {
     const q = dto.q.trim();
     if (!q) {
       throw new BadRequestException('q는 필수입니다.');
@@ -439,7 +457,7 @@ export class SearchService {
 
     const isKorean = /[\uAC00-\uD7A3\u3131-\u318E]/.test(q);
     if (!isKorean) {
-      const users = await this.searchUsers({ q, page: 1, pageSize: 10 });
+      const users = await this.searchUsers({ q, page: 1, pageSize: 10 }, viewerId);
       return {
         query: q,
         mode: 'user' as const,
@@ -458,9 +476,9 @@ export class SearchService {
     if (topRegionId) {
       // listPublic 이 표준 페이지네이션 래퍼를 돌려주게 바뀌었다 — unified 응답의 diaries 는
         // 배열 계약이라 items 만 꺼내 쓴다(이쪽 계약은 무변경).
-        diaries = (await this.trips.listPublic({ regionId: topRegionId, page: 1, pageSize: 10 })).items;
+        diaries = (await this.trips.listPublic({ regionId: topRegionId, page: 1, pageSize: 10 }, viewerId)).items;
     } else {
-      const fallback = await this.searchDiaries({ q, page: 1, pageSize: 10 });
+      const fallback = await this.searchDiaries({ q, page: 1, pageSize: 10 }, viewerId);
       diaries = fallback.items;
     }
 

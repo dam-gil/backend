@@ -492,12 +492,12 @@ export class MapService {
     });
     if (!items.length) return [];
 
-    const blocked = await this.blockFilter.blockedIds(viewerId);
     const trips = await this.prisma.trip.findMany({
       where: {
         id: { in: items.map((i) => i.tripId) },
         ...PUBLIC_DIARY_FILTER,
-        ...(blocked.length ? { userId: { notIn: blocked } } : {}),
+        // 차단 제외는 BlockFilterService 단일 소스에서(2026-09-17 수렴). 동작은 종전과 동일.
+        AND: await this.blockFilter.excludeBlockedAuthors(viewerId),
       },
       select: { id: true, userId: true, title: true, coverMediaId: true, publishedAt: true, likeCount: true, saveCount: true },
     });
