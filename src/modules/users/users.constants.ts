@@ -19,3 +19,27 @@ export const PROFILE_NAME_PATTERN_MESSAGE =
   '닉네임은 영문·숫자·밑줄(_)·점(.)만 사용할 수 있습니다(한글·공백 불가).';
 
 export const PROFILE_BIO_MAX_LENGTH = 500;
+
+/**
+ * `User.status` 값 도메인 — **단일 소스**(④, 2026-09-17).
+ *
+ * 컬럼이 String 이라(enum 아님) 값이 코드 곳곳에 문자열 리터럴로 흩어져 있었다. 실제로 쓰이던 값은
+ * `active`(기본값)와 `deleted`(탈퇴 tombstone) 둘뿐이고, 여기에 운영자 정지 `suspended` 를 더한다.
+ *
+ * ⚠️ `deleted` 와 `suspended` 는 다르다:
+ *   · deleted   — 본인 탈퇴. `deletedAt` 도 함께 세팅되고 콘텐츠는 이미 하드삭제돼 되돌릴 수 없다.
+ *   · suspended — 운영자 정지. `deletedAt` 은 없고 콘텐츠도 남아 있어 해제하면 그대로 복귀한다.
+ * 그래서 로그인 차단 판정은 `deletedAt` 이 아니라 **`status !== 'active'`** 로 해야 둘 다 잡힌다
+ * (`deletedAt` 만 보면 정지 계정이 그대로 로그인된다 — 2026-09-17 이전의 실제 구멍).
+ */
+export const USER_STATUS = {
+  ACTIVE: 'active',
+  SUSPENDED: 'suspended',
+  DELETED: 'deleted',
+} as const;
+export type UserStatus = (typeof USER_STATUS)[keyof typeof USER_STATUS];
+
+/** 로그인·토큰 재발급이 허용되는 유일한 상태. */
+export function isLoginAllowed(status: string): boolean {
+  return status === USER_STATUS.ACTIVE;
+}

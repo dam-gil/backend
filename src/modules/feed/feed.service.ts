@@ -117,6 +117,10 @@ export class FeedService {
       renderedCoverUrl:
         t.renderedCoverMediaId != null ? (renderedUrlById.get(t.renderedCoverMediaId.toString()) ?? null) : null,
       visibility: t.visibility,
+      // ④ 운영자 숨김(2026-09-17) — 본인 피드(/feed/me)에서 "관리자 숨김" 배지를 달 수 있게 내려준다.
+      // 모더레이션 의도는 "공개에서 제거"지 "본인 콘텐츠 소멸"이 아니라, 목록에서 빼지 않고 상태만 알린다.
+      // 공개 피드(/feed/public)는 숨김이 이미 필터링돼 항상 null 이다.
+      hiddenAt: t.hiddenAt,
       likeCount: t.likeCount,
       commentCount: t.commentCount,
       liked: likedSet.has(t.id),

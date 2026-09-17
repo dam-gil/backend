@@ -3,10 +3,14 @@ import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateInquiryDto,
   CreateReportDto,
+  ListReportsQueryDto,
+  ModerationActionDto,
   REPORT_TRANSITIONS,
   ReportStatus,
   ReportTargetType,
 } from './dto/moderation.dto';
+import { DEFAULT_PAGE, DEFAULT_PAGE_SIZE, paginateWithTotal, toSkip } from '../../common/pagination/paginate';
+import { USER_STATUS } from '../users/users.constants';
 
 @Injectable()
 export class ModerationService {
@@ -107,6 +111,236 @@ export class ModerationService {
       });
     }
     return this.prisma.report.update({ where: { id: reportId }, data: { status: next } });
+  }
+
+  // ── ④ 운영자 조치 (2026-09-17, 애플 재심사) ──────────────────
+  /**
+   * 운영자 신고함. 예전엔 `PATCH /reports/:id/status` 만 있어서 **접수된 신고를 볼 방법이 API 에 없었다**
+   * — 상태를 바꿀 수는 있는데 무엇을 바꿔야 하는지 알 길이 없는 반쪽 상태였다.
+   *
+   * §3-2 스칼라 FK 정책이라 Prisma 조인이 없다. 그렇다고 $queryRaw 로 갈 필요는 없다 — targetType 이
+   * 3종뿐이라 타입별로 id 를 모아 배치 조회하면 된다(listComments·relatedTrips 가 쓰는 기존 패턴).
+   * 운영자가 "무엇을 숨길지" 판단하려면 대상의 발췌와 작성자가 필요해서 id 만 주지 않는다.
+   *
+   * total 을 항상 낸다 — 운영 화면이 "미처리 N건"을 쓰기 때문(무한스크롤 목록과 반대 정책).
+   */
+  async listReports(dto: ListReportsQueryDto) {
+    const page = dto.page ?? DEFAULT_PAGE;
+    const pageSize = dto.pageSize ?? DEFAULT_PAGE_SIZE;
+    const where = {
+      ...(dto.status ? { status: dto.status } : {}),
+      ...(dto.targetType ? { targetType: dto.targetType } : {}),
+    };
+
+    const [total, reports] = await this.prisma.$transaction([
+      this.prisma.report.count({ where }),
+      this.prisma.report.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: toSkip(page, pageSize),
+        take: pageSize,
+      }),
+    ]);
+
+    const idsOf = (t: ReportTargetType) => reports.filter((r) => r.targetType === t).map((r) => r.targetId);
+    const tripIds = idsOf('trip');
+    const commentIds = idsOf('comment');
+    const userTargetIds = idsOf('user');
+    const reporterIds = reports.map((r) => r.reporterId).filter((v): v is bigint => v != null);
+
+    const [trips, comments, targetUsers, reporters] = await Promise.all([
+      tripIds.length
+        ? this.prisma.trip.findMany({ where: { id: { in: tripIds } }, select: { id: true, userId: true, title: true, hiddenAt: true, isDeleted: true } })
+        : Promise.resolve([]),
+      commentIds.length
+        ? this.prisma.comment.findMany({ where: { id: { in: commentIds } }, select: { id: true, userId: true, body: true, hiddenAt: true, deletedAt: true } })
+        : Promise.resolve([]),
+      userTargetIds.length
+        ? this.prisma.user.findMany({ where: { id: { in: userTargetIds } }, select: { id: true, nickname: true, status: true } })
+        : Promise.resolve([]),
+      reporterIds.length
+        ? this.prisma.user.findMany({ where: { id: { in: reporterIds } }, select: { id: true, nickname: true } })
+        : Promise.resolve([]),
+    ]);
+
+    const tripById = new Map(trips.map((t) => [t.id.toString(), t]));
+    const commentById = new Map(comments.map((c) => [c.id.toString(), c]));
+    const userById = new Map(targetUsers.map((u) => [u.id.toString(), u]));
+    const reporterById = new Map(reporters.map((u) => [u.id.toString(), u]));
+
+    const items = reports.map((r) => {
+      const key = r.targetId.toString();
+      // 대상이 이미 지워졌을 수 있다(작성자 탈퇴·본인 삭제) — exists=false 로 알려서 운영자가
+      // "이미 없어진 건"을 조치 없이 닫을 수 있게 한다.
+      const target =
+        r.targetType === 'trip'
+          ? (() => {
+              const t = tripById.get(key);
+              return t
+                ? { exists: true, authorId: t.userId.toString(), preview: t.title, hidden: t.hiddenAt != null, removed: t.isDeleted }
+                : { exists: false };
+            })()
+          : r.targetType === 'comment'
+            ? (() => {
+                const c = commentById.get(key);
+                return c
+                  ? {
+                      exists: true,
+                      authorId: c.userId?.toString() ?? null,
+                      preview: c.body.slice(0, 200), // 발췌 — 신고함에 본문 전체를 실을 이유가 없다
+                      hidden: c.hiddenAt != null,
+                      removed: c.deletedAt != null,
+                    }
+                  : { exists: false };
+              })()
+            : (() => {
+                const u = userById.get(key);
+                return u ? { exists: true, authorId: u.id.toString(), preview: u.nickname, suspended: u.status !== 'active' } : { exists: false };
+              })();
+
+      return {
+        id: r.id.toString(),
+        status: r.status,
+        reason: r.reason,
+        detail: r.detail,
+        createdAt: r.createdAt,
+        reporter: r.reporterId ? { id: r.reporterId.toString(), nickname: reporterById.get(r.reporterId.toString())?.nickname ?? null } : null,
+        target: { type: r.targetType, id: key, ...target },
+      };
+    });
+
+    return paginateWithTotal(items, page, pageSize, total);
+  }
+
+  /**
+   * 조치와 함께 신고를 닫는다 — `reportId` 를 **명시했을 때만**. 자동 전이를 안 하는 이유는
+   * ModerationActionDto 주석 참고(신고 N : 조치 1 이라 어느 신고를 닫을지 모호하다).
+   * 이미 종료된 신고(resolved/rejected)면 조용히 넘어간다 — 조치 자체는 이미 성공했으므로
+   * 여기서 409 를 던져 롤백시키면 "숨김은 됐는데 API 는 실패" 가 된다.
+   */
+  private async resolveReportIfRequested(reportId?: number) {
+    if (reportId == null) return;
+    const report = await this.prisma.report.findUnique({ where: { id: BigInt(reportId) } });
+    if (!report) return;
+    const current = report.status as ReportStatus;
+    if (!(REPORT_TRANSITIONS[current] ?? []).includes('resolved')) return;
+    await this.prisma.report.update({ where: { id: report.id }, data: { status: 'resolved' } });
+  }
+
+  /**
+   * 다이어리 숨김 — 공개 노출 경로 전부에서 빠진다(PUBLIC_DIARY_FILTER + 우회 2곳).
+   * 멱등: 이미 숨겨져 있으면 hiddenAt 을 덮어쓰지 않는다(최초 숨긴 시각을 보존).
+   * 작성자 본인 목록에는 계속 보이고 hiddenAt 이 실려 나간다 — 콘텐츠를 뺏는 게 아니라 공개만 내린다.
+   */
+  async hideTrip(tripId: bigint, dto: ModerationActionDto) {
+    const trip = await this.prisma.trip.findUnique({ where: { id: tripId }, select: { id: true, hiddenAt: true } });
+    if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '다이어리를 찾을 수 없음' });
+
+    if (trip.hiddenAt == null) {
+      await this.prisma.trip.update({ where: { id: tripId }, data: { hiddenAt: new Date() } });
+    }
+    await this.resolveReportIfRequested(dto.reportId);
+    const after = await this.prisma.trip.findUnique({ where: { id: tripId }, select: { hiddenAt: true } });
+    return { tripId: tripId.toString(), hidden: true, hiddenAt: after?.hiddenAt ?? null, reason: dto.reason ?? null };
+  }
+
+  /** 숨김 해제 — 오판을 되돌린다. hide 와 대칭(멱등). */
+  async unhideTrip(tripId: bigint) {
+    const trip = await this.prisma.trip.findUnique({ where: { id: tripId }, select: { id: true } });
+    if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '다이어리를 찾을 수 없음' });
+    await this.prisma.trip.update({ where: { id: tripId }, data: { hiddenAt: null } });
+    return { tripId: tripId.toString(), hidden: false, hiddenAt: null };
+  }
+
+  /**
+   * 댓글 숨김 — 목록에서 빠지는 동시에 `Trip.commentCount` 를 내린다.
+   * 카운트를 안 내리면 "댓글 3개"인데 목록엔 2개만 나오는 불일치가 난다(map 의 diaryCount/목록
+   * 불일치와 같은 유형의 사고). 이미 작성자가 지운 댓글(deletedAt)은 카운트가 이미 내려가 있으므로
+   * 또 내리지 않는다 — 이중감소 방지.
+   */
+  async hideComment(commentId: bigint, dto: ModerationActionDto) {
+    const comment = await this.prisma.comment.findUnique({ where: { id: commentId } });
+    if (!comment) throw new NotFoundException({ code: 'NOT_FOUND', message: '댓글을 찾을 수 없음' });
+
+    if (comment.hiddenAt == null) {
+      const countAlreadyDropped = comment.deletedAt != null;
+      await this.prisma.$transaction([
+        this.prisma.comment.update({ where: { id: commentId }, data: { hiddenAt: new Date() } }),
+        ...(countAlreadyDropped
+          ? []
+          : [this.prisma.trip.updateMany({ where: { id: comment.tripId, commentCount: { gt: 0 } }, data: { commentCount: { decrement: 1 } } })]),
+      ]);
+    }
+    await this.resolveReportIfRequested(dto.reportId);
+    const after = await this.prisma.comment.findUnique({ where: { id: commentId }, select: { hiddenAt: true } });
+    return { commentId: commentId.toString(), hidden: true, hiddenAt: after?.hiddenAt ?? null, reason: dto.reason ?? null };
+  }
+
+  /** 댓글 숨김 해제 — commentCount 를 되돌린다(작성자가 그 사이 삭제했으면 올리지 않는다). */
+  async unhideComment(commentId: bigint) {
+    const comment = await this.prisma.comment.findUnique({ where: { id: commentId } });
+    if (!comment) throw new NotFoundException({ code: 'NOT_FOUND', message: '댓글을 찾을 수 없음' });
+
+    if (comment.hiddenAt != null) {
+      const stillDeleted = comment.deletedAt != null;
+      await this.prisma.$transaction([
+        this.prisma.comment.update({ where: { id: commentId }, data: { hiddenAt: null } }),
+        ...(stillDeleted
+          ? []
+          : [this.prisma.trip.update({ where: { id: comment.tripId }, data: { commentCount: { increment: 1 } } })]),
+      ]);
+    }
+    return { commentId: commentId.toString(), hidden: false, hiddenAt: null };
+  }
+
+  /**
+   * 사용자 정지 — `status='suspended'` + **토큰 무효화**.
+   *
+   * status 만 바꾸면 이미 발급된 토큰으로 계속 활동할 수 있다. 탈퇴(AccountService.confirmDeletion)가
+   * 쓰는 것과 같은 메커니즘을 재사용한다: `tokenVersion++` 로 기존 refresh 를 전부 무효화하고
+   * RefreshToken row 도 즉시 revoke 한다.
+   *
+   * ⚠️ 남는 창: JwtAuthGuard 는 요청마다 DB 를 보지 않으므로(서명만 검증) **이미 발급된 access
+   * 토큰은 만료까지(JWT_ACCESS_TTL=900s, 15분) 살아 있다.** 이걸 즉시 끊으려면 전 요청에 DB 조회
+   * 1회를 얹어야 해서, 15분 창을 받아들이는 쪽을 택했다 — refresh 가 막혀 있어 그 뒤로는 재발급이
+   * 안 되고, 15분이면 모더레이션 목적에는 충분하다(설계 결정, 즉시 차단이 필요하면 별건으로).
+   *
+   * 탈퇴한 계정(status='deleted')은 정지시키지 않는다 — tombstone 을 덮어쓰면 탈퇴 이력이 흐려진다.
+   */
+  async suspendUser(userId: bigint, dto: ModerationActionDto) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, status: true, deletedAt: true } });
+    if (!user) throw new NotFoundException({ code: 'NOT_FOUND', message: '사용자를 찾을 수 없음' });
+    if (user.deletedAt || user.status === USER_STATUS.DELETED) {
+      throw new ConflictException({ code: 'ACCOUNT_DELETED', message: '이미 탈퇴한 계정은 정지할 수 없음' });
+    }
+
+    if (user.status !== USER_STATUS.SUSPENDED) {
+      await this.prisma.$transaction([
+        this.prisma.user.update({
+          where: { id: userId },
+          data: { status: USER_STATUS.SUSPENDED, tokenVersion: { increment: 1 } },
+        }),
+        this.prisma.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } }),
+      ]);
+    }
+    await this.resolveReportIfRequested(dto.reportId);
+    return { userId: userId.toString(), status: USER_STATUS.SUSPENDED, suspended: true, reason: dto.reason ?? null };
+  }
+
+  /**
+   * 정지 해제 — `status='active'` 복귀. 토큰은 되살리지 않는다(정지 때 revoke 된 상태 그대로).
+   * 사용자는 다시 로그인하면 되고, 해제 즉시 예전 토큰이 부활하는 것보다 그쪽이 안전하다.
+   */
+  async unsuspendUser(userId: bigint) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, status: true, deletedAt: true } });
+    if (!user) throw new NotFoundException({ code: 'NOT_FOUND', message: '사용자를 찾을 수 없음' });
+    if (user.deletedAt || user.status === USER_STATUS.DELETED) {
+      throw new ConflictException({ code: 'ACCOUNT_DELETED', message: '탈퇴한 계정은 복구할 수 없음' });
+    }
+    if (user.status !== USER_STATUS.ACTIVE) {
+      await this.prisma.user.update({ where: { id: userId }, data: { status: USER_STATUS.ACTIVE } });
+    }
+    return { userId: userId.toString(), status: USER_STATUS.ACTIVE, suspended: false };
   }
 
   // ── 문의 ──────────────────────────────────────────────

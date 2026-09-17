@@ -80,7 +80,7 @@ export class SocialService {
     return { ...comment, authorNickname: author?.nickname ?? null };
   }
 
-  /** 댓글 목록 — 삭제/차단 사용자 제외, 오래된순, 작성자 닉네임 조인 */
+  /** 댓글 목록 — 삭제/운영자숨김/차단 사용자 제외, 오래된순, 작성자 닉네임 조인 */
   async listComments(userId: bigint, tripId: bigint, page = DEFAULT_PAGE, pageSize = COMMENTS_DEFAULT_PAGE_SIZE) {
     await this.visibleTrip(userId, tripId);
 
@@ -88,6 +88,7 @@ export class SocialService {
       where: {
         tripId,
         deletedAt: null,
+        hiddenAt: null, // ④ 운영자 숨김 제외 — 숨길 때 Trip.commentCount 도 함께 내린다(정합)
         // 차단 제외는 BlockFilterService 단일 소스에서(2026-09-17 수렴). 동작은 종전과 동일.
         AND: await this.blockFilter.excludeBlockedCommentAuthors(userId),
       },
@@ -121,9 +122,14 @@ export class SocialService {
     if (comment.userId !== userId) {
       throw new ForbiddenException({ code: 'FORBIDDEN', message: '본인 댓글만 삭제할 수 있음' });
     }
+    // ④ 이미 운영자가 숨긴 댓글이면 commentCount 는 그때 이미 내려갔다 — 여기서 또 내리면 이중감소로
+    // 카운트가 음수 쪽으로 어긋난다. 삭제 표시만 하고 카운트는 건드리지 않는다.
+    const alreadyHidden = comment.hiddenAt != null;
     await this.prisma.$transaction([
       this.prisma.comment.update({ where: { id: commentId }, data: { deletedAt: new Date() } }),
-      this.prisma.trip.update({ where: { id: comment.tripId }, data: { commentCount: { decrement: 1 } } }),
+      ...(alreadyHidden
+        ? []
+        : [this.prisma.trip.update({ where: { id: comment.tripId }, data: { commentCount: { decrement: 1 } } })]),
     ]);
     return { deleted: true };
   }
@@ -304,10 +310,11 @@ export class SocialService {
    * 범위를 넘으므로, 조인과 LIMIT/OFFSET 을 SQL 로 내려 **쿼리 레벨에서 페이지네이션**한다
    * (place-cache.service / map-bbox.source 의 기존 $queryRaw 패턴과 동일).
    *
-   * 공개 판정 네 조건은 PUBLIC_DIARY_FILTER 와 같은 의미를 SQL 로 옮긴 것이다 — 좋아요한 뒤
-   * 비공개·삭제·미완성으로 바뀐 다이어리는 목록에서 빠지고, 다시 공개되면 자연히 돌아온다
-   * (Like 레코드 자체는 건드리지 않는다). 필터를 손으로 옮긴 만큼 public-diary.filter.ts 가
-   * 바뀌면 여기도 같이 고쳐야 한다. 상호 차단 작성자도 같은 규칙으로 빠진다(아래 blockedSql).
+   * 공개 판정 조건은 PUBLIC_DIARY_FILTER 와 같은 의미를 SQL 로 옮긴 것이다 — 좋아요한 뒤
+   * 비공개·삭제·미완성으로 바뀌었거나 **운영자가 숨긴(hiddenAt)** 다이어리는 목록에서 빠지고,
+   * 다시 공개되면 자연히 돌아온다(Like 레코드 자체는 건드리지 않는다). 필터를 손으로 옮긴 만큼
+   * public-diary.filter.ts 가 바뀌면 여기도 같이 고쳐야 한다(그쪽 주석의 우회 경로 목록 참고).
+   * 상호 차단 작성자도 같은 규칙으로 빠진다(아래 blockedSql).
    *
    * where 의 선두가 l."userId" 라 likes 복합 PK(userId, tripId) 인덱스가 그대로 먹는다 — 추가 인덱스 불필요.
    */
@@ -347,6 +354,7 @@ export class SocialService {
          AND t."visibility" = 'public'::"Visibility"
          AND t."status" = 'completed'::"TripStatus"
          AND t."isDeleted" = false
+         AND t."hiddenAt" IS NULL
          AND t."publishedAt" IS NOT NULL
          ${blockedSql}
        ORDER BY l."createdAt" DESC, t."id" DESC

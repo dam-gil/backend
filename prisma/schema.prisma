@@ -69,11 +69,9 @@ model User {
 
   /**
    * 배포 스모크·검증 스크립트가 만든 계정 표시. true 면 GET /search/users 결과에서 제외된다.
-   *
    * 계정을 지우지 않고 플래그로 거르는 이유: 스모크 계정은 배포 검증에 계속 쓰이고(로그인·업로드 등
    * 다른 기능은 그대로 동작해야 한다), soft-delete 하면 그 계정이 쓴 공개 다이어리의 작성자까지
    * "(탈퇴한 사용자)" 로 바뀐다. 검색 노출만 끄는 게 목적이라 별도 축으로 둔다.
-   *
    * 운영자 계정(ADMIN_USER_IDS)은 이 플래그를 쓰지 않는다 — 테스트 계정이 아니라 성격이 달라서
    * 검색 제외는 admin id 목록으로 따로 처리한다(개념 분리).
    */
@@ -84,11 +82,11 @@ model User {
 }
 
 model UserAgreement {
-  id      BigInt   @id @default(autoincrement())
-  userId  BigInt
-  docType String // terms/privacy/age14/location/marketing/push/taste
-  version String
-  agreed  Boolean
+  id       BigInt   @id @default(autoincrement())
+  userId   BigInt
+  docType  String // terms/privacy/age14/location/marketing/push/taste
+  version  String
+  agreed   Boolean
   agreedAt DateTime @default(now())
 
   @@index([userId, docType])
@@ -139,15 +137,24 @@ model Trip {
 
   /**
    * 표지 꾸미기(배경+스티커+제목)를 프론트가 합성해 스냅샷으로 올린 **평탄화 이미지**.
-   *
    * coverMediaId(배경 사진)와 역할이 다르다 — 그쪽은 편집기가 배경으로 다시 깔아야 하는 원본이고,
    * 이건 "완성된 표지 모습" 그 자체라 목록 카드가 합성 없이 바로 그릴 수 있다. 둘을 한 필드로
    * 겸하면(coverUrl 오버로드) 편집기가 합성 결과 위에 스티커를 또 얹는 이중렌더가 난다.
-   *
    * 서버는 합성하지 않는다 — 프론트 렌더러를 서버에 이중구현하는 셈이라 배제했다(설계 결정).
    * coverMediaId 와 같이 @relation 없는 스칼라 FK(§ B1 정책).
    */
   renderedCoverMediaId BigInt?
+
+  /**
+   * 운영자 숨김(④, 2026-09-17) — NULL 이면 정상, 값이 있으면 그 시각에 운영자가 공개에서 내린 것.
+   * 작성자의 soft delete(`isDeleted`/`deletedAt`)와 **축이 다르다**: 그쪽은 작성자가 지운 것이고
+   * 이건 운영자가 내린 것이라, 작성자가 되살릴 수 없어야 한다(unhide 는 운영자만). 한 컬럼으로
+   * 겸하면 재게시로 숨김이 풀려 모더레이션이 무력해진다 — `publish()` 가 hiddenAt 을 막는 이유.
+   * ⚠️ 공개 노출 판정은 PUBLIC_DIARY_FILTER 단일 소스를 쓸 것. 상수를 안 타는 우회 경로가
+   * 3곳 있다(SocialService.listLikedTrips 의 $queryRaw, MediaService.resolveTripForMedia,
+   * 예전의 visibleTrip) — 새 조회 경로를 만들 때 조건을 손으로 다시 적지 말 것.
+   */
+  hiddenAt DateTime?
 
   regions TripRegion[]
 
@@ -510,14 +517,14 @@ model Festival {
   source     String @default("TourAPI")
   externalId String @unique
 
-  name     String
-  address  String?
-  regionId String?
-  lat      Float?
-  lng      Float?
-  emdName          String?   // Kakao coord2regioncode B(법정구역) region_3depth_name
-  riName           String?   // Kakao coord2regioncode B(법정구역) region_4depth_name
-  legalRegionCode  String?   // Kakao coord2regioncode B(법정구역) code
+  name             String
+  address          String?
+  regionId         String?
+  lat              Float?
+  lng              Float?
+  emdName          String? // Kakao coord2regioncode B(법정구역) region_3depth_name
+  riName           String? // Kakao coord2regioncode B(법정구역) region_4depth_name
+  legalRegionCode  String? // Kakao coord2regioncode B(법정구역) code
   regionEnrichedAt DateTime? // Kakao coord2regioncode B(법정구역) 보강 성공 시각
 
   eventStartDate DateTime? @db.Date
@@ -531,8 +538,8 @@ model Festival {
   isSearchable     Boolean               @default(true)
   excludeReason    String?
 
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
   lastSyncedAt DateTime?
   lastSeenAt   DateTime?
 
@@ -550,19 +557,19 @@ model Place {
   id String @id // place_id
 
   // ② 기본 정보
-  title     String
-  addr1     String? // 도로명주소(원칙) — TourAPI/카카오 모두 이걸 대표주소로 씀
-  jibunAddr String? // AI-DATA-004 ② 지번주소 — 크로스소스 중복판정 신호. TourAPI 목록 응답엔 보통 없음(null 흔함)
-  phone     String? // AI-DATA-004 ② 전화번호 — 중복판정 신호(있으면 강한 신호, 없으면 중립 처리)
-  lat       Float?
-  lng       Float?
-  regionId  String? // AI-DATA-001 Region 참조
-  emdName          String?   // Kakao coord2regioncode B(법정구역) region_3depth_name
-  riName           String?   // Kakao coord2regioncode B(법정구역) region_4depth_name
-  legalRegionCode  String?   // Kakao coord2regioncode B(법정구역) code
+  title            String
+  addr1            String? // 도로명주소(원칙) — TourAPI/카카오 모두 이걸 대표주소로 씀
+  jibunAddr        String? // AI-DATA-004 ② 지번주소 — 크로스소스 중복판정 신호. TourAPI 목록 응답엔 보통 없음(null 흔함)
+  phone            String? // AI-DATA-004 ② 전화번호 — 중복판정 신호(있으면 강한 신호, 없으면 중립 처리)
+  lat              Float?
+  lng              Float?
+  regionId         String? // AI-DATA-001 Region 참조
+  emdName          String? // Kakao coord2regioncode B(법정구역) region_3depth_name
+  riName           String? // Kakao coord2regioncode B(법정구역) region_4depth_name
+  legalRegionCode  String? // Kakao coord2regioncode B(법정구역) code
   regionEnrichedAt DateTime? // Kakao coord2regioncode B(법정구역) 보강 성공 시각
-  image     String?
-  status    PlaceStatus @default(UNKNOWN) // 운영 상태(②) — ACTIVE·INACTIVE·UNKNOWN(⑧)
+  image            String?
+  status           PlaceStatus           @default(UNKNOWN) // 운영 상태(②) — ACTIVE·INACTIVE·UNKNOWN(⑧)
   coordinateStatus PlaceCoordinateStatus @default(UNKNOWN)
   isSearchable     Boolean               @default(true)
 
@@ -585,10 +592,10 @@ model Place {
   // 단일 진실 공급원은 아래 PlaceExternalLink 다(①③) — 같은 장소가 다른 소스에서도 연결될 수 있어서
   // Place 위에 externalSource/externalPlaceId 만으로는(1:1) 더 이상 전체 연결관계를 표현 못 함.
   // 생성 시 이 값과 동일한 PlaceExternalLink(matchType=PRIMARY) 행이 항상 같이 만들어진다.
-  externalSource     PlaceSource // 기존 PlaceCache 와 동일 enum 재사용(tour|kakao)
-  externalPlaceId    String
-  sourceCategory     String? // 외부 API 카테고리명(원문)
-  sourceSubcategory  String? // 외부 API 카테고리 경로(원문)
+  externalSource    PlaceSource // 기존 PlaceCache 와 동일 enum 재사용(tour|kakao)
+  externalPlaceId   String
+  sourceCategory    String? // 외부 API 카테고리명(원문)
+  sourceSubcategory String? // 외부 API 카테고리 경로(원문)
 
   // ⑧ 타임스탬프
   createdAt       DateTime  @default(now())
@@ -597,8 +604,8 @@ model Place {
   lastSyncedAt    DateTime? // 우리 배치가 마지막으로 동기화를 시도한 시각
   lastSeenAt      DateTime? // 마지막으로 외부 API 응답에 실제로 나타난 시각 — 한동안 안 보이면 INACTIVE 판단 근거
 
-  region        Region?                @relation(fields: [regionId], references: [id])
-  externalLinks PlaceExternalLink[]
+  region          Region?               @relation(fields: [regionId], references: [id])
+  externalLinks   PlaceExternalLink[]
   mergeCandidates PlaceMergeCandidate[]
 
   @@unique([externalSource, externalPlaceId])
@@ -621,13 +628,13 @@ enum PlaceCoordinateStatus {
 }
 
 model PlaceExternalLink {
-  id              BigInt        @id @default(autoincrement())
+  id              BigInt         @id @default(autoincrement())
   placeId         String
   source          PlaceSource
   externalPlaceId String
   matchType       PlaceMatchType // 이 연결이 어떻게 생겼는지 — PRIMARY(최초 생성)/AUTO_MATCHED(②)/MANUAL(검토자 승인)
   matchScore      Float? // AUTO_MATCHED·MANUAL 일 때 판정 점수(0~1). PRIMARY 는 null(판정 대상이 아니라 원본이므로)
-  createdAt       DateTime      @default(now())
+  createdAt       DateTime       @default(now())
 
   place Place @relation(fields: [placeId], references: [id])
 
@@ -655,14 +662,14 @@ model PlaceMergeCandidate {
 }
 
 model PlaceMergeLog {
-  id                     BigInt        @id @default(autoincrement())
-  targetPlaceId          String // 통합 후 남는(유지되는) place_id
-  mergedSource           PlaceSource
-  mergedExternalPlaceId  String
-  previousPlaceId        String? // 이 외부ID가 통합 전 이미 별도 place_id 로 존재했었다면 그 id(신규 연결이면 null)
-  matchScore             Float?
-  matchType              PlaceMatchType
-  mergedAt               DateTime      @default(now())
+  id                    BigInt         @id @default(autoincrement())
+  targetPlaceId         String // 통합 후 남는(유지되는) place_id
+  mergedSource          PlaceSource
+  mergedExternalPlaceId String
+  previousPlaceId       String? // 이 외부ID가 통합 전 이미 별도 place_id 로 존재했었다면 그 id(신규 연결이면 null)
+  matchScore            Float?
+  matchType             PlaceMatchType
+  mergedAt              DateTime       @default(now())
 
   @@index([targetPlaceId])
   @@map("place_merge_logs")
@@ -722,6 +729,13 @@ model Comment {
   createdAt DateTime  @default(now())
   deletedAt DateTime?
 
+  /**
+   * 운영자 숨김(④) — Trip.hiddenAt 과 같은 축. 작성자 본인 삭제(deletedAt)와 구분한다.
+   * ⚠️ 숨기거나 되돌릴 때 Trip.commentCount 를 함께 증감시킬 것 — 안 그러면 "댓글 3개"인데
+   * 목록엔 2개만 나오는 불일치가 난다(map 의 diaryCount/목록 불일치와 같은 유형의 사고).
+   */
+  hiddenAt DateTime?
+
   @@index([tripId, createdAt])
   @@map("comments")
 }
@@ -768,6 +782,8 @@ model Report {
   status     String   @default("open")
   createdAt  DateTime @default(now())
 
+  // 운영자 신고함(GET /reports?status=open) — 상태 필터 + 최신순 정렬을 그대로 태운다.
+  @@index([status, createdAt])
   @@map("reports")
 }
 
