@@ -25,6 +25,22 @@ export class TripDto {
 export class TripListItemDto extends TripDto {
   @ApiProperty({ nullable: true, description: 'SIDO_SEED(areaCode→시도명) 매핑값, 없으면 null' }) regionName!: string | null;
   @ApiProperty({ nullable: true, description: '대표이미지 썸네일(200px) presigned URL — 006 접근제어 유지, 없으면 null' }) coverThumbUrl!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      '배경 표지(coverMediaId)의 list(480px) presigned URL. 영상이면 원본 URL. 없으면 null. ' +
+      '⚠️ 이 목록은 비공개·초안까지 나오는 소유자 전용이라 TTL 300초 + Cache-Control: private 이다(공개 경로의 3600/public 과 다름).',
+  })
+  coverUrl!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      '프론트가 합성해 올린 완성 표지(renderedCoverMediaId)의 list(480px) presigned URL. 없으면 null. ' +
+      '표지 선택 우선순위: renderedCoverUrl ?? coverUrl ?? coverThumbUrl. coverUrl 과 같은 비공개 TTL/Cache-Control.',
+  })
+  renderedCoverUrl!: string | null;
   @ApiProperty({ example: 'DRAFT', description: 'DRAFT | COMPLETED — Trip.status 매핑값(저장 필드 아님, P1과 동일)' }) editStatus!: string;
 }
 

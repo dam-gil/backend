@@ -52,7 +52,8 @@
     "nickname:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-nickname-rule.ts",
     "block-coverage:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-block-coverage.ts",
     "admin-moderation:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-admin-moderation.ts",
-    "inquiry-reply:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-inquiry-reply.ts"
+    "inquiry-reply:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-inquiry-reply.ts",
+    "trips-cover:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-trips-cover-url.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",
