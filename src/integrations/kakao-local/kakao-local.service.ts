@@ -178,6 +178,86 @@ export class KakaoLocalService {
     return { totalCount: json?.meta?.total_count ?? 0, items };
   }
 
+  /**
+   * 카테고리 **영역(rect) 검색** — 지도 bbox 라이브 조회용(MAP-BE-016).
+   *
+   * 기존 searchByCategory(x/y/radius)와 **별개 경로**다. 원형 반경으로는 사각형 뷰포트를 정확히
+   * 덮을 수 없어(모서리가 비거나 화면 밖을 긁는다) 카카오가 주는 rect 파라미터를 그대로 쓴다.
+   *
+   * ⚠️ sort 를 'distance' 로 주면 안 된다 — rect 모드엔 기준 좌표(x/y)가 없어서 거리 정렬이
+   * 성립하지 않는다. 'accuracy' 로 고정한다.
+   * ⚠️ 카카오 category.json 은 page 당 최대 15건, page 는 1~3 → **카테고리당 최대 45건**이 상한이다.
+   *    호출자가 페이지를 돌리며 is_end 로 조기 종료한다(빈 페이지에 호출을 낭비하지 않게).
+   *
+   * rect 포맷: `서남경도,서남위도,북동경도,북동위도` (x=경도, y=위도 — 순서가 바뀌면 엉뚱한 영역).
+   */
+  async searchByCategoryInRect(
+    categoryGroupCode: string,
+    rect: { swLat: number; swLng: number; neLat: number; neLng: number },
+    page = 1,
+    size = 15,
+  ): Promise<KakaoSearchResult & { isEnd: boolean }> {
+    return withRetry((attempt) => this.searchByCategoryInRectOnce(categoryGroupCode, rect, page, size, attempt));
+  }
+
+  private async searchByCategoryInRectOnce(
+    categoryGroupCode: string,
+    rect: { swLat: number; swLng: number; neLat: number; neLng: number },
+    page: number,
+    size: number,
+    attempt: number,
+  ): Promise<KakaoSearchResult & { isEnd: boolean }> {
+    if (!this.key) throw new KakaoApiError('KAKAO_REST_KEY 미설정', 'CONFIG', false);
+
+    const qs = new URLSearchParams({
+      category_group_code: categoryGroupCode,
+      rect: `${rect.swLng},${rect.swLat},${rect.neLng},${rect.neLat}`,
+      page: String(Math.min(Math.max(page, 1), 3)), // 카카오 상한 3
+      size: String(Math.min(size, 15)),
+      sort: 'accuracy', // rect 엔 기준 좌표가 없어 distance 불가
+    });
+    const url = `${BASE}/search/category.json?${qs.toString()}`;
+
+    const maskedParams = maskSensitiveParams({ categoryGroupCode, rect: qs.get('rect'), page, size });
+    const startedAtNs = process.hrtime.bigint();
+    const logResult = (success: boolean, extra: Record<string, unknown>) => {
+      const durationMs = Math.round((Number(process.hrtime.bigint() - startedAtNs) / 1e6) * 100) / 100;
+      logStructured(this.logger, success ? 'log' : 'warn', 'external_api_call', {
+        service: 'kakao-local',
+        op: 'search/category-rect',
+        params: maskedParams,
+        durationMs,
+        success,
+        attempt,
+        ...extra,
+      });
+      void this.stats.record('kakao', success);
+    };
+
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: { Authorization: `KakaoAK ${this.key}` },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (e) {
+      logResult(false, { error: (e as Error).message });
+      throw new KakaoApiError(`카카오 영역검색 실패: ${(e as Error).message}`, 'NETWORK', true);
+    }
+    if (!res.ok) {
+      logResult(false, { status: res.status });
+      throw new KakaoApiError(`카카오 영역검색 실패(${res.status})`, 'HTTP', res.status >= 500 || res.status === 429);
+    }
+    const json = (await res.json().catch(() => null)) as any;
+    const items: KakaoPlace[] = json?.documents ?? [];
+    logResult(true, { status: res.status, count: items.length });
+    return {
+      totalCount: json?.meta?.total_count ?? 0,
+      items,
+      isEnd: json?.meta?.is_end ?? true, // 모르면 끝난 것으로 봐서 추가 호출을 안 한다(보수적)
+    };
+  }
+
   private async searchByCategoryOnce(
     categoryGroupCode: string,
     x: string,

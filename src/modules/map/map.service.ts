@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlacesService } from '../places/places.service';
 import { BehaviorLoggerService } from '../../common/behavior/behavior-logger.service';
 import { haversineKm } from '../recommend/course-router';
 import { categoryOfCachedPlace, categoryOfTourItem, isExcludedFromMap, MAP_CATEGORIES, MapCategoryCode } from './map-category.util';
+import { PlaceCategoryCode } from '../recommend/tag-rules';
 import { PlaceCacheBboxSource } from './map-bbox.source';
 import { BlockFilterService } from '../../common/moderation/block-filter.service';
 import { S3Service } from '../../integrations/s3/s3.service';
@@ -12,6 +13,18 @@ import { compareDiaryRank, MAP_DIARY_RANK_DAMPING, MAP_DIARY_SIGNALS, scoreDiary
 import { buildNavigateParams, MapDirectionsService, TravelMode } from './map-directions.service';
 import { LatLng } from '../../integrations/kakao-mobility/kakao-mobility.service';
 import { PUBLIC_DIARY_FILTER } from '../../common/trip/public-diary.filter';
+import { CacheService } from '../../common/cache/cache.service';
+import { KakaoLocalService, KakaoPlace } from '../../integrations/kakao-local/kakao-local.service';
+import {
+  bboxCellKey,
+  cacheRowToPoint,
+  categoryOfKakaoPlace,
+  isSamePlaceInBbox,
+  kakaoGroupCodesFor,
+  kakaoToPoint,
+  toKakaoRaw,
+  usableKakaoPlaces,
+} from './map-bbox-live';
 import { haversineMeters, mergeSearchResults, type MergeInput, type MergedItem } from './map-search-merge';
 import { normalizeKakaoPlaceType } from '../places/place-type.util';
 import { KAKAO_PLACE_TYPE_TO_CATEGORY } from './map-category.util';
@@ -23,6 +36,25 @@ export type MapSearchItem = MergedItem & { saved: boolean };
  *  (클라이언트마다 줌 정의가 달라도 서버 기준이 흔들리지 않게). 한국 전역이 대략 6°×6° 라
  *  25 deg² 는 "전국 한 화면" 정도 — 그보다 넓으면 지도 탐색이 아니라 전수 스캔에 가까워 거부한다. */
 const BBOX_MAX_AREA_DEG2 = 25;
+
+/**
+ * MAP-BE-016 — **라이브 카카오 조회를 태우는 줌 임계.** 이 면적 이하(한 변 약 10km, 대략 z13 이상
+ * 줌인)일 때만 카카오를 때린다.
+ *
+ * 왜 면적인가: 서버는 줌 레벨을 받지 않는다(프론트가 bbox 4좌표만 보낸다). 계약을 바꾸지 않고
+ * 같은 판정을 하려면 면적이 자연스럽다.
+ *
+ * 왜 0.01 인가: 카카오 category.json 의 **45건은 "면적당 개수"가 아니라 절대 상한**이라 면적이
+ * 커질수록 화면 대비 밀도가 급락한다. 10km 사방에 45개면 1.5km 당 1개 수준이라 "빈 지도"로 보이고
+ * 호출만 3배 쓴다. 그 이상 줌아웃에서는 기존 place_cache 결과만 주고 coverage:'partial' 을 유지한다.
+ */
+const BBOX_LIVE_MAX_AREA_DEG2 = 0.01;
+
+/** 카카오 category.json 페이지 상한(1~3, page 당 15건) → 카테고리당 최대 45건. */
+const KAKAO_RECT_MAX_PAGES = 3;
+
+/** 셀 캐시 TTL — 팬/줌 반복 시 같은 격자를 다시 때리지 않게. 짧게 둬서 신선도도 지킨다. */
+const BBOX_LIVE_CACHE_TTL_SEC = 600;
 const BBOX_DEFAULT_LIMIT = 100;
 const BBOX_MAX_LIMIT = 200;
 
@@ -64,10 +96,19 @@ export interface MapPlaceItem {
   lng: number;
   categoryCode: string;
   saved: boolean;
+  /**
+   * MAP-BE-016 — **라이브 카카오 마커에만** 붙는다(캐시 항목은 undefined).
+   * 이 마커는 place_cache 에 없어서 tap 하면 상세가 503 이므로, 프론트가 tap 시점에
+   * `POST /places/from-kakao` 로 승격시킨 뒤 `GET /map/places/{contentId}` 를 불러야 한다.
+   * 그때 넘길 raw 를 여기 동봉한다(서버가 상태를 들고 있지 않아도 되게).
+   */
+  kakaoRaw?: ReturnType<typeof toKakaoRaw>;
 }
 
 @Injectable()
 export class MapService {
+  private readonly logger = new Logger(MapService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly places: PlacesService,
@@ -76,6 +117,8 @@ export class MapService {
     private readonly blockFilter: BlockFilterService,
     private readonly s3: S3Service,
     private readonly directions: MapDirectionsService,
+    private readonly kakao: KakaoLocalService,
+    private readonly cache: CacheService,
   ) {}
 
   /**
@@ -211,19 +254,70 @@ export class MapService {
       filtered.push(row);
     }
 
-    const truncated = filtered.length > effectiveLimit;
-    const page = truncated ? filtered.slice(0, effectiveLimit) : filtered;
+    // ── MAP-BE-016 라이브 카카오 조회 ──────────────────────────────────────
+    // place_cache 는 "조회된 적 있는 장소"만 쌓이는 캐시라 줌인한 화면 대부분이 비어 있다
+    // (실측: 1,019건이 0.1도 셀 291개에 분산 = 셀당 평균 3.5개). 줌인 상태에서만 카카오를 얹어
+    // 그 빈 곳을 메운다. **결과는 저장하지 않는다(ephemeral)** — 팬/줌마다 수십 건씩 write-through
+    // 하면 place_cache 가 "사용자가 본 적 있는 장소" 의미를 잃고 무한 팽창한다. tap 한 것만
+    // 프론트가 POST /places/from-kakao 로 승격시킨다(그래야 상세·찜·관련 다이어리가 붙는다).
+    const liveKakao = await this.fetchLiveKakao(bbox, categories, areaDeg2);
 
-    const savedIds = await this.savedIdSet(userId, page.map((r) => r.contentId));
-    const items: MapPlaceItem[] = page.map((row) => ({
-      placeId: row.contentId,
-      title: row.title,
-      addr1: row.addr1,
-      lat: row.lat!,
-      lng: row.lng!,
-      categoryCode: categoryOfCachedPlace(row),
-      saved: savedIds.has(row.contentId),
-    }));
+    // 캐시 항목을 먼저 확정하고, 라이브는 **캐시에 없는 것만** 뒤에 붙인다(중복 제거).
+    // 캐시 쪽을 대표로 두는 이유: 이미 contentId 가 있어 상세·찜이 바로 되고, TourAPI 항목이면
+    // 소개·사진까지 붙는다. 라이브는 그걸 대체하는 게 아니라 **빈 곳을 채우는** 역할이다.
+    const cachePoints = filtered.map((r) => cacheRowToPoint(r));
+    const liveNew = liveKakao.filter((k: KakaoPlace) => {
+      // 라이브 항목도 캐시 행과 **똑같은 카테고리 게이트**를 통과해야 한다. group code 를 요청
+      // 카테고리에서 파생해 보내므로 정상 응답이면 다 통과하지만, 카카오가 요청과 다른 코드를
+      // 섞어 주더라도(또는 매핑이 나중에 바뀌더라도) 숙박이나 미선택 카테고리가 새지 않게 막는다.
+      const code = categoryOfKakaoPlace(k);
+      if (isExcludedFromMap(code as PlaceCategoryCode)) return false;
+      if (!allowed.has(code as MapCategoryCode)) return false;
+      const kp = kakaoToPoint(k);
+      return !cachePoints.some((c) => isSamePlaceInBbox(c, kp));
+    });
+
+    const combined: { row?: (typeof filtered)[number]; live?: KakaoPlace }[] = [
+      ...filtered.map((row) => ({ row })),
+      ...liveNew.map((live: KakaoPlace) => ({ live })),
+    ];
+    const truncated = combined.length > effectiveLimit;
+    const page = truncated ? combined.slice(0, effectiveLimit) : combined;
+
+    // 찜 판정은 contentId 로 한다 — 라이브 마커도 `kakao_{id}` 라 **예전에 찜해 둔 장소면 매칭된다**
+    // (그 장소는 찜 시점에 이미 place_cache 에 같은 contentId 로 승격돼 있다). 한 번도 안 찜한
+    // 새 장소가 false 인 건 정상이다(안 찜했으니까).
+    const pageIds = page.map((e) => (e.row ? e.row.contentId : `kakao_${e.live!.id}`));
+    const savedIds = await this.savedIdSet(userId, pageIds);
+
+    const items: MapPlaceItem[] = page.map((e) => {
+      if (e.row) {
+        const row = e.row;
+        return {
+          placeId: row.contentId,
+          title: row.title,
+          addr1: row.addr1,
+          lat: row.lat!,
+          lng: row.lng!,
+          categoryCode: categoryOfCachedPlace(row),
+          saved: savedIds.has(row.contentId),
+        };
+      }
+      const k = e.live!;
+      const placeId = `kakao_${k.id}`;
+      return {
+        placeId,
+        title: k.place_name ?? null,
+        addr1: k.road_address_name || k.address_name || null,
+        lat: Number(k.y),
+        lng: Number(k.x),
+        categoryCode: categoryOfKakaoPlace(k),
+        saved: savedIds.has(placeId),
+        // tap 시 POST /places/from-kakao 에 그대로 넘길 raw — 라이브 항목에만 붙는다.
+        // 캐시 항목은 이미 place_cache 에 있어서 승격이 필요 없다(그래서 undefined).
+        kakaoRaw: toKakaoRaw(k),
+      };
+    });
 
     // ⚠️ bbox 원본 좌표는 로그에 남기지 않는다 — P5 에서 정한 "좌표 원본 미적재"(DATA-009-④)와
     // 정합. 뷰포트는 현위치만큼 민감하진 않아도 "사용자가 어디를 보고 있는지"가 영구 적재되는 건
@@ -466,6 +560,66 @@ export class MapService {
    */
   private async diaryCount(placeId: string, viewerId: bigint): Promise<number> {
     return (await this.relatedTrips(placeId, viewerId)).length;
+  }
+
+  /**
+   * MAP-BE-016 — bbox 라이브 카카오 카테고리 조회.
+   *
+   * 게이팅: `areaDeg2 > BBOX_LIVE_MAX_AREA_DEG2` 면 **아예 호출하지 않는다**(줌아웃에선 45건이
+   * 화면 대비 무의미하고 호출만 낭비된다 — 상수 주석 참고). 대응 카카오 코드가 없는 카테고리
+   * (ACTIVITY·OTHER)만 고른 요청도 group code 가 비어 호출이 0이다.
+   *
+   * 셀 캐시: 반올림한 bbox + 카테고리 집합을 키로 10분 캐싱한다. 지도를 조금씩 미는 동안 같은
+   * 키가 되어 카카오 호출이 반복되지 않는다.
+   *
+   * 장애 격리: 카카오가 죽어도 **지도가 죽으면 안 된다.** 실패는 삼키고 빈 배열로 떨어뜨려
+   * place_cache 결과만 그대로 내보낸다(coverage 는 이미 'partial' 이라 계약도 안 깨진다).
+   */
+  private async fetchLiveKakao(
+    bbox: { swLat: number; swLng: number; neLat: number; neLng: number },
+    categories: MapCategoryCode[],
+    areaDeg2: number,
+  ): Promise<KakaoPlace[]> {
+    if (areaDeg2 > BBOX_LIVE_MAX_AREA_DEG2) return [];
+    const groupCodes = kakaoGroupCodesFor(categories);
+    if (!groupCodes.length) return [];
+
+    const key = bboxCellKey(bbox, groupCodes);
+    try {
+      const hit = await this.cache.get<KakaoPlace[]>(key);
+      if (hit) return hit;
+    } catch {
+      /* 캐시 장애는 무시하고 원본 조회로 간다 */
+    }
+
+    const collected: KakaoPlace[] = [];
+    const seen = new Set<string>(); // 카카오 id 기준 — 코드가 겹쳐 같은 장소가 두 번 올 수 있다
+    try {
+      for (const code of groupCodes) {
+        for (let pageNo = 1; pageNo <= KAKAO_RECT_MAX_PAGES; pageNo++) {
+          const res = await this.kakao.searchByCategoryInRect(code, bbox, pageNo);
+          for (const k of usableKakaoPlaces(res.items)) {
+            if (seen.has(k.id)) continue;
+            seen.add(k.id);
+            collected.push(k);
+          }
+          // is_end 면 다음 페이지는 빈 응답이다 — 호출을 낭비하지 않는다.
+          if (res.isEnd || res.items.length === 0) break;
+        }
+      }
+    } catch (e) {
+      // 일부 카테고리라도 모였으면 그건 살려서 쓴다(전부 버리면 부분 장애가 전체 장애가 된다).
+      this.logger.warn(`bbox 라이브 카카오 조회 실패(부분 결과 ${collected.length}건 사용): ${(e as Error).message}`);
+    }
+
+    if (collected.length) {
+      try {
+        await this.cache.set(key, collected, BBOX_LIVE_CACHE_TTL_SEC);
+      } catch {
+        /* 캐시 저장 실패는 응답에 영향 없음 */
+      }
+    }
+    return collected;
   }
 
   /**

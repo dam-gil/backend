@@ -1,6 +1,18 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
 import { MAP_CATEGORIES } from '../map-category.util';
 import { TRAVEL_MODES } from '../map-directions.service';
+
+/** tap 시 `POST /places/from-kakao` 에 그대로 넘기는 카카오 raw(MAP-BE-016). */
+export class MapKakaoRawDto {
+  @ApiProperty({ example: '1234567', description: '카카오 place id(마커 placeId 는 `kakao_${id}`)' }) id!: string;
+  @ApiProperty({ example: '스타벅스 강남점' }) place_name!: string;
+  @ApiProperty({ example: 'CE7', description: 'CE7=카페 FD6=음식점 AT4=관광명소 CT1=문화시설 MT1/CS2=쇼핑' })
+  category_group_code!: string;
+  @ApiProperty({ example: '서울 강남구 역삼동 …' }) address_name!: string;
+  @ApiProperty({ example: '서울 강남구 테헤란로 …' }) road_address_name!: string;
+  @ApiProperty({ example: '127.0276', description: '경도(x)' }) x!: string;
+  @ApiProperty({ example: '37.4979', description: '위도(y)' }) y!: string;
+}
 
 export class MapPlaceItemDto {
   @ApiProperty({ example: '126508', description: 'TourAPI contentId 또는 kakao_ 접두 id' }) placeId!: string;
@@ -11,6 +23,15 @@ export class MapPlaceItemDto {
   @ApiProperty({ enum: MAP_CATEGORIES, description: '숙박(ACCOMMODATION)은 지도에서 제외되어 이 값으로 안 나옴' })
   categoryCode!: string;
   @ApiProperty({ description: '현재 로그인 유저의 찜 여부' }) saved!: boolean;
+
+  @ApiPropertyOptional({
+    type: MapKakaoRawDto,
+    description:
+      '**라이브 카카오 마커에만** 실린다(place_cache 에 이미 있는 마커는 없음). 이 마커는 아직 캐시에 없어서 ' +
+      'tap 하면 상세가 503 이므로, 프론트가 tap 시점에 이 객체를 그대로 `POST /places/from-kakao` 로 보내 ' +
+      'contentId 를 받은 뒤 `GET /map/places/{contentId}` 를 부를 것. 화면 결과 자체는 저장되지 않는다(ephemeral).',
+  })
+  kakaoRaw?: MapKakaoRawDto;
 }
 
 export class MapMarkersResponseDto {
