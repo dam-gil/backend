@@ -31,7 +31,12 @@ export function normalizeTourPlaceType(contentTypeId: string | null | undefined)
  * 여기 없는 코드(주차장 PK6, 중개업소 AG2, 은행 BK9, 병원 HP8 …)는 의도적으로 'unknown' 이다 —
  * 지도에 OTHER 로 노출되는 게 맞는지는 별개 판단이라 이번 범위에 넣지 않았다.
  */
-const KAKAO_CATEGORY_GROUP_MAP: Record<string, PlaceType> = {
+/**
+ * ⚠️ export 인 이유: 지도 bbox 라이브 조회(MAP-BE-016)가 **역방향**(지도 카테고리 → 카카오 group code)
+ * 매핑을 이 표에서 파생한다. 역매핑을 손으로 또 적으면 한쪽만 고쳐졌을 때 조용히 갈린다
+ * (public-diary.filter.ts 가 겪은 "조건 복사" 사고와 같은 계열) — 단일 소스를 유지한다.
+ */
+export const KAKAO_CATEGORY_GROUP_MAP: Record<string, PlaceType> = {
   CE7: 'cafe', // 카페
   FD6: 'food', // 음식점
   AD5: 'lodging', // 숙박 — 지도에서 제외되는 유일한 유형
