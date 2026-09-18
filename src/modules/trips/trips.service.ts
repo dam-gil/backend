@@ -231,22 +231,52 @@ export class TripsService {
       this.prisma.trip.count({ where }),
     ]);
 
-    const coverMediaIds = trips.map((t) => t.coverMediaId).filter((id): id is bigint => id != null);
-    const coverMedia = coverMediaIds.length
-      ? await this.prisma.media.findMany({ where: { id: { in: coverMediaIds }, status: 'ready' }, select: { id: true, thumbKey: true } })
-      : [];
-    const coverThumbById = new Map(
-      await Promise.all(
-        coverMedia
-          .filter((m): m is typeof m & { thumbKey: string } => !!m.thumbKey)
-          .map(async (m) => [m.id.toString(), await this.s3.presignGet(m.thumbKey, S3_PRESIGN_TTL_SECONDS, PRIVATE_MEDIA_CACHE_CONTROL)] as const),
+    // 표지 미디어 배치 조회 — 배경 표지(coverMediaId)와 렌더 표지(renderedCoverMediaId)를 **한 번에**
+    // 모아 카드당 추가 쿼리를 만들지 않는다(/public/trips·/feed 의 기존 배치 패턴과 동일).
+    // storageKey/mime 이 필요해진 이유: 예전엔 thumbKey(200px) 하나만 써서 select 가 그것뿐이었는데,
+    // list(480px) 파생본 URL 을 만들려면 원본 키와 mime(사진/영상 분기)이 있어야 한다.
+    const coverMediaIds = [
+      ...new Set(
+        trips
+          .flatMap((t) => [t.coverMediaId, t.renderedCoverMediaId])
+          .filter((id): id is bigint => id != null),
       ),
+    ];
+    const coverMedia = coverMediaIds.length
+      ? await this.prisma.media.findMany({
+          where: { id: { in: coverMediaIds }, status: 'ready' },
+          // mime 은 응답에 안 나간다 — 사진/영상 분기용 내부 컬럼(영상에 파생본 키를 씌우면 404).
+          select: { id: true, thumbKey: true, storageKey: true, mime: true },
+        })
+      : [];
+
+    // ⚠️ TTL/Cache-Control 은 **비공개 상수**를 쓴다(S3_PRESIGN_TTL_SECONDS=300 / private).
+    // /public/trips·/feed 의 공개 상수(3600 / public)를 그대로 복사하면 안 된다 — 이 목록은
+    // **비공개·초안 다이어리까지 나오는 소유자 전용** 이라, 공개 값을 쓰면 비공개 표지 URL 이
+    // 1시간짜리 public-cacheable 로 새어나간다(MediaService.get() 의 "소유자 분기는 항상 비공개
+    // 값" 원칙과 같은 이유). 기존 coverThumbUrl 이 이미 이 상수를 쓰고 있어 정합도 맞다.
+    const presignPrivate = (key: string) => this.s3.presignGet(key, S3_PRESIGN_TTL_SECONDS, PRIVATE_MEDIA_CACHE_CONTROL);
+    const coverThumbById = new Map<string, string>();
+    const coverUrlById = new Map<string, string>();
+    const renderedUrlById = new Map<string, string>();
+    // presign 은 로컬 서명 계산이라 네트워크가 없다 — 건수만큼 돌려도 왕복이 늘지 않는다.
+    await Promise.all(
+      coverMedia.map(async (m) => {
+        const id = m.id.toString();
+        if (m.thumbKey) coverThumbById.set(id, await presignPrivate(m.thumbKey));
+        coverUrlById.set(id, await presignPrivate(mediaVariantKey(m.storageKey, m.mime, 'list')));
+        renderedUrlById.set(id, await presignPrivate(mediaDerivativeKey(m.storageKey, 'list')));
+      }),
     );
 
     const items = trips.map((t) => ({
       ...t,
       regionName: t.areaCode != null ? (SIDO_NAME_BY_AREA_CODE.get(t.areaCode) ?? null) : null,
       coverThumbUrl: t.coverMediaId != null ? (coverThumbById.get(t.coverMediaId.toString()) ?? null) : null,
+      // 프론트 선택 우선순위: renderedCoverUrl ?? coverUrl ?? coverThumbUrl
+      coverUrl: t.coverMediaId != null ? (coverUrlById.get(t.coverMediaId.toString()) ?? null) : null,
+      renderedCoverUrl:
+        t.renderedCoverMediaId != null ? (renderedUrlById.get(t.renderedCoverMediaId.toString()) ?? null) : null,
       editStatus: t.status === 'completed' ? 'COMPLETED' : 'DRAFT',
     }));
 
