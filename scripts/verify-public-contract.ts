@@ -31,7 +31,7 @@ const TRIP_KEYS = [
   'publishedAt', 'likeCount', 'commentCount', 'startDate', 'endDate',
   'coverTitleFont', 'coverStickerLayout', 'coverUrl',
 ].sort();
-const DETAIL_EXTRA = ['items', 'regionIds'];
+const DETAIL_EXTRA = ['items', 'regionIds', 'editorDays'];
 const ITEM_KEYS = [
   'id', 'kind', 'capturedAt', 'lat', 'lng', 'note', 'placeContentId', 'order',
   'mediaId', 'mediaUrl', 'thumbUrl',

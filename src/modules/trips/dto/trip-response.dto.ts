@@ -198,13 +198,35 @@ export class PublicTripListResponseDto {
   @ApiProperty({ description: '다음 페이지 존재 여부' }) hasNext!: boolean;
 }
 
-/** 공개 여행 상세 — 목록 필드 + 타임라인 항목·지역. 응답은 배열이 아니라 단일 객체다. */
+/** 공개 상세의 일자별 꾸미기 — objects shape 은 GET /trips/{id}/editor 와 동일(+IMAGE 의 mediaUrl). */
+export class PublicEditorDayDto {
+  @ApiProperty({ example: 1, description: '일자(1부터)' }) dayNumber!: number;
+  @ApiProperty({
+    type: Object,
+    description:
+      '`{ objects: [...] }`. 객체는 TEXT/STICKER/IMAGE 구분 유니온이며 TEXT 는 color(#RRGGBB|#RRGGBBAA)를 가질 수 있다. ' +
+      'IMAGE 객체에는 공개 presigned `mediaUrl` 이 더해진다(작성자 소유·ready 가 아니면 null) — ' +
+      'items[] 에 없는 미디어도 있어 프론트가 items 크로스참조에 의존하면 안 된다.',
+  })
+  editorState!: Record<string, unknown>;
+}
+
+/** 공개 여행 상세 — 목록 필드 + 타임라인 항목·지역·본문 꾸미기. 응답은 배열이 아니라 단일 객체다. */
 export class PublicTripDetailDto extends PublicTripDto {
   @ApiProperty({ type: [PublicTripItemDto], description: '제외된 기록(isExcluded)은 빠진 상태로 온다' })
   items!: PublicTripItemDto[];
 
   @ApiProperty({ type: [String], description: 'TR-DATA-002 — 이 여행에 태그된 canonical Region id 목록' })
   regionIds!: string[];
+
+  @ApiProperty({
+    type: [PublicEditorDayDto],
+    description:
+      '일자별 본문 꾸미기(안쪽 페이지). 꾸미기가 없으면 빈 배열. 게시된 다이어리는 편집이 잠겨 있어 ' +
+      '(완료 상태에선 autosave 가 409) 여기 실리는 내용은 게시 시점에 고정된 것이다. ' +
+      'revision·updatedAt 은 내부 편집 상태라 공개하지 않는다.',
+  })
+  editorDays!: PublicEditorDayDto[];
 }
 
 /** 일자별 코스 1건. GET /trips/{id}/daily-course 는 이 객체들의 배열을 dayNumber 키로 묶어 반환한다. */

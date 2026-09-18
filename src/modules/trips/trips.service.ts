@@ -734,10 +734,95 @@ export class TripsService {
 
     const author = await this.prisma.user.findUnique({ where: { id: trip.userId }, select: { nickname: true } });
 
+    // 안쪽 페이지 꾸미기(일자별 editorState) — 예전엔 표지만 꾸며지고 본문은 남에게 기본 배치로 보였다.
+    // ⚠️ 이 호출은 **위 trip 조회가 게이트를 통과한 뒤에만** 도달한다(PUBLISHED_DIARY_FILTER +
+    // 차단필터 + hiddenAt). 그래서 게이팅을 여기서 다시 적지 않는다 — 조건을 복사하면 한쪽만
+    // 고쳐졌을 때 조용히 갈린다(public-diary.filter.ts 가 겪은 사고와 같은 계열).
+    const editorDays = await this.publicEditorDays(tripId, trip.userId);
+
     return {
       ...toPublicTrip(trip, coverUrl, author?.nickname ?? null, renderedCoverUrl),
       items: itemsWithMedia,
       regionIds: regions.map((r) => r.regionId),
+      editorDays,
     };
+  }
+
+  /**
+   * 공개 상세에 실을 일자별 꾸미기.
+   *
+   * 게시 후 편집 누출이 없는 이유(설계 근거): `DiaryEditorStateService.autosave()` 가
+   * `status === 'completed'` 면 409 로 막는다. 공개는 completed 일 때만 뜨므로 **공개 중인
+   * 다이어리는 편집 자체가 불가능**하고, 고치려면 editing 으로 내려야 하는데 그 순간 공개에서
+   * 빠진다. 그래서 스냅샷 컬럼 없이 라이브 row 를 그대로 노출해도 안전하다.
+   *
+   * 미디어 소유권: `publish()` 가 editorState 가 참조하는 mediaId 를 전부 MEDIA_NOT_OWNED /
+   * NOT_READY 로 검증하므로 게시된 것은 이미 안전하다. 그래도 **여기서 ownerId 를 한 겹 더 본다**
+   * — 공개로 나가는 경로가 남의 검증에만 기대면 그 검증이 바뀌었을 때 조용히 샌다.
+   *
+   * 공개 계약: revision·updatedAt 은 내보내지 않는다(내부 편집 상태이고 작성자의 편집 시점이
+   * 드러난다). 꾸미기가 없으면 null 이 아니라 **빈 배열** (items·regionIds 와 일관).
+   */
+  private async publicEditorDays(tripId: bigint, ownerId: bigint) {
+    const rows = await this.prisma.diaryEditorState.findMany({
+      where: { tripId },
+      orderBy: [{ dayNumber: 'asc' }],
+      select: { dayNumber: true, editorState: true },
+    });
+    if (!rows.length) return [];
+
+    type EditorObject = { objectType?: string; mediaId?: string } & Record<string, unknown>;
+    const objectsOf = (row: (typeof rows)[number]): EditorObject[] =>
+      ((row.editorState as { objects?: EditorObject[] } | null)?.objects ?? []).filter((o) => o && typeof o === 'object');
+
+    // IMAGE 객체가 참조하는 mediaId 수집 — 숫자가 아닌 값(초안에 들어간 쓰레기)은 버린다.
+    const mediaIds = [
+      ...new Set(
+        rows
+          .flatMap(objectsOf)
+          .filter((o) => o.objectType === 'IMAGE' && typeof o.mediaId === 'string')
+          .map((o) => o.mediaId as string)
+          .filter((id) => /^\d+$/.test(id)),
+      ),
+    ];
+
+    // ★ 방어적 재확인 — 작성자 소유 + ready 인 것만 presign 한다. 하나라도 어긋나면 그 객체는
+    //   URL 없이 나가고(프론트가 빈 자리로 그린다), 남의 비공개 미디어가 공개로 새지 않는다.
+    const media = mediaIds.length
+      ? await this.prisma.media.findMany({
+          where: { id: { in: mediaIds.map((id) => BigInt(id)) }, ownerId, status: 'ready' },
+          select: { id: true, storageKey: true, mime: true },
+        })
+      : [];
+
+    // 공개 상세라 공개 presign 상수를 쓴다(비공개 소유자 목록의 300s/private 와 반대 — 맥락이 다르다).
+    // 크기는 detail(1080px) — 본문 꾸미기는 화면 폭으로 크게 그려진다(목록의 list/480 과 다름).
+    const urlById = new Map<string, string>();
+    await Promise.all(
+      media.map(async (m) => {
+        urlById.set(
+          m.id.toString(),
+          await this.s3.presignGet(
+            mediaVariantKey(m.storageKey, m.mime, 'detail'),
+            PUBLIC_S3_PRESIGN_TTL_SECONDS,
+            PUBLIC_MEDIA_CACHE_CONTROL,
+          ),
+        );
+      }),
+    );
+
+    return rows.map((row) => ({
+      dayNumber: row.dayNumber,
+      editorState: {
+        // 객체 shape 은 GET /trips/{id}/editor 와 **동일**하게 그대로 통과시킨다(color 포함).
+        // IMAGE 에만 mediaUrl 을 더한다 — editorState 미디어가 items[] 에 없을 수도 있어
+        // 프론트가 items 크로스참조에 의존하면 안 된다.
+        objects: objectsOf(row).map((o) =>
+          o.objectType === 'IMAGE' && typeof o.mediaId === 'string'
+            ? { ...o, mediaUrl: urlById.get(o.mediaId) ?? null }
+            : o,
+        ),
+      },
+    }));
   }
 }
