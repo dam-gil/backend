@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { MediaKind, TripStatus, Visibility } from '@prisma/client';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -87,6 +87,12 @@ export class GetDailyCourseQueryDto {
 }
 
 // MP-BE-008 흡수(P1) — 일자별 편집 캔버스 객체(확장 가능 스키마). objectType 별로 필요한 필드만 채움.
+/**
+ * 글자 색 허용 형식 — 6자리(#RRGGBB)와 **8자리(#RRGGBBAA, 알파)를 둘 다** 받는다.
+ * 6자리만 받으면 프론트가 알파를 실어 보낼 때 전부 떨어져 나가 "색이 안 저장된다"가 재발한다.
+ */
+const HEX_COLOR = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
 // TripItemDecoration(legacy, 기록 1개 단위)과는 별개 — DiaryEditorState.editorState.objects[] 형태.
 export class EditorObjectDto {
   @IsString() @MaxLength(100) objectId!: string;
@@ -103,6 +109,27 @@ export class EditorObjectDto {
   @ValidateIf((o) => o.objectType === 'TEXT') @IsString() @MaxLength(50) fontFamily?: string;
   @ValidateIf((o) => o.objectType === 'TEXT') @IsNumber() fontSize?: number;
   @ValidateIf((o) => o.objectType === 'TEXT') @IsIn(['left', 'center', 'right']) align?: 'left' | 'center' | 'right';
+
+  /**
+   * 글자 색 — `#RRGGBB` 또는 `#RRGGBBAA`(알파 포함). 예전엔 이 필드가 DTO 에 없어서
+   * **ValidationPipe 의 whitelist 가 조용히 버렸고**, 색을 골라도 복원 시 기본색으로 돌아갔다.
+   *
+   * ⚠️ **형식이 틀리면 400 이 아니라 undefined 로 정제한다**(@Matches 대신 @Transform).
+   * autosave 는 자주 불리고 유실 비용이 크다 — 색 하나가 틀렸다고 그 일자 editorState 전체가
+   * 400 으로 거부되면 사용자가 방금 한 편집을 통째로 잃는다. 나쁜 색 하나만 떨구고 나머지는 저장한다.
+   * (형식 오류를 사용자에게 알려야 하는 필드가 아니다 — 프론트 컬러픽커가 만들어 보내는 값이다.)
+   */
+  @ApiPropertyOptional({
+    example: '#FF6B6B',
+    description:
+      'TEXT 글자색. `#RRGGBB` 또는 `#RRGGBBAA`(알파). 형식이 틀리면 **400 이 아니라 그 필드만 버리고** ' +
+      '나머지는 저장한다(autosave 유실 방지). TEXT 외 타입에 와도 오류는 아니지만 렌더에 쓰이지 않는다.',
+  })
+  @ValidateIf((o) => o.objectType === 'TEXT')
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' && HEX_COLOR.test(value) ? value : undefined))
+  @IsString()
+  color?: string;
 
   // STICKER
   @ValidateIf((o) => o.objectType === 'STICKER') @IsString() @MaxLength(100) stickerId?: string;
