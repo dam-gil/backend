@@ -1,7 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 export class SettingsMenuItemDto {
-  @ApiProperty({ example: 'guide', description: 'feedback | guide | terms | privacy_policy | logout | withdrawal' })
+  @ApiProperty({
+    example: 'guide',
+    description:
+      'feedback | guide | terms | privacy_policy | location_terms | logout | withdrawal. ' +
+      '⚠️ 라벨 문자열은 서버가 주지 않는다 — 클라이언트가 key 로 매핑한다(응답 순서가 곧 표시 순서).',
+  })
   key!: string;
 
   @ApiProperty({ required: false, nullable: true, example: 'guide' })

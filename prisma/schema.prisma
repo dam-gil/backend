@@ -897,6 +897,16 @@ enum ServiceDocumentType {
   guide
   terms
   privacy_policy
+  /**
+   * 위치기반 서비스 이용약관(2026-09-19). 지도·현위치·길찾기를 쓰는 앱이라 약관을 별도 문서로 둔다.
+   * ⚠️ enum 값 추가는 `ALTER TYPE ... ADD VALUE` 로 나간다. PG 12+ 에서는 트랜잭션 안에서 실행되지만
+   * **같은 트랜잭션에서 그 값을 USE 하면 안 된다** — 이 마이그레이션은 값만 추가하고 쓰지 않으므로
+   * `prisma migrate deploy` 의 트랜잭션 래핑을 그대로 통과한다(PG 16.4 실측 확인).
+   * URL 등록(admin POST)은 마이그레이션이 커밋된 뒤 별도 요청이라 구조적으로 분리돼 있다.
+   * ⚠️ enum 값 제거는 Postgres 가 지원하지 않는다 — 롤백 시 앱만 구버전으로 되돌리면 이 값이 남지만
+   * 그 값을 쓰는 행이 없으면 무해하다.
+   */
+  location_terms
 }
 
 // MP-BE-018/020 흡수 — 이전 버전은 삭제 안 하고 isActive=false 로만 전환(이력 보존). 사용자
