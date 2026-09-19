@@ -10,6 +10,12 @@ const SETTINGS_MENU: { key: string; documentType: ServiceDocumentType | null }[]
   { key: 'guide', documentType: 'guide' },
   { key: 'terms', documentType: 'terms' },
   { key: 'privacy_policy', documentType: 'privacy_policy' },
+  // 위치기반 서비스 이용약관(2026-09-19) — 지도·현위치·길찾기를 쓰는 앱이라 별도 문서로 둔다.
+  // ⚠️ **배열 순서가 곧 응답 순서**다(정렬 컬럼이 없다) — privacy_policy 뒤에 둬야
+  //    guide→terms→privacy_policy→location_terms 로 나간다. 위치를 옮기면 화면 순서가 바뀐다.
+  // ⚠️ 서버는 key 만 준다(라벨 필드 없음) — 프론트가 `location_terms` → "위치기반 서비스 이용약관"
+  //    매핑을 추가해야 화면에 보인다. 기존 6개 항목과 같은 방식이라 서버가 i18n 을 지지 않는다.
+  { key: 'location_terms', documentType: 'location_terms' },
   { key: 'logout', documentType: null },
   { key: 'withdrawal', documentType: null },
 ];
