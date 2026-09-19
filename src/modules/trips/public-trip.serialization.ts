@@ -39,6 +39,15 @@ export const PUBLIC_TRIP_ITEM_SELECT = {
   lat: true,
   lng: true,
   note: true,
+  /**
+   * ⚠️ 공개 응답의 "이 기록의 장소" 다. 컬럼은 좌표 자동매칭 값이지만, getPublic() 이 **확정 장소
+   * (confirmedPlaceContentId)가 있으면 그 값으로 덮어써서** 내보낸다 — 위치를 확정하면 자동매칭
+   * 컬럼은 null 로 남기 때문에, 그대로 내보내면 공개 뷰어에게 장소가 사라진다(2026-09-19 실측).
+   *
+   * confirmedPlaceContentId 자체를 select 에 넣지 않는 이유: 그건 `clientKey`·`isManuallyEdited`
+   * 와 함께 **공개 금지 내부 편집 상태**로 분류돼 있다(verify-public-contract 의 차단 목록).
+   * 뷰어에게 필요한 건 "어느 장소인가" 이고, 그건 이 필드 하나 + placeName 으로 충분하다.
+   */
   placeContentId: true,
   order: true,
 } satisfies Prisma.TripItemSelect;

@@ -66,6 +66,33 @@ export class TripItemDto {
   @ApiProperty({ nullable: true, description: 'TR-DATA-004 — 연결된 Media id(기존 /media/upload-url 플로우로 ready 처리된 것만)' }) mediaId!: string | null;
   @ApiProperty({ nullable: true, description: 'TR-BE-006 — 사용자가 직접 확정한 장소(placeContentId=자동매칭과 별개)' }) confirmedPlaceContentId!: string | null;
   @ApiProperty({ description: 'TR-BE-006 — 사용자가 위치를 직접 수정했는지' }) isManuallyEdited!: boolean;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      '표시용 장소명(2026-09-19 추가). 확정 장소(confirmedPlaceContentId) 우선, 없으면 자동매칭(placeContentId) 기준. ' +
+      'place_cache 에 아직 없는 장소면 null — 예전엔 id(`kakao_…`)만 나가서 앱이 "장소 미지정"으로 그렸다.',
+  })
+  placeName!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      '이 기록 사진/영상의 presigned URL(detail 1080px). **소유자 전용 응답이라 TTL 300초 + Cache-Control: private** ' +
+      '(공개 경로의 3600/public 과 다름). 미디어가 없거나 아직 ready 가 아니면 null.',
+  })
+  mediaUrl!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      '일자(1부터). trip_daily_courses 에서 가져온다 — 예전엔 /trips/{id}/daily-course 를 따로 불러 합쳐야 했다. ' +
+      '코스에 아직 반영되지 않은 기록(장소 미확정 등)은 null.',
+  })
+  dayNumber!: number | null;
+
+  @ApiProperty({ nullable: true, description: '같은 일자 안에서의 방문 순서(1부터). dayNumber 와 함께 온다' })
+  visitOrder!: number | null;
 }
 
 export class TripTimelineResponseDto extends TripDto {
@@ -187,6 +214,16 @@ export class PublicTripItemDto {
   @ApiProperty({ nullable: true }) note!: string | null;
   @ApiProperty({ nullable: true, description: '좌표 기반 자동 매칭된 PlaceCache contentId' })
   placeContentId!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      '표시용 장소명(2026-09-19 추가). place_cache 에 없으면 null(추측하지 않는다). ' +
+      '⚠️ 위 placeContentId 는 **확정 장소가 있으면 그 값**으로 채워 내려간다 — 사용자가 위치를 확정하면 ' +
+      '자동매칭 컬럼은 null 로 남기 때문이다. 확정 여부 자체(confirmedPlaceContentId·isManuallyEdited)는 ' +
+      '내부 편집 상태라 공개 응답에 넣지 않는다.',
+  })
+  placeName!: string | null;
   @ApiProperty({ description: '수동 재정렬용 순번(capturedAt 과 별개)' }) order!: number;
   @ApiProperty({ nullable: true, description: '연결된 Media id(ready 인 것만)' }) mediaId!: string | null;
   @ApiProperty({ nullable: true, description: '원본 미디어 presigned URL(공개 TTL). 없으면 null' })
