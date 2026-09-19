@@ -224,11 +224,44 @@ export class PublicTripItemDto {
       '내부 편집 상태라 공개 응답에 넣지 않는다.',
   })
   placeName!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      '여행 n일차(1부터, 2026-09-20 추가). 예전엔 공개 응답에 일자가 아예 없었고 소유자 전용 ' +
+      '/trips/{id}/daily-course 는 남의 다이어리면 404 라, 뷰어가 일자를 알 방법이 없어 모든 기록이 ' +
+      '1일차로 뭉쳐 보였다. 위치 미확정 기록이나 startDate 없는 다이어리는 null(추측하지 않는다).',
+  })
+  dayNumber!: number | null;
+
+  @ApiProperty({ nullable: true, description: '같은 일자 안에서의 방문 순서(1부터). dayNumber 와 함께 온다' })
+  visitOrder!: number | null;
+
   @ApiProperty({ description: '수동 재정렬용 순번(capturedAt 과 별개)' }) order!: number;
   @ApiProperty({ nullable: true, description: '연결된 Media id(ready 인 것만)' }) mediaId!: string | null;
   @ApiProperty({ nullable: true, description: '원본 미디어 presigned URL(공개 TTL). 없으면 null' })
   mediaUrl!: string | null;
   @ApiProperty({ nullable: true, description: '썸네일 presigned URL. 없으면 null' }) thumbUrl!: string | null;
+}
+
+/**
+ * 공개 일자별 코스의 지점 1건 — `GET /public/trips/:id/daily-course`.
+ *
+ * 소유자용 `TripDailyCourseItemDto` 와 **의도적으로 다르다**: 코스 행 PK(`id`)·`tripId`·
+ * `createdAt`·`updatedAt` 은 공개에 필요 없어서 빠졌다(PUBLIC_DAILY_COURSE_SELECT 참고).
+ * 사진은 여기 싣지 않는다 — `GET /public/trips/:id` 의 items 를 `tripItemId` 로 조인하면 된다.
+ */
+export class PublicDailyCourseItemDto {
+  @ApiProperty({ example: 1, description: '여행 n일차' }) dayNumber!: number;
+  @ApiProperty({ example: 1, description: '같은 일자 내 방문 순서' }) visitOrder!: number;
+  @ApiProperty({ nullable: true, description: '연결된 공개 기록(items[].id)과 잇는 조인 키' })
+  tripItemId!: string | null;
+  @ApiProperty({ nullable: true, description: '장소 contentId — 공개 items 의 placeContentId 와 같은 값(확정 장소 우선)' })
+  placeContentId!: string | null;
+  @ApiProperty({ nullable: true, description: '장소명 스냅샷 — 원본 장소가 바뀌어도 당시 이름을 유지' })
+  placeNameSnapshot!: string | null;
+  @ApiProperty({ nullable: true }) lat!: number | null;
+  @ApiProperty({ nullable: true }) lng!: number | null;
 }
 
 /**

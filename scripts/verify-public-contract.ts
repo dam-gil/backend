@@ -12,6 +12,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { AppModule } from '../src/app.module';
 import {
+  PUBLIC_DAILY_COURSE_SELECT,
   PUBLIC_TRIP_ITEM_SELECT,
   PUBLIC_TRIP_SELECT,
 } from '../src/modules/trips/public-trip.serialization';
@@ -30,6 +31,9 @@ const TRIP_KEYS = [
   'id', 'userId', 'authorNickname', 'title', 'startedAt', 'endedAt', 'areaCode',
   'publishedAt', 'likeCount', 'commentCount', 'startDate', 'endDate',
   'coverTitleFont', 'coverStickerLayout', 'coverUrl',
+  // 표지 꾸미기 스냅샷(2026-09-16 추가). 화이트리스트에 안 적혀 있어서 "예상 밖 키" 로 계속 실패했고,
+  // 그 소음이 진짜 누출을 가릴 뻔했다 — 정본에 반영한다.
+  'renderedCoverUrl',
 ].sort();
 const DETAIL_EXTRA = ['items', 'regionIds', 'editorDays'];
 const ITEM_KEYS = [
@@ -38,6 +42,8 @@ const ITEM_KEYS = [
   // 2026-09-19 — 공개 뷰어에게 장소명을 보여주기 위해 추가. confirmedPlaceContentId 는 **넣지 않는다**
   // (아래 내부 필드 차단 목록에 있는 편집 상태다) — placeContentId 를 확정본으로 채워 내보낸다.
   'placeName',
+  // 2026-09-20 — 일자 그룹. 뷰어에겐 소유자 전용 /trips/:id/daily-course 가 404 라 일자를 알 길이 없었다.
+  'dayNumber', 'visitOrder',
 ].sort();
 
 /** 절대 나오면 안 되는 내부 필드(키 집합 검사와 별개로 이름을 콕 집어 한 번 더 본다). */
@@ -138,13 +144,21 @@ async function main() {
     `p1=${page1.items?.[0]?.id} p2=${page2.items?.[0]?.id}`);
 
   // ── 5) select 상수와 응답 계약이 어긋나지 않는지(설계 정합) ─────────
+  // 표지 두 종류(coverMediaId·renderedCoverMediaId)는 presigned URL 을 만들려고 조회만 하고 응답에는
+  // id 를 싣지 않는다 — 그래서 TRIP_KEYS 에 없는 게 정상이다(의도된 예외 2개).
+  const COVER_ID_EXCEPTIONS = ['coverMediaId', 'renderedCoverMediaId'];
   const selKeys = Object.keys(PUBLIC_TRIP_SELECT);
-  check('PUBLIC_TRIP_SELECT 는 응답에 필요한 것만 조회한다(coverMediaId 는 URL 생성용 예외)',
-    selKeys.every((k) => TRIP_KEYS.includes(k) || k === 'coverMediaId'),
+  check('PUBLIC_TRIP_SELECT 는 응답에 필요한 것만 조회한다(표지 id 2개는 URL 생성용 예외)',
+    selKeys.every((k) => TRIP_KEYS.includes(k) || COVER_ID_EXCEPTIONS.includes(k)),
     `select=${selKeys.length}개`);
   check('PUBLIC_TRIP_ITEM_SELECT 에 내부 필드가 없다',
     !Object.keys(PUBLIC_TRIP_ITEM_SELECT).some((k) => MUST_NOT_APPEAR.includes(k)),
     `select=${Object.keys(PUBLIC_TRIP_ITEM_SELECT).join(',')}`);
+  // 2026-09-20 — 공개 일자별 코스도 같은 가드를 받는다. 소유자용 DailyCourseService.get() 은 select 가
+  // 없어 전 컬럼을 반환하므로, 공개 경로가 그걸 재사용하면 tripId·createdAt·updatedAt 이 새어 나간다.
+  check('PUBLIC_DAILY_COURSE_SELECT 에 내부 필드가 없다',
+    !Object.keys(PUBLIC_DAILY_COURSE_SELECT).some((k) => MUST_NOT_APPEAR.includes(k)),
+    `select=${Object.keys(PUBLIC_DAILY_COURSE_SELECT).join(',')}`);
 
   await app.close();
   await prisma.tripItem.deleteMany({ where: { tripId: pub.id } });

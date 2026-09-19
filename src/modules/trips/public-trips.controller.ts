@@ -1,10 +1,10 @@
 import { Controller, Get, Param, ParseIntPipe, Query, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiParam, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiExtraModels, ApiOperation, ApiParam, ApiResponse, ApiTags, getSchemaPath } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import { AuthUser } from '../../common/auth/jwt-auth.guard';
 import { OptionalJwtAuthGuard } from '../../common/auth/optional-jwt-auth.guard';
-import { ListPublicTripsQueryDto } from './dto/trip.dto';
-import { PublicTripDetailDto, PublicTripListResponseDto } from './dto/trip-response.dto';
+import { GetDailyCourseQueryDto, ListPublicTripsQueryDto } from './dto/trip.dto';
+import { PublicDailyCourseItemDto, PublicTripDetailDto, PublicTripListResponseDto } from './dto/trip-response.dto';
 import { ErrorResponseDto } from '../../common/dto/error-response.dto';
 import { TripsService } from './trips.service';
 
@@ -40,5 +40,33 @@ export class PublicTripsController {
   @Get(':id')
   get(@Param('id', ParseIntPipe) id: number, @CurrentUser() u?: AuthUser) {
     return this.trips.getPublic(BigInt(id), u?.id);
+  }
+
+  @ApiOperation({
+    summary: '공개 여행의 일자별 코스(비인증 가능) — 소유자 전용 GET /trips/:id/daily-course 의 공개 대응',
+    description:
+      '남의 다이어리에서는 소유자 라우트가 404 라 일자별 경로를 그릴 수 없었다. 응답 모양은 소유자 ' +
+      '라우트와 같은 **dayNumber 키 맵**이지만(예: { "1": [...], "2": [...] }), 내부 컬럼은 빠진다 — ' +
+      '코스 행 PK·tripId·createdAt·updatedAt 은 나가지 않는다. 코스가 없으면 빈 객체 {}. ' +
+      '각 지점의 사진은 GET /public/trips/:id 의 items 를 tripItemId 로 조인해서 쓸 것.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'dayNumber 를 키로 하는 맵. day 를 지정하면 그 일자 키 하나만 담겨 온다.',
+    schema: {
+      type: 'object',
+      additionalProperties: { type: 'array', items: { $ref: getSchemaPath(PublicDailyCourseItemDto) } },
+    },
+  })
+  @ApiResponse({ status: 404, description: '비공개·미완성·삭제·숨김이거나, (로그인 시) 차단한 작성자의 여행 — 상세와 같은 판정', type: ErrorResponseDto })
+  @ApiExtraModels(PublicDailyCourseItemDto)
+  @ApiParam({ name: 'id', description: '여행 id' })
+  @Get(':id/daily-course')
+  dailyCourse(
+    @Param('id', ParseIntPipe) id: number,
+    @Query() query: GetDailyCourseQueryDto,
+    @CurrentUser() u?: AuthUser,
+  ) {
+    return this.trips.getPublicDailyCourse(BigInt(id), u?.id, query.day);
   }
 }

@@ -52,6 +52,36 @@ export const PUBLIC_TRIP_ITEM_SELECT = {
   order: true,
 } satisfies Prisma.TripItemSelect;
 
+/**
+ * 공개 일자별 코스(`GET /public/trips/:id/daily-course`)의 화이트리스트.
+ *
+ * ⚠️ 소유자용 `DailyCourseService.get()` 은 `select` 없이 전 컬럼을 반환한다(소유자 전용이라 그게
+ * 맞다). 그걸 공개 경로에서 재사용하면 `tripId`·`createdAt`·`updatedAt` 과 코스 행 PK 가 그대로
+ * 새어 나간다 — 그래서 공개용은 **이 상수로 조회하는 별도 메서드**(`getPublic()`)를 쓴다.
+ *
+ * 각 필드를 넣은/뺀 근거:
+ *   - `dayNumber`/`visitOrder`  : 일자 그룹과 순서 — 이 API 의 존재 이유다.
+ *   - `placeNameSnapshot`       : 화면에 그릴 장소명(당시 이름 보존).
+ *   - `lat`/`lng`               : 공개 item 이 이미 같은 좌표를 내보낸다 — 새로 여는 정보가 아니다.
+ *   - `tripItemId`              : 공개 item(`id`)과 잇는 조인 키.
+ *   - `placeContentId`          : 이 컬럼엔 `confirmedPlaceContentId ?? placeContentId` 의 **효과값**이
+ *     들어 있고(daily-course.service.ts 의 recompute 참고), 공개 item 이 이미 같은 값을 내보낸다.
+ *     새로 새는 정보가 없으면서 코스 행만으로 장소 연결이 된다.
+ *   - `id`(코스 PK)             : **제외** — 프론트는 tripItemId 로 잇는다. 없어도 되는 건 안 내보낸다.
+ *   - `tripId`/`createdAt`/`updatedAt` : **제외** — verify-public-contract 의 내부 필드 차단 목록.
+ *   - 미디어 URL                : **제외** — 공개 상세 item 이 이미 `mediaUrl` 을 주고 tripItemId 로
+ *     조인된다. 여기서 또 만들면 요청당 presign 이 N회 중복될 뿐 새 기능이 없다.
+ */
+export const PUBLIC_DAILY_COURSE_SELECT = {
+  dayNumber: true,
+  visitOrder: true,
+  tripItemId: true,
+  placeContentId: true,
+  placeNameSnapshot: true,
+  lat: true,
+  lng: true,
+} satisfies Prisma.TripDailyCourseSelect;
+
 export type PublicTripRow = Prisma.TripGetPayload<{ select: typeof PUBLIC_TRIP_SELECT }>;
 
 /**
