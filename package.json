@@ -59,7 +59,8 @@
     "location-terms:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-location-terms.ts",
     "trip-regions:recompute": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/recompute-trip-regions.ts",
     "trip-regions:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-trip-regions.ts",
-    "diary-detail:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-diary-detail-enrich.ts"
+    "diary-detail:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-diary-detail-enrich.ts",
+    "public-daily-course:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-public-daily-course.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",

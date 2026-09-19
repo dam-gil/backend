@@ -1,5 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PUBLIC_DAILY_COURSE_SELECT } from './public-trip.serialization';
+
+/**
+ * 코스 행들을 `dayNumber` 키 맵으로 묶는다 — 소유자/공개 두 응답이 **같은 모양**을 갖도록 한 곳에서만
+ * 만든다(프론트가 두 경로에 같은 파서를 쓸 수 있게). 코스가 없으면 빈 객체 `{}`.
+ */
+function groupByDay<T extends { dayNumber: number }>(rows: T[]): Record<number, T[]> {
+  const grouped: Record<number, T[]> = {};
+  for (const row of rows) {
+    (grouped[row.dayNumber] ??= []).push(row);
+  }
+  return grouped;
+}
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -103,10 +116,26 @@ export class DailyCourseService {
       where: { tripId, ...(day != null ? { dayNumber: day } : {}) },
       orderBy: [{ dayNumber: 'asc' }, { visitOrder: 'asc' }],
     });
-    const grouped: Record<number, typeof rows> = {};
-    for (const row of rows) {
-      (grouped[row.dayNumber] ??= []).push(row);
-    }
-    return grouped;
+    return groupByDay(rows);
+  }
+
+  /**
+   * 공개(비인증) 경로용 — 위 `get()` 과 **응답 모양은 같고 컬럼만 좁힌다**.
+   *
+   * ⚠️ `get()` 을 그대로 쓰면 안 된다: 저건 `select` 가 없어 전 컬럼을 반환하고, 소유자 전용이라
+   * 그게 맞다. 공개로 나가면 `tripId`·`createdAt`·`updatedAt`·코스 PK 가 새어 나간다
+   * (공개 응답에서 내부 컬럼이 샌 2026-09-01 사고와 같은 계열).
+   *
+   * **접근 권한은 여기서 보지 않는다** — 호출부(`TripsService.getPublicDailyCourse()`)가 공개 게이트를
+   * 통과시킨 뒤에만 도달한다. 게이트 조건을 여기 또 적으면 한쪽만 고쳐졌을 때 조용히 갈린다.
+   */
+  async getPublic(tripId: bigint, day?: number) {
+    const rows = await this.prisma.tripDailyCourse.findMany({
+      where: { tripId, ...(day != null ? { dayNumber: day } : {}) },
+      select: PUBLIC_DAILY_COURSE_SELECT,
+      orderBy: [{ dayNumber: 'asc' }, { visitOrder: 'asc' }],
+    });
+    // tripItemId 는 BigInt 라 JSON 직렬화에서 문자열로 나가야 공개 item 의 id 와 같은 타입이 된다.
+    return groupByDay(rows.map((r) => ({ ...r, tripItemId: r.tripItemId?.toString() ?? null })));
   }
 }

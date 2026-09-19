@@ -71,6 +71,44 @@ export class TripsService {
     return new Map(rows.map((r) => [r.contentId, r.title]));
   }
 
+  /**
+   * item id → 그 기록이 속한 일자·방문순서. 소유자 타임라인과 공개 상세가 공유한다.
+   *
+   * 코스 행이 없으면 맵에 안 담기고 호출부가 `null` 로 내보낸다. 행이 안 생기는 경우는 둘 —
+   * ① 위치 미확정 기록(daily-course.service 의 recompute 가 건너뛴다) ② `startDate` 없는 다이어리
+   * (일자 계산 자체가 불가해 recompute 가 스킵). 둘 다 정상 상태라 추측으로 1일차를 박으면 안 된다.
+   */
+  private async dayCourseMap(
+    tripId: bigint,
+    itemIds: bigint[],
+  ): Promise<Map<bigint, { dayNumber: number; visitOrder: number }>> {
+    if (!itemIds.length) return new Map();
+    const rows = await this.prisma.tripDailyCourse.findMany({
+      where: { tripId, tripItemId: { in: itemIds } },
+      select: { tripItemId: true, dayNumber: true, visitOrder: true },
+    });
+    return new Map(
+      rows
+        .filter((r): r is typeof r & { tripItemId: bigint } => r.tripItemId != null)
+        .map((r) => [r.tripItemId, { dayNumber: r.dayNumber, visitOrder: r.visitOrder }]),
+    );
+  }
+
+  /**
+   * "비인증으로 볼 수 있는 다이어리" 판정식 — 공개 상세와 공개 일자별 코스가 **같은 식을 공유**한다.
+   *
+   * 조건을 두 곳에 손으로 적으면 한쪽만 고쳐졌을 때 "상세는 404 인데 코스는 200" 같은 구멍이 생긴다
+   * (PUBLIC_DIARY_FILTER 사본 5개 중 4개가 status 를 빠뜨렸던 사고와 같은 계열). 차단 필터는
+   * 뷰어별이라 매 호출 계산이 필요해 상수가 아니라 메서드다.
+   */
+  private async publishedTripWhere(tripId: bigint, viewerId?: bigint): Promise<Prisma.TripWhereInput> {
+    return {
+      id: tripId,
+      ...PUBLISHED_DIARY_FILTER,
+      AND: await this.blockFilter.excludeBlockedAuthors(viewerId),
+    };
+  }
+
   /** 소유권 확인 — 없거나 남의 여행이거나 삭제됐으면 404(존재 노출 방지) */
   private async ownedTrip(userId: bigint, tripId: bigint) {
     const trip = await this.prisma.trip.findFirst({ where: { id: tripId, userId, isDeleted: false } });
@@ -340,13 +378,7 @@ export class TripsService {
 
     // 일자(dayNumber) — trip_daily_courses 에만 있어서 앱이 /daily-course 를 따로 불러 합쳐야 했다.
     // 타임라인 한 번으로 일자 그룹을 그릴 수 있게 item 에 얹는다(코스 행이 없으면 null).
-    const courses = itemIds.length
-      ? await this.prisma.tripDailyCourse.findMany({
-          where: { tripId, tripItemId: { in: itemIds } },
-          select: { tripItemId: true, dayNumber: true, visitOrder: true },
-        })
-      : [];
-    const courseByItemId = new Map(courses.filter((c) => c.tripItemId != null).map((c) => [c.tripItemId!, c]));
+    const courseByItemId = await this.dayCourseMap(tripId, itemIds);
 
     // 소유자 응답이라 **비공개 presign**(300s / private) — 초안·비공개 다이어리도 나오는 목록이라
     // 공개 경로의 3600s/public 을 쓰면 비공개 사진 URL 이 캐시가능한 형태로 샌다(GET /trips 와 같은 원칙).
@@ -744,11 +776,7 @@ export class TripsService {
    */
   async getPublic(tripId: bigint, viewerId?: bigint) {
     const trip = await this.prisma.trip.findFirst({
-      where: {
-        id: tripId,
-        ...PUBLISHED_DIARY_FILTER,
-        AND: await this.blockFilter.excludeBlockedAuthors(viewerId),
-      },
+      where: await this.publishedTripWhere(tripId, viewerId), // 공개 일자별 코스와 같은 판정식
       select: PUBLIC_TRIP_SELECT, // 목록과 같은 화이트리스트 — 두 라우트가 갈리지 않게 한 곳에서만 정의
     });
     if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '공개된 여행을 찾을 수 없음' });
@@ -787,15 +815,22 @@ export class TripsService {
     );
     const placeName = await this.placeNameMap([...effectivePlaceByItemId.values()]);
 
+    // 일자 — 남의 다이어리를 여는 뷰어는 소유자 전용 /trips/:id/daily-course 가 404 라 일자를 알 방법이
+    // 아예 없었다(2026-09-19 운영 로그 실측: 앱이 그 경로를 부르고 404 를 받아 전 기록이 1일차로 뭉쳤다).
+    const courseByItemId = await this.dayCourseMap(tripId, itemIds);
+
     const itemsWithMedia = await Promise.all(
       items.map(async (i) => {
         const m = mediaByItemId.get(i.id);
         const pid = effectivePlaceByItemId.get(i.id.toString()) ?? null;
+        const c = courseByItemId.get(i.id);
         return {
           ...i,
           id: i.id.toString(),
           placeContentId: pid, // 확정본으로 덮어쓴다(위 주석 참고)
           placeName: pid ? (placeName.get(pid) ?? null) : null,
+          dayNumber: c?.dayNumber ?? null,
+          visitOrder: c?.visitOrder ?? null,
           mediaId: m ? m.id.toString() : null,
           // 상세 타임라인은 detail(1080px) — MediaPreview 가 화면폭 밴드로 그려서 원본이 필요 없다.
           // 영상은 play.mp4 그대로(재생 URL). 원본 접근은 GET /media/{id} 의 url 로 남아 있다.
@@ -837,6 +872,29 @@ export class TripsService {
       regionIds: regions.map((r) => r.regionId),
       editorDays,
     };
+  }
+
+  /**
+   * 공개 일자별 코스 — 남의 다이어리를 여는 뷰어용.
+   *
+   * 왜 필요한가: 소유자 라우트 `GET /trips/:id/daily-course` 는 `ownedTrip()` 을 타서 **남의
+   * 다이어리면 404** 다. 그래서 앱이 남의 다이어리에서 "일자별 경로" 를 열면 아무것도 못 받았다
+   * (2026-09-19 운영 로그 실측 — 그 경로로 404 가 4번 찍혔다).
+   *
+   * 게이트는 `getPublic()` 과 **같은 판정식**(`publishedTripWhere`)이다 — "상세는 404 인데 코스는
+   * 200" 같은 어긋남이 생기지 않게 조건을 한 곳에만 둔다. 컬럼은 `PUBLIC_DAILY_COURSE_SELECT`
+   * 화이트리스트로만 나간다(소유자용 `get()` 은 전 컬럼이라 재사용 금지).
+   */
+  async getPublicDailyCourse(tripId: bigint, viewerId?: bigint, day?: number) {
+    const trip = await this.prisma.trip.findFirst({
+      where: await this.publishedTripWhere(tripId, viewerId),
+      select: { id: true }, // 존재 판정만 — 응답에 트립 정보를 싣지 않는다
+    });
+    // 비공개·미완성·삭제·운영자 숨김·차단 작성자 — 이유를 구분하지 않고 전부 같은 404
+    // (getPublic() 과 문구까지 동일하게 맞춘다: 어느 쪽이 404 인지로 존재를 추론할 수 없게)
+    if (!trip) throw new NotFoundException({ code: 'NOT_FOUND', message: '공개된 여행을 찾을 수 없음' });
+
+    return this.dailyCourse.getPublic(tripId, day);
   }
 
   /**
