@@ -54,6 +54,23 @@ export class TripsService {
     private readonly tripRegion: TripRegionService,
   ) {}
 
+  /**
+   * 장소 id 목록 → 표시용 이름 맵. 확정/자동매칭 어느 쪽이든 place_cache 에서 같은 규칙으로 읽는다.
+   *
+   * timeline(소유자)·getPublic(공개) 두 곳이 공유한다 — 규칙을 두 벌로 적으면 한쪽만 고쳐졌을 때
+   * "내 화면엔 이름이 있는데 공개엔 없는" 식으로 갈린다(public-diary.filter.ts 의 교훈과 같은 계열).
+   * place_cache 에 아직 없는 장소는 맵에 안 담기고, 호출부가 null 로 내보낸다(추측하지 않는다).
+   */
+  private async placeNameMap(ids: (string | null)[]): Promise<Map<string, string | null>> {
+    const unique = [...new Set(ids.filter((v): v is string => v != null && v.length > 0))];
+    if (!unique.length) return new Map();
+    const rows = await this.prisma.placeCache.findMany({
+      where: { contentId: { in: unique } },
+      select: { contentId: true, title: true },
+    });
+    return new Map(rows.map((r) => [r.contentId, r.title]));
+  }
+
   /** 소유권 확인 — 없거나 남의 여행이거나 삭제됐으면 404(존재 노출 방지) */
   private async ownedTrip(userId: bigint, tripId: bigint) {
     const trip = await this.prisma.trip.findFirst({ where: { id: tripId, userId, isDeleted: false } });
@@ -307,11 +324,54 @@ export class TripsService {
       this.prisma.tripRegion.findMany({ where: { tripId }, select: { regionId: true } }),
     ]);
     const itemIds = items.map((i) => i.id);
+    // storageKey/mime 을 함께 가져온다 — 예전엔 id 만 줘서 프론트가 item 마다 GET /media/{id} 를
+    // 한 번씩 더 불러야 사진이 떴다(N+1 왕복). 여기서 배치로 presign 하면 그 왕복이 사라진다.
     const media = itemIds.length
-      ? await this.prisma.media.findMany({ where: { tripItemId: { in: itemIds } }, select: { id: true, tripItemId: true } })
+      ? await this.prisma.media.findMany({
+          where: { tripItemId: { in: itemIds } },
+          // mime 은 응답에 안 나간다 — 사진/영상 분기용 내부 컬럼(영상에 파생본 키를 씌우면 404).
+          select: { id: true, tripItemId: true, storageKey: true, mime: true, status: true },
+        })
       : [];
-    const mediaIdByItemId = new Map(media.map((m) => [m.tripItemId, m.id]));
-    const itemsWithMedia = items.map((i) => ({ ...i, mediaId: mediaIdByItemId.get(i.id)?.toString() ?? null }));
+    const mediaByItemId = new Map(media.map((m) => [m.tripItemId, m]));
+
+    // 장소명 — 확정 장소 우선. 이게 없어서 앱이 `kakao_...` id 만 받아 "장소 미지정" 으로 보였다.
+    const placeName = await this.placeNameMap(items.map((i) => i.confirmedPlaceContentId ?? i.placeContentId));
+
+    // 일자(dayNumber) — trip_daily_courses 에만 있어서 앱이 /daily-course 를 따로 불러 합쳐야 했다.
+    // 타임라인 한 번으로 일자 그룹을 그릴 수 있게 item 에 얹는다(코스 행이 없으면 null).
+    const courses = itemIds.length
+      ? await this.prisma.tripDailyCourse.findMany({
+          where: { tripId, tripItemId: { in: itemIds } },
+          select: { tripItemId: true, dayNumber: true, visitOrder: true },
+        })
+      : [];
+    const courseByItemId = new Map(courses.filter((c) => c.tripItemId != null).map((c) => [c.tripItemId!, c]));
+
+    // 소유자 응답이라 **비공개 presign**(300s / private) — 초안·비공개 다이어리도 나오는 목록이라
+    // 공개 경로의 3600s/public 을 쓰면 비공개 사진 URL 이 캐시가능한 형태로 샌다(GET /trips 와 같은 원칙).
+    const itemsWithMedia = await Promise.all(
+      items.map(async (i) => {
+        const m = mediaByItemId.get(i.id);
+        const pid = i.confirmedPlaceContentId ?? i.placeContentId;
+        const c = courseByItemId.get(i.id);
+        return {
+          ...i,
+          mediaId: m ? m.id.toString() : null,
+          mediaUrl:
+            m && m.status === 'ready'
+              ? await this.s3.presignGet(
+                  mediaVariantKey(m.storageKey, m.mime, 'detail'),
+                  S3_PRESIGN_TTL_SECONDS,
+                  PRIVATE_MEDIA_CACHE_CONTROL,
+                )
+              : null,
+          placeName: pid ? (placeName.get(pid) ?? null) : null,
+          dayNumber: c?.dayNumber ?? null,
+          visitOrder: c?.visitOrder ?? null,
+        };
+      }),
+    );
 
     // 본인 조회라 짧은 TTL·private 캐시(006 접근제어) — 공개 경로의 1시간 TTL 을 쓰지 않는다.
     // 편집 재진입에서 표지 한 장을 크게 띄우므로 detail(1080px).
@@ -711,12 +771,31 @@ export class TripsService {
       : [];
     const mediaByItemId = new Map(media.map((m) => [m.tripItemId, m]));
 
+    // 공개 응답의 "장소" 해석 — 확정 장소(confirmedPlaceContentId)가 있으면 그걸 쓴다.
+    // ⚠️ 확정 장소 컬럼은 PUBLIC_TRIP_ITEM_SELECT 에 **넣지 않는다**(공개 금지 내부 편집 상태로
+    // 분류돼 있다 — verify-public-contract 차단 목록). 그래서 여기서 별도 쿼리로만 읽어 **효과값을
+    // placeContentId 에 채워 내보낸다** — 뷰어에게 필요한 건 "어느 장소인가" 이고, 확정했는지 여부는
+    // 아니다. 이 처리가 없으면 위치를 확정한 기록이 공개에서 장소 없이 보인다(2026-09-19 실측).
+    const effective = itemIds.length
+      ? await this.prisma.tripItem.findMany({
+          where: { id: { in: itemIds } },
+          select: { id: true, placeContentId: true, confirmedPlaceContentId: true },
+        })
+      : [];
+    const effectivePlaceByItemId = new Map(
+      effective.map((e) => [e.id.toString(), e.confirmedPlaceContentId ?? e.placeContentId]),
+    );
+    const placeName = await this.placeNameMap([...effectivePlaceByItemId.values()]);
+
     const itemsWithMedia = await Promise.all(
       items.map(async (i) => {
         const m = mediaByItemId.get(i.id);
+        const pid = effectivePlaceByItemId.get(i.id.toString()) ?? null;
         return {
           ...i,
           id: i.id.toString(),
+          placeContentId: pid, // 확정본으로 덮어쓴다(위 주석 참고)
+          placeName: pid ? (placeName.get(pid) ?? null) : null,
           mediaId: m ? m.id.toString() : null,
           // 상세 타임라인은 detail(1080px) — MediaPreview 가 화면폭 밴드로 그려서 원본이 필요 없다.
           // 영상은 play.mp4 그대로(재생 URL). 원본 접근은 GET /media/{id} 의 url 로 남아 있다.

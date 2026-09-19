@@ -35,6 +35,9 @@ const DETAIL_EXTRA = ['items', 'regionIds', 'editorDays'];
 const ITEM_KEYS = [
   'id', 'kind', 'capturedAt', 'lat', 'lng', 'note', 'placeContentId', 'order',
   'mediaId', 'mediaUrl', 'thumbUrl',
+  // 2026-09-19 — 공개 뷰어에게 장소명을 보여주기 위해 추가. confirmedPlaceContentId 는 **넣지 않는다**
+  // (아래 내부 필드 차단 목록에 있는 편집 상태다) — placeContentId 를 확정본으로 채워 내보낸다.
+  'placeName',
 ].sort();
 
 /** 절대 나오면 안 되는 내부 필드(키 집합 검사와 별개로 이름을 콕 집어 한 번 더 본다). */
