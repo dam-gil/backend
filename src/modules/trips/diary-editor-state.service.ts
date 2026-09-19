@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AutosaveEditorStateDto } from './dto/trip.dto';
+import { collectCanvasMediaIds } from '../media/canvas-media-refs';
 
 /**
  * MP 흡수(P1) — 일자별 편집 캔버스(DiaryEditorState). TripItemDecoration(legacy, 기록 1개 단위)과
@@ -94,6 +95,26 @@ export class DiaryEditorStateService {
       }
 
       await tx.trip.update({ where: { id: tripId }, data: {} }); // MP-BE-003 — 최근수정순 touch
+
+      // TR-SRV-007 — 캔버스에 놓인 사진은 **참조가 생긴 것**이므로 정리 후보에서 해제한다.
+      // 이게 없어서 꾸미기용으로 올린 사진이 tripItem 에도 표지에도 안 붙은 채 7일 뒤 삭제되고
+      // 깨진 이미지만 남았다(2026-09-19 운영 실측). addItem()·setCover() 는 원래 이 규약을
+      // 지키고 있었고(orphanedAt: null), 캔버스만 빠져 있었다.
+      //
+      // ⚠️ `ownerId: userId` 필터가 필수다 — mediaId 는 클라이언트가 보내는 문자열이라, 남의
+      // 미디어 id 를 실어 보내 **타인 미디어의 정리 상태를 조작**할 수 있다. 소유자 것만 건드린다.
+      //
+      // ⚠️ 캔버스에서 **빠진** 미디어를 다시 orphan 표시하지는 않는다. 같은 사진이 다른 일자
+      // 캔버스에 남아 있을 수 있고(editorState 는 일자별 행이다), 여기서 잘못 표시하면 멀쩡한
+      // 사진이 삭제 후보가 된다. 실제 삭제 판정은 정리 크론이 전 캔버스를 스캔해서 내린다
+      // (canvas-media-refs.ts) — 표시를 지우는 쪽만 여기서, 위험한 방향은 저쪽에서.
+      const canvasMediaIds = collectCanvasMediaIds(dto.editorState).map((id) => BigInt(id));
+      if (canvasMediaIds.length) {
+        await tx.media.updateMany({
+          where: { id: { in: canvasMediaIds }, ownerId: userId },
+          data: { orphanedAt: null },
+        });
+      }
 
       return { dayNumber: result.dayNumber, revision: result.revision, updatedAt: result.updatedAt };
     });
