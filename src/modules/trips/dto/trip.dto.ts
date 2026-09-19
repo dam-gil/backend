@@ -24,7 +24,23 @@ import {
 export class CreateTripDto {
   @IsOptional() @IsString() @MaxLength(120) title?: string;
   @IsOptional() @IsEnum(Visibility) visibility?: Visibility; // 기본 private (결정 D)
-  // TR-DATA-002 흡수(P2) — 다이어리:지역 태깅. 존재하지 않는 regionId는 조용히 무시(canonical Region 시드 전엔 사실상 비활성).
+  /**
+   * 다이어리:지역 태깅(TR-DATA-002). canonical Region id — `sido:{areaCode}` 또는 `sgg:{areaCode}_{sigunguCode}`.
+   *
+   * ⚠️ **보통 보낼 필요가 없다.** 2026-09-19 부터 서버가 기록 장소의 주소에서 지역을 직접 도출한다
+   * (위치 확정 `PATCH /trips/{id}/items/{itemId}/location` 과 게시 `PATCH /trips/{id}/publish` 시점에
+   * 재계산). 여기서 준 값도 그 재계산으로 **대체된다** — 기록 장소에서 도출되지 않는 지역은 남지 않는다.
+   *
+   * ⚠️ canonical 형식이 아닌 값(예: TourAPI raw areaCode `"1"`)이나 존재하지 않는 지역은 **조용히
+   * 드롭된다**(에러 없음). 응답의 `regionIds` 에 실제 저장된 것만 담기므로 그걸로 확인할 수 있다.
+   */
+  @ApiPropertyOptional({
+    type: [String],
+    example: ['sido:1', 'sgg:1_1'],
+    description:
+      'canonical Region id(`sido:N` / `sgg:N_M`). 보통 보낼 필요 없다 — 서버가 기록 장소 주소에서 도출해 ' +
+      '위치확정·게시 시점에 재계산한다. 형식이 틀리거나 없는 지역은 조용히 드롭되고, 응답에는 저장된 것만 담긴다.',
+  })
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) regionIds?: string[];
   // TR-DATA-001 흡수(P5 배선) — 일자별 코스(TR-BE-012) day_number 계산에 필요. 안 주면 그 기능만 스킵(다른 CRUD는 그대로 동작).
   @IsOptional() @IsISO8601() startDate?: string;

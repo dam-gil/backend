@@ -1,13 +1,16 @@
 /**
- * 축제 주소 → canonical `Region.id` 매칭 — **순수 함수**(DB 접근 없음).
+ * 주소 문자열 → canonical `Region`(sgg) 파생 — **순수 함수 모듈**(I/O 없음, 외부 의존성 0).
  *
- * 왜 분리했나: 매칭 규칙의 위험은 "못 맞히는 것"이 아니라 **엉뚱한 지역을 맞히는 것**이다
- * (동구·서구·북구·고성군처럼 여러 시도에 같은 이름이 있다). 규칙을 DB 호출과 섞어두면
- * 경계 케이스를 테스트할 수 없으므로, 인덱스만 주입받는 순수 함수로 떼어내고
- * scripts/verify-festival-address-region.ts 가 실제 운영 주소 표본으로 고정한다.
+ * 원래 축제 regionId 백필(#52)을 위해 `scripts/lib/festival-address-region.ts` 로 만들었는데,
+ * 다이어리 지역 태깅(trip_regions)도 **같은 변환**이 필요해져 `src/` 로 승격했다 — scripts 는
+ * 앱에서 import 할 수 없기 때문이다. 로직은 한 줄도 바뀌지 않았고, 고정 표본 검증
+ * (`scripts/verify-festival-address-region.ts`)도 그대로 이 파일을 가리킨다.
  *
- * ⚠️ 매칭 실패는 **항상 null** 이다. 추측해서 쓰지 않는다 — 틀린 regionId 는 지역 필터를
- * "비어 있음"(현재 상태)보다 더 나쁜 "엉뚱한 결과"로 만든다.
+ * 왜 좌표가 아니라 주소인가: 좌표 → 행정구역은 외부 API(카카오 coord2regioncode) 호출이 필요해
+ * 쿼터·장애에 묶이는데, 주소는 이미 우리 DB(place_cache.addr1 / festivals.address)에 있다.
+ * 대신 주소 표기가 제각각이라 별칭·통합시(세종 등) 처리가 필요하고, 그게 아래 상수들이다.
+ *
+ * ⚠️ 매칭 실패는 **null 로 남긴다**(추측하지 않는다) — "엉뚱한 지역이 나오는" 게 빈 값보다 나쁘다.
  */
 
 /** canonical `Region.name`(level=sido) 은 광역시가 축약형('서울')이라 주소 표기와 다르다. */
@@ -156,3 +159,9 @@ export function matchFestivalRegion(
 
   return { matched: false, reason: 'unknown-sgg', sidoToken, sggToken };
 }
+
+/**
+ * `matchFestivalRegion` 의 도메인 중립 별칭 — 다이어리·장소 등 축제가 아닌 호출부가 쓴다.
+ * 원래 이름은 #52 축제 스크립트가 쓰고 있어 그대로 남긴다(무회귀).
+ */
+export const matchAddressRegion = matchFestivalRegion;

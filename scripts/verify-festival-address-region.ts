@@ -11,7 +11,7 @@ import {
   buildRegionIndex,
   matchFestivalRegion,
   type RegionRow,
-} from './lib/festival-address-region';
+} from '../src/modules/regions/address-region';
 
 /**
  * 운영 regions 테이블의 부분 사본(검증에 필요한 시도/시군구만).
