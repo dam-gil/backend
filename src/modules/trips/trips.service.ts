@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { PlaceCacheService } from '../places/place-cache.service';
 import { S3Service } from '../../integrations/s3/s3.service';
 import { DailyCourseService } from './daily-course.service';
+import { TripRegionService } from './trip-region.service';
 import {
   AddTripItemDto,
   ChangeTripStatusDto,
@@ -50,6 +51,7 @@ export class TripsService {
     private readonly dailyCourse: DailyCourseService,
     private readonly s3: S3Service,
     private readonly blockFilter: BlockFilterService,
+    private readonly tripRegion: TripRegionService,
   ) {}
 
   /** 소유권 확인 — 없거나 남의 여행이거나 삭제됐으면 404(존재 노출 방지) */
@@ -133,7 +135,7 @@ export class TripsService {
       });
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const published = await this.prisma.$transaction(async (tx) => {
       const issues: { type: string; mediaId: string; context: string }[] = [];
 
       if (trip.coverMediaId != null) {
@@ -194,6 +196,13 @@ export class TripsService {
         },
       });
     });
+
+    // 지역 태깅 안전망 — 위치 확정(confirmItemLocation)을 한 번도 안 거치고 **자동매칭만** 된 기록도
+    // 게시 시점에 지역이 붙게 한다. 게시 트랜잭션 **밖**에서 도는 건 의도적이다: 지역 태깅이 실패해도
+    // 게시를 되돌릴 이유가 없고(검색 노출만 늦어진다), 게시 트랜잭션을 짧게 유지하는 편이 낫다.
+    await this.tripRegion.recompute(tripId);
+
+    return published;
   }
 
   /** 여행 END */
@@ -450,6 +459,9 @@ export class TripsService {
       data: { confirmedPlaceContentId: dto.placeContentId, isManuallyEdited: true },
     });
     await this.dailyCourse.recompute(tripId); // TR-BE-012 — 위치 확정이 코스 구성에 영향
+    // 확정 장소가 바뀌면 지역 태깅도 달라진다 — 누적이 아니라 **재계산**이라 장소를 바꾸거나 빼도
+    // stale 지역이 남지 않는다(TripRegionService 주석 참고). 실패해도 위치 확정 자체는 이미 성공이다.
+    await this.tripRegion.recompute(tripId);
     return updated;
   }
 

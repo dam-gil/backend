@@ -10,7 +10,7 @@
  * 주소는 264건 전부 있으므로 **주소 토큰 매칭**으로 푼다.
  *
  * ⚠️ 매칭 실패는 **절대 추측하지 않고 null 로 남긴다**. 지역 필터가 "비어 있는" 것보다
- * "엉뚱한 지역이 나오는" 게 훨씬 나쁘다. 규칙과 그 안전장치는 lib/festival-address-region.ts 참고.
+ * "엉뚱한 지역이 나오는" 게 훨씬 나쁘다. 규칙과 그 안전장치는 src/modules/regions/address-region.ts 참고.
  *
  * 멱등: 같은 주소 → 같은 regionId 라 몇 번 돌려도 결과가 같다. 이미 값이 같은 행은 UPDATE 하지 않는다.
  *
@@ -37,7 +37,7 @@ import {
   matchFestivalRegion,
   type MatchFailure,
   type MatchVia,
-} from './lib/festival-address-region';
+} from '../src/modules/regions/address-region';
 
 const DRY_RUN = process.argv.includes('--dry-run');
 

@@ -71,7 +71,15 @@ export class TripItemDto {
 export class TripTimelineResponseDto extends TripDto {
   @ApiProperty({ type: [TripItemDto] })
   items!: TripItemDto[];
-  @ApiProperty({ type: [String], description: 'TR-DATA-002 — 이 여행에 태그된 canonical Region id 목록' })
+  @ApiProperty({
+    type: [String],
+    example: ['sgg:1_1', 'sido:1'],
+    description:
+      'canonical Region id 목록(`sido:N` / `sgg:N_M`). **확정된 기록 장소의 주소에서 서버가 도출**하며 ' +
+      '위치확정·게시 시점에 재계산된다(누적이 아니라 교체) — 장소를 바꾸거나 빼면 그 지역도 자동으로 사라진다. ' +
+      'sgg 와 그 부모 sido 가 **둘 다** 담긴다(지역 검색이 정확일치라 상위 지역 검색에도 걸리게 하기 위함). ' +
+      '주소에서 지역을 못 찾은 장소는 건너뛴다(추측하지 않는다).',
+  })
   regionIds!: string[];
 }
 
@@ -216,7 +224,15 @@ export class PublicTripDetailDto extends PublicTripDto {
   @ApiProperty({ type: [PublicTripItemDto], description: '제외된 기록(isExcluded)은 빠진 상태로 온다' })
   items!: PublicTripItemDto[];
 
-  @ApiProperty({ type: [String], description: 'TR-DATA-002 — 이 여행에 태그된 canonical Region id 목록' })
+  @ApiProperty({
+    type: [String],
+    example: ['sgg:1_1', 'sido:1'],
+    description:
+      'canonical Region id 목록(`sido:N` / `sgg:N_M`). **확정된 기록 장소의 주소에서 서버가 도출**하며 ' +
+      '위치확정·게시 시점에 재계산된다(누적이 아니라 교체) — 장소를 바꾸거나 빼면 그 지역도 자동으로 사라진다. ' +
+      'sgg 와 그 부모 sido 가 **둘 다** 담긴다(지역 검색이 정확일치라 상위 지역 검색에도 걸리게 하기 위함). ' +
+      '주소에서 지역을 못 찾은 장소는 건너뛴다(추측하지 않는다).',
+  })
   regionIds!: string[];
 
   @ApiProperty({

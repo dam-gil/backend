@@ -56,7 +56,9 @@
     "trips-cover:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-trips-cover-url.ts",
     "map-bbox-live:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-map-bbox-live.ts",
     "editor-color:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-editor-color-public.ts",
-    "location-terms:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-location-terms.ts"
+    "location-terms:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-location-terms.ts",
+    "trip-regions:recompute": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/recompute-trip-regions.ts",
+    "trip-regions:verify": "ts-node --transpile-only --compiler-options '{\"module\":\"commonjs\"}' scripts/verify-trip-regions.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1085.0",
