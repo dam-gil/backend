@@ -26,6 +26,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { TourApiService } from '../src/integrations/tour-api/tour-api.service';
 import { AdministrativeRegionEnrichmentService } from '../src/modules/regions/administrative-region-enrichment.service';
 import { evaluatePlaceCoordinate } from '../src/modules/places/place-coordinate-quality';
+import { pickTourImage } from '../src/common/media/tour-image-url';
 
 interface RegionTarget {
   regionId: string;
@@ -95,19 +96,15 @@ function sleep(ms: number) {
 }
 
 /**
- * 대표 이미지 URL 정규화.
+ * 대표 이미지 URL 정규화 — 규칙 본체는 src/common/media/tour-image-url 에 있다.
  *
- * ① firstimage 가 비고 firstimage2(썸네일)만 오는 편차가 있어 둘 중 있는 쪽을 쓴다
- *    (place-cache.service 와 같은 규칙). 둘 다 없으면 null.
- * ② http 로 오는 게 섞여 있어(2026-09-20 운영 실측: 273건 중 1건 — 사천에어쇼) https 로 올린다.
- *    앱이 https 면 http 이미지는 mixed content 로 차단될 수 있다. tong.visitkorea.or.kr 은 같은
- *    경로가 https 로도 200 을 주는 걸 확인하고 치환한다 — https 를 안 받는 호스트까지 깨뜨리지
- *    않으려고 TourAPI 이미지 호스트에만 적용한다.
+ * 시드(이 스크립트)와 실시간 프록시(places.service)가 **같은 규칙**을 써야 한다. 예전엔 이
+ * 스크립트 안에만 https 승격이 있어서, TourAPI 를 실시간으로 프록시하는 상세 경로
+ * (common.firstimage / images[] / related[].img)는 http 를 그대로 내보냈다 → 앱에서
+ * mixed content 로 차단돼 "근처 축제"가 한 장도 안 보이고 상세가 검게 떴다(2026-09-20).
  */
 function normalizeFestivalImage(item: TourFestivalItem): string | null {
-  const raw = String(item.firstimage || item.firstimage2 || '').trim();
-  if (!raw) return null;
-  return raw.replace(/^http:\/\/(tong\.visitkorea\.or\.kr)/i, 'https://$1');
+  return pickTourImage(item);
 }
 
 function parseArgs(): Record<string, string> {

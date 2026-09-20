@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PlaceCache, Prisma } from '@prisma/client';
+import { toHttpsTourImage } from '../../common/media/tour-image-url';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RegionsService } from '../regions/regions.service';
 import { haversineKm } from '../recommend/course-router';
@@ -234,7 +235,8 @@ export class PlaceCacheService {
       cat1: cache.cat1 ?? '',
       cat2: cache.cat2 ?? '',
       cat3: cache.cat3 ?? '',
-      firstimage: cache.firstImage ?? '',
+      // 캐시에 http 로 굳은 값이 있을 수 있다(적재 시점 규칙이 달랐던 과거 행) — 내보낼 때 승격.
+      firstimage: toHttpsTourImage(cache.firstImage) ?? '',
       firstimage2: '',
       overview: cache.overview ?? '',
       areacode,
