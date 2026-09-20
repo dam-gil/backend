@@ -5,6 +5,7 @@ import { TourApiResult, TourApiService } from '../../integrations/tour-api/tour-
 import { KakaoLocalService, KakaoSearchResult } from '../../integrations/kakao-local/kakao-local.service';
 import { RegionsService } from '../regions/regions.service';
 import { PlaceCacheService } from './place-cache.service';
+import { pickTourImage, toHttpsTourImage, toHttpsTourImages } from '../../common/media/tour-image-url';
 import { PrismaService } from '../../prisma/prisma.service';
 import { evaluatePlaceCoordinate } from './place-coordinate-quality';
 import { UpsertKakaoPlaceDto } from './dto/kakao-place.dto';
@@ -375,21 +376,29 @@ export class PlacesService {
               title: r.title,
               addr1: r.addr1,
               dist: r.dist,
-              img: r.firstimage || r.firstimage2 || '',
+              // locationBasedList2 는 실측상 이미지를 전수 http 로 준다 — 승격 안 하면
+              // 앱(https)에서 mixed content 로 전부 차단돼 "근처 축제"가 한 장도 안 보인다.
+              img: pickTourImage(r) ?? '',
             }));
         }
 
         return {
-          common: c,
+          // detailCommon2 의 대표 이미지도 http 로 오는 콘텐츠가 있다(실측 혼재) — 원본 item 을
+          // 그대로 내보내는 계약은 유지하면서 이미지 두 필드만 https 로 승격한다.
+          common: c && {
+            ...c,
+            firstimage: toHttpsTourImage(c.firstimage),
+            firstimage2: toHttpsTourImage(c.firstimage2),
+          },
           intro: intro.items[0] ?? null,
-          images: images.items.map((i) => i.originimgurl).filter(Boolean),
+          images: toHttpsTourImages(images.items.map((i) => i.originimgurl)),
           related,
           course: info.items
             .map((s) => ({
               num: +s.subnum,
               name: s.subname,
               overview: s.subdetailoverview,
-              img: s.subdetailimg,
+              img: toHttpsTourImage(s.subdetailimg) ?? '',
               contentId: s.subcontentid,
             }))
             .sort((a, b) => a.num - b.num),
@@ -423,7 +432,9 @@ export class PlacesService {
     return {
       common,
       intro: null,
-      images: cached.firstImage ? [cached.firstImage] : [],
+      // TourAPI 장애 폴백도 같은 상세 계약을 쓴다 — place_cache 에 http 로 굳은 값이 있을 수
+      // 있어 여기서도 승격한다(캐시 적재 시점 규칙이 달랐던 과거 행 대비).
+      images: toHttpsTourImages([cached.firstImage]),
       related: [],
       course: [],
       degraded: true,
