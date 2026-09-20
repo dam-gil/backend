@@ -71,6 +71,9 @@ interface TourFestivalItem {
   cat2?: string;
   cat3?: string;
 
+  firstimage?: string;
+  firstimage2?: string;
+
   areacode?: string;
   sigungucode?: string;
 
@@ -562,6 +565,11 @@ async function ingestFestival(
         cat3:
           String(item.cat3 ?? '').trim() || null,
 
+        // 대표 이미지 — TourAPI 는 firstimage 가 비고 firstimage2(썸네일)만 오는 편차가 있어
+        // 둘 중 있는 쪽을 쓴다(place-cache.service 와 같은 규칙). 둘 다 없으면 null.
+        firstImage:
+          item.firstimage || item.firstimage2 || null,
+
         coordinateStatus:
           coordinateQuality.status,
 
@@ -603,6 +611,11 @@ async function ingestFestival(
 
         cat3:
           String(item.cat3 ?? '').trim() || null,
+
+        // 대표 이미지 — TourAPI 는 firstimage 가 비고 firstimage2(썸네일)만 오는 편차가 있어
+        // 둘 중 있는 쪽을 쓴다(place-cache.service 와 같은 규칙). 둘 다 없으면 null.
+        firstImage:
+          item.firstimage || item.firstimage2 || null,
 
         coordinateStatus:
           coordinateQuality.status,

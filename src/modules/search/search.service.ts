@@ -231,6 +231,7 @@ export class SearchService {
           lng: true,
           eventStartDate: true,
           eventEndDate: true,
+          firstImage: true,
           region: {
             select: {
               level: true,
@@ -259,6 +260,9 @@ export class SearchService {
       lng: festival.lng,
       eventStartDate: festival.eventStartDate,
       eventEndDate: festival.eventEndDate,
+      // DB 컬럼은 firstImage(TourAPI 필드명 계승), 응답은 imageUrl 로 내보낸다.
+      // 종료된 축제는 주간 sync 응답에 안 잡혀 null 로 남는다 — 프론트는 null 폴백 필요.
+      imageUrl: festival.firstImage,
     }));
 
     return pageResult(query, page, pageSize, total, items);
