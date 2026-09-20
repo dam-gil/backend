@@ -233,6 +233,20 @@ async function main() {
       `imageUrl=${withImage?.imageUrl}`,
     );
 
+    // 2026-09-20 운영 사고 고정: sync 가 regionId 를 NULL 로 덮어써서 "regionId 있는 축제"와
+    // "이미지 있는 축제"가 서로소가 됐고, 지역 필터 검색은 늘 imageUrl:null 만 돌려줬다.
+    // regionId 로 걸러도 이미지가 나온다는 걸 여기서 못 박는다(회귀 시 즉시 실패).
+    check(
+      'regionId 필터 결과에 imageUrl 이 실제로 채워져 나온다',
+      withImage?.regionId === 'sgg:1_1' && typeof withImage?.imageUrl === 'string' && withImage.imageUrl.length > 0,
+      `regionId=${withImage?.regionId} imageUrl=${withImage?.imageUrl}`,
+    );
+    check(
+      'imageUrl 은 https 로 나간다(앱 mixed content 방지)',
+      String(withImage?.imageUrl ?? '').startsWith('https://'),
+      `imageUrl=${withImage?.imageUrl}`,
+    );
+
     const withoutImage = await hit('/api/v1/search/festivals?regionId=sgg:2_1');
     const noImageItem = (withoutImage.json?.items ?? []).find((f: any) => f.externalId === '9000102');
     check(

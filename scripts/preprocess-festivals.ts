@@ -42,9 +42,11 @@ interface RegionTarget {
  * 없이 부르면 전국 264건이 그대로 온다(/festivals 가 264건을 받는 원리와 동일).
  *
  * areaCode/sigunguCode 를 빈 문자열로 두면 TourApiService.callOnce() 가 빈 값 파라미터를
- * 쿼리에서 빼주므로(tour-api.service.ts), fetch/ingest/요약 경로를 하나도 안 고치고 그대로 탄다.
- * regionId 는 빈 문자열이라 upsert·집계에서 `|| null` 로 NULL 이 된다 —
- * festivals.regionId 에 Region FK 가 걸려 있어 빈 문자열은 FK 위반이다.
+ * 쿼리에서 빼주므로(tour-api.service.ts), fetch/ingest 경로를 하나도 안 고치고 그대로 탄다.
+ *
+ * regionId 는 이제 **아무 데서도 안 쓴다**(빈 문자열인 채로 남는다). 예전엔 upsert 가
+ * `target.regionId || null` 로 썼는데, 그게 매 sync 마다 backfill 이 채운 canonical regionId 를
+ * NULL 로 지우는 버그였다(ingestFestival 의 update 블록 주석 참고).
  */
 const NATIONWIDE_TARGET: RegionTarget = {
   regionId: '',
@@ -90,6 +92,22 @@ const REQUEST_DELAY_MS = 150;
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 대표 이미지 URL 정규화.
+ *
+ * ① firstimage 가 비고 firstimage2(썸네일)만 오는 편차가 있어 둘 중 있는 쪽을 쓴다
+ *    (place-cache.service 와 같은 규칙). 둘 다 없으면 null.
+ * ② http 로 오는 게 섞여 있어(2026-09-20 운영 실측: 273건 중 1건 — 사천에어쇼) https 로 올린다.
+ *    앱이 https 면 http 이미지는 mixed content 로 차단될 수 있다. tong.visitkorea.or.kr 은 같은
+ *    경로가 https 로도 200 을 주는 걸 확인하고 치환한다 — https 를 안 받는 호스트까지 깨뜨리지
+ *    않으려고 TourAPI 이미지 호스트에만 적용한다.
+ */
+function normalizeFestivalImage(item: TourFestivalItem): string | null {
+  const raw = String(item.firstimage || item.firstimage2 || '').trim();
+  if (!raw) return null;
+  return raw.replace(/^http:\/\/(tong\.visitkorea\.or\.kr)/i, 'https://$1');
 }
 
 function parseArgs(): Record<string, string> {
@@ -544,7 +562,8 @@ async function ingestFestival(
         address:
           String(item.addr1 ?? '').trim() || null,
 
-        regionId: target.regionId || null,
+        // regionId 는 일부러 안 넘긴다 — 아래 update 의 주석 참고.
+        // (안 넘기면 Prisma 가 NULL 로 두고, backfill-festival-region 이 주소에서 채운다.)
 
         lat,
         lng,
@@ -565,10 +584,8 @@ async function ingestFestival(
         cat3:
           String(item.cat3 ?? '').trim() || null,
 
-        // 대표 이미지 — TourAPI 는 firstimage 가 비고 firstimage2(썸네일)만 오는 편차가 있어
-        // 둘 중 있는 쪽을 쓴다(place-cache.service 와 같은 규칙). 둘 다 없으면 null.
-        firstImage:
-          item.firstimage || item.firstimage2 || null,
+        // 대표 이미지 — 정규화 규칙은 normalizeFestivalImage 참고(firstimage2 폴백 + https 승격)
+        firstImage: normalizeFestivalImage(item),
 
         coordinateStatus:
           coordinateQuality.status,
@@ -591,7 +608,17 @@ async function ingestFestival(
         address:
           String(item.addr1 ?? '').trim() || null,
 
-        regionId: target.regionId || null,
+        // ⚠️ regionId 를 여기서 절대 쓰지 않는다(필드 자체를 빼서 기존 값을 보존한다).
+        //
+        // 왜: 이 스크립트의 주 사용처인 --nationwide 는 target.regionId 가 빈 문자열이라
+        // `target.regionId || null` 이 **매번 NULL 로 덮어썼다**. 주간 cron 이 매주 토요일
+        // 돌면서 backfill-festival-region 이 채워둔 canonical regionId 를 지워온 것이다.
+        // 2026-09-20 운영 실측: festivals 321건 중 regionId 가 남은 건 26건뿐이었고, 그 26건은
+        // 전부 "TourAPI 응답에 안 잡혀 sync 가 손대지 못한" 행이었다 — 그래서 regionId 와
+        // firstImage 의 교집합이 0건이 되고, 지역 필터 검색은 늘 이미지 없는 결과만 돌려줬다.
+        //
+        // 근본적으로 sync 는 TourAPI areaCode 기반이라 canonical Region 을 만들 수 없다.
+        // regionId 의 소유권은 backfill-festival-region(주소 토큰 매칭) 한 곳에만 둔다.
 
         lat,
         lng,
@@ -612,10 +639,8 @@ async function ingestFestival(
         cat3:
           String(item.cat3 ?? '').trim() || null,
 
-        // 대표 이미지 — TourAPI 는 firstimage 가 비고 firstimage2(썸네일)만 오는 편차가 있어
-        // 둘 중 있는 쪽을 쓴다(place-cache.service 와 같은 규칙). 둘 다 없으면 null.
-        firstImage:
-          item.firstimage || item.firstimage2 || null,
+        // 대표 이미지 — 정규화 규칙은 normalizeFestivalImage 참고(firstimage2 폴백 + https 승격)
+        firstImage: normalizeFestivalImage(item),
 
         coordinateStatus:
           coordinateQuality.status,
@@ -653,8 +678,18 @@ async function ingestFestival(
   };
 }
 
+/**
+ * 적재 후 DB 상태 요약.
+ *
+ * ⚠️ regionId 로 좁히지 않는다. 전국 모드(--nationwide)는 target.regionId 가 빈 문자열이라
+ * 예전엔 `regionId: null` 로 집계했는데, sync 가 regionId 를 NULL 로 덮어쓰던 시절엔 그게
+ * 우연히 "방금 적재한 행"과 겹쳐 맞는 것처럼 보였다. 이제 sync 가 regionId 를 안 건드리므로
+ * 그 필터는 "backfill 이 아직 못 채운 행"을 세는 꼴이 돼 숫자가 거짓말이 된다
+ * (2026-09-20 실측 기준 321건이 26건으로 보였을 것).
+ * 지역별 내역이 필요하면 festival-region:verify 를 쓴다.
+ */
 async function printRegionSummary(
-  target: RegionTarget,
+  _target: RegionTarget,
 ) {
   const [
     total,
@@ -663,42 +698,34 @@ async function printRegionSummary(
     noStartDate,
     noEndDate,
   ] = await Promise.all([
-    prisma.festival.count({
-      where: {
-        regionId: target.regionId || null,
-      },
-    }),
+    prisma.festival.count(),
 
     prisma.festival.count({
       where: {
-        regionId: target.regionId || null,
         isSearchable: true,
       },
     }),
 
     prisma.festival.count({
       where: {
-        regionId: target.regionId || null,
         isSearchable: false,
       },
     }),
 
     prisma.festival.count({
       where: {
-        regionId: target.regionId || null,
         eventStartDate: null,
       },
     }),
 
     prisma.festival.count({
       where: {
-        regionId: target.regionId || null,
         eventEndDate: null,
       },
     }),
   ]);
 
-  console.log('\n[DB 지역 요약]');
+  console.log('\n[DB 요약 — 전체 기준]');
   console.log(`전체 Festival: ${total}건`);
   console.log(`검색 가능: ${searchable}건`);
   console.log(`검색 제외: ${excluded}건`);
@@ -1035,7 +1062,28 @@ async function bootstrap() {
   }
 }
 
-bootstrap().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+// ⚠️ 직접 실행일 때만 돈다. verify 스크립트가 ingestFestival 을 import 해서 같은 코드 경로를
+// 테스트하는데, 가드가 없으면 import 만으로 전국 sync 가 통째로 실행된다.
+if (require.main === module) {
+  bootstrap().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+/**
+ * verify 전용 의존성 주입 — 운영 경로(bootstrap)는 그대로 두고, 테스트가 같은 모듈 스코프
+ * 변수를 채워서 ingestFestival 을 실제 코드 그대로 호출할 수 있게 한다.
+ */
+export function __setFestivalSyncDepsForVerify(deps: {
+  prisma: PrismaService;
+  tour: TourApiService;
+  administrativeRegionEnrichment: AdministrativeRegionEnrichmentService;
+}) {
+  prisma = deps.prisma;
+  tour = deps.tour;
+  administrativeRegionEnrichment = deps.administrativeRegionEnrichment;
+}
+
+export { ingestFestival, normalizeFestivalImage, NATIONWIDE_TARGET };
+export type { TourFestivalItem, RegionTarget };
