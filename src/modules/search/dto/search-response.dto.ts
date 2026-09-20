@@ -62,6 +62,14 @@ export class FestivalSearchItemDto {
 
   @ApiProperty({ nullable: true, type: String, format: 'date-time' })
   eventEndDate!: Date | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      '대표 이미지 URL(TourAPI firstimage, 없으면 firstimage2). 주간 festivals:sync 가 채운다. ' +
+      'sync 는 eventStartDate=오늘 기준이라 이미 종료된 축제는 계속 null 이므로 프론트는 폴백 처리가 필요하다.',
+  })
+  imageUrl!: string | null;
 }
 
 export class UserSearchItemDto {

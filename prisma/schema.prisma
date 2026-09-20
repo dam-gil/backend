@@ -534,6 +534,12 @@ model Festival {
   cat2 String?
   cat3 String?
 
+  // TourAPI searchFestival2 의 firstimage(없으면 firstimage2) 원본 URL.
+  // 이름을 firstImage 로 둔 건 PlaceCache.firstImage 와 컨벤션을 맞추고 TourAPI 필드명과도
+  // 일치시키기 위해서다(응답 DTO 로 나갈 때만 imageUrl 로 이름이 바뀐다).
+  // nullable: 종료된 축제는 주간 sync(eventStartDate=오늘) 응답에 안 잡혀 계속 null 로 남는다.
+  firstImage String?
+
   coordinateStatus PlaceCoordinateStatus @default(UNKNOWN)
   isSearchable     Boolean               @default(true)
   excludeReason    String?

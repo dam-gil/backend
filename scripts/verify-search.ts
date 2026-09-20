@@ -141,6 +141,8 @@ async function seedData() {
       isSearchable: true,
       emdName: '강남동',
       riName: '테스트리',
+      // sync 가 이미지를 채운 축제 — imageUrl 이 그대로 나와야 한다.
+      firstImage: 'https://tong.visitkorea.or.kr/cms/resource/00/9000101_image2_1.jpg',
     },
     update: {
       name: '서울 강남 축제',
@@ -149,6 +151,7 @@ async function seedData() {
       address: '서울 강남구 테스트로',
       emdName: '강남동',
       riName: '테스트리',
+      firstImage: 'https://tong.visitkorea.or.kr/cms/resource/00/9000101_image2_1.jpg',
     },
   });
 
@@ -163,6 +166,8 @@ async function seedData() {
       isSearchable: true,
       emdName: '중동',
       riName: '테스트리',
+      // 이미지가 없는 축제(종료 축제처럼 sync 에 안 잡힌 행) — imageUrl 이 null 로 나와야 한다.
+      firstImage: null,
     },
     update: {
       name: '부산 해운대 축제',
@@ -171,6 +176,7 @@ async function seedData() {
       address: '부산 해운대구 테스트로',
       emdName: '중동',
       riName: '테스트리',
+      firstImage: null,
     },
   });
 
@@ -210,6 +216,30 @@ async function main() {
     const festivalRegion = await hit('/api/v1/search/festivals?regionId=sgg:1_1');
     check('GET /search/festivals?regionId=sgg:1_1 200', festivalRegion.status === 200, `status=${festivalRegion.status}`);
     check('festival regionId 필터는 q 없이 동작', (festivalRegion.json?.total ?? 0) > 0, `total=${festivalRegion.json?.total}`);
+
+    // 축제 대표 이미지 — DB 컬럼 firstImage 가 응답에서 imageUrl 로 나오는지.
+    // 이미지가 있는 행(9000101)과 없는 행(9000102)을 둘 다 태워서, "채워짐"과 "null 폴백"을
+    // 같이 확인한다. 종료된 축제는 주간 festivals:sync(eventStartDate=오늘) 응답에 안 잡혀
+    // 계속 null 로 남기 때문에, null 이 정상 계약이라는 걸 고정해 둔다.
+    const withImage = (festivalRegion.json?.items ?? []).find((f: any) => f.externalId === '9000101');
+    check(
+      '/search/festivals item 에 imageUrl 키가 존재',
+      withImage != null && 'imageUrl' in withImage,
+      `item=${JSON.stringify(withImage ?? null)}`,
+    );
+    check(
+      'sync 가 채운 축제는 imageUrl 이 TourAPI 이미지 URL',
+      withImage?.imageUrl === 'https://tong.visitkorea.or.kr/cms/resource/00/9000101_image2_1.jpg',
+      `imageUrl=${withImage?.imageUrl}`,
+    );
+
+    const withoutImage = await hit('/api/v1/search/festivals?regionId=sgg:2_1');
+    const noImageItem = (withoutImage.json?.items ?? []).find((f: any) => f.externalId === '9000102');
+    check(
+      '이미지 없는 축제는 imageUrl 이 null 폴백(키는 유지)',
+      noImageItem != null && 'imageUrl' in noImageItem && noImageItem.imageUrl === null,
+      `imageUrl=${JSON.stringify(noImageItem?.imageUrl)}`,
+    );
 
     const diariesByRegion = await hit('/api/v1/search/diaries?regionId=sgg:1_1');
     check('GET /search/diaries?regionId=sgg:1_1 200', diariesByRegion.status === 200, `status=${diariesByRegion.status}`);
